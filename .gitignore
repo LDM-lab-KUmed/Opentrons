@@ -18,6 +18,7 @@ backend/target/
 # Node / Vite frontend
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 # Python (mock-robot & simulation venv)
 __pycache__/

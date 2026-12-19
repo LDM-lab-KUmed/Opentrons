@@ -1,0 +1,139 @@
+name: Opentrons CI/CD & Rollback
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Rollback or deploy specific Git tag / commit SHA (leave empty for main)"
+        required: false
+        default: ""
+      skip_deploy:
+        description: "Run verification only without deploying to Windows runner"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  verify:
+    name: Verify (Protocol Sim, Rust, Frontend, Mock)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref || github.sha }}
+
+      - name: Conditional Opentrons protocol simulation
+        shell: bash
+        run: |
+          shopt -s nullglob
+          PROTO_FILES=(protocols/*.py)
+          if [ ${#PROTO_FILES[@]} -eq 0 ]; then
+            echo "No protocols/*.py found yet; skipping opentrons_simulate."
+            exit 0
+          fi
+          python3 -m pip install --upgrade pip opentrons
+          LW_FLAG=""
+          LW_FILES=(labware/*.json)
+          if [ ${#LW_FILES[@]} -gt 0 ]; then
+            LW_FLAG="-L labware"
+          fi
+          for f in "${PROTO_FILES[@]}"; do
+            echo "Simulating $f ..."
+            opentrons_simulate $LW_FLAG "$f"
+          done
+
+      - name: Verify mock-robot Python syntax
+        run: python3 -m py_compile mock-robot/main.py
+
+      - name: Setup Rust & test backend
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust unit tests & check
+        working-directory: backend
+        run: cargo test --locked || cargo test
+
+      - name: Setup Node.js & build frontend
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build React frontend
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+
+  deploy:
+    name: Deploy to Windows Lab Server (with Deploy Lock)
+    needs: verify
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.skip_deploy != true)
+    runs-on: [self-hosted, windows]
+    steps:
+      - name: Checkout target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref || github.sha }}
+
+      - name: Wait for Deploy Lock (block while Flex is running)
+        shell: pwsh
+        run: |
+          $maxRetries = 60
+          for ($i = 1; $i -le $maxRetries; $i++) {
+            try {
+              $res = Invoke-RestMethod -Uri "http://localhost:3000/api/deploy/status" -TimeoutSec 5
+              if (-not $res.deploy_locked) {
+                Write-Host "Deploy Lock is clear (active_runs=$($res.active_runs)). Proceeding."
+                exit 0
+              }
+              Write-Host "[$i/$maxRetries] Flex run active (active_runs=$($res.active_runs)); waiting 30s..."
+              Start-Sleep -Seconds 30
+            } catch {
+              Write-Host "Backend not reachable yet (first deploy or stopped). Proceeding."
+              exit 0
+            }
+          }
+          Write-Error "Timed out waiting for active Flex run to finish."
+          exit 1
+
+      - name: Enable backend maintenance lock (prevent run race condition)
+        shell: pwsh
+        env:
+          ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
+        run: |
+          $pin = if ($env:ADMIN_PIN) { $env:ADMIN_PIN } else { "1234" }
+          try {
+            Invoke-RestMethod `
+              -Method Post `
+              -Uri "http://localhost:3000/api/deploy/maintenance" `
+              -Headers @{ "X-Admin-Pin" = $pin } `
+              -ContentType "application/json" `
+              -Body '{"enabled": true}' `
+              -TimeoutSec 5 | Out-Null
+            Write-Host "Maintenance lock enabled."
+          } catch {
+            Write-Host "Maintenance lock skipped (server offline or first boot)."
+          }
+
+      - name: Sync manual Opentrons App fallback folder
+        shell: pwsh
+        run: |
+          $fallback = Join-Path $env:USERPROFILE "Desktop\Opentrons_Manual_Protocols"
+          New-Item -ItemType Directory -Force -Path $fallback | Out-Null
+          Get-ChildItem -Path "protocols\*.py" -ErrorAction SilentlyContinue | Copy-Item -Destination $fallback -Force
+          Get-ChildItem -Path "labware\*.json" -ErrorAction SilentlyContinue | Copy-Item -Destination $fallback -Force
+          Write-Host "Synced protocols/labware to $fallback"
+
+      - name: Update backend & frontend containers (preserve db / pgdata)
+        shell: pwsh
+        run: |
+          $env:GIT_COMMIT_HASH = (git rev-parse --short HEAD)
+          docker compose up -d db mock-robot
+          docker compose up -d --build --no-deps backend frontend
+          Write-Host "Deployed commit $env:GIT_COMMIT_HASH successfully."

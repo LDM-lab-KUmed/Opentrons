@@ -1,0 +1,108 @@
+export type BatchMode = 'MORNING_OV' | 'AFTERNOON_FAST';
+export type GapPolicy = 'none' | 'one_well' | 'new_column' | 'one_column';
+
+export interface Batch {
+  id: number;
+  batch_date: string;
+  mode: BatchMode;
+  cutoff_at: string;
+  scheduled_run_at: string;
+  gap_policy: GapPolicy;
+  status: string;
+  total_samples: number;
+  created_at: string;
+  locked_at: string | null;
+}
+
+export interface SampleRequest {
+  id: number;
+  batch_id: number;
+  requester_name: string;
+  sample_count: number;
+  sample_prefix: string;
+  note: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WellAssignment {
+  id: number;
+  batch_id: number;
+  request_id: number | null;
+  requester_name: string | null;
+  plate_index: number;
+  well_pos: string;
+  slot_type: 'sample' | 'blank' | 'control' | 'empty';
+  sample_label: string;
+  is_flagged: boolean;
+}
+
+export interface RunRecord {
+  id: number;
+  batch_id: number;
+  protocol_id: number | null;
+  commit_hash: string;
+  opentrons_run_id: string;
+  status: string;
+  triggered_by: string;
+  checklist_snapshot: Record<string, boolean>;
+  error_summary: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface BatchDetail {
+  batch: Batch;
+  requests: SampleRequest[];
+  wells: WellAssignment[];
+  latest_run: RunRecord | null;
+}
+
+export interface RobotLog {
+  id: number;
+  run_id: number;
+  log_level: string;
+  error_code: string | null;
+  error_type: string | null;
+  detail: string;
+  raw_payload: unknown;
+  created_at: string;
+}
+
+export interface Protocol {
+  id: number;
+  name: string;
+  file_path: string;
+  commit_hash: string;
+  batch_mode: BatchMode;
+  is_active: boolean;
+  deployed_at: string;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  db: string;
+  robot: {
+    connected: boolean;
+    info?: { name?: string; robot_model?: string; api_version?: string };
+    error?: string;
+  };
+  active_runs: number;
+  maintenance_mode: boolean;
+  deploy_locked: boolean;
+  commit_hash: string;
+}
+
+export interface MetaResponse {
+  commit_hash: string;
+  github_repo_url: string;
+  rollback_workflow_url: string;
+  default_gap_policy: GapPolicy;
+  morning_run_time: string;
+  morning_cutoff_time: string;
+  afternoon_run_time: string;
+  afternoon_cutoff_time: string;
+  robot_url: string;
+  active_protocols: Protocol[];
+}

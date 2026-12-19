@@ -1,0 +1,116 @@
+import type {
+  Batch,
+  BatchDetail,
+  GapPolicy,
+  HealthResponse,
+  MetaResponse,
+  Protocol,
+  RobotLog,
+  RunRecord,
+  SampleRequest,
+} from './types';
+
+async function apiFetch<T>(
+  path: string,
+  options: RequestInit = {},
+  adminPin?: string,
+): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (adminPin) {
+    headers.set('X-Admin-Pin', adminPin);
+  }
+  const resp = await fetch(path, { ...options, headers });
+  if (!resp.ok) {
+    let message = `HTTP ${resp.status}`;
+    try {
+      const data = await resp.json();
+      if (data?.error) message = data.error;
+    } catch {
+      // ignore non-JSON error
+    }
+    throw new Error(message);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  getHealth: () => apiFetch<HealthResponse>('/api/health'),
+  getMeta: () => apiFetch<MetaResponse>('/api/meta'),
+  getTodayBatches: () => apiFetch<Batch[]>('/api/batches/today'),
+  listBatches: () => apiFetch<Batch[]>('/api/batches'),
+  getBatchDetail: (batchId: number) => apiFetch<BatchDetail>(`/api/batches/${batchId}`),
+  createRequest: (
+    batchId: number,
+    payload: {
+      requester_name: string;
+      sample_count: number;
+      sample_prefix: string;
+      note: string;
+    },
+  ) =>
+    apiFetch<{ request: SampleRequest; edit_token: string }>(
+      `/api/batches/${batchId}/requests`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteRequest: (reqId: number, editToken?: string, adminPin?: string) => {
+    const qs = editToken ? `?edit_token=${encodeURIComponent(editToken)}` : '';
+    return apiFetch<{ ok: boolean }>(`/api/requests/${reqId}${qs}`, { method: 'DELETE' }, adminPin);
+  },
+  updateGapPolicy: (batchId: number, gapPolicy: GapPolicy, adminPin: string) =>
+    apiFetch<Batch>(
+      `/api/batches/${batchId}/gap-policy`,
+      { method: 'PATCH', body: JSON.stringify({ gap_policy: gapPolicy }) },
+      adminPin,
+    ),
+  lockBatch: (batchId: number, adminPin: string) =>
+    apiFetch<BatchDetail>(`/api/batches/${batchId}/lock`, { method: 'POST' }, adminPin),
+  reopenBatch: (batchId: number, adminPin: string) =>
+    apiFetch<BatchDetail>(`/api/batches/${batchId}/reopen`, { method: 'POST' }, adminPin),
+  updateRequestStatus: (batchId: number, reqId: number, status: string, adminPin: string) =>
+    apiFetch<SampleRequest>(
+      `/api/batches/${batchId}/requests/${reqId}/status`,
+      { method: 'POST', body: JSON.stringify({ status }) },
+      adminPin,
+    ),
+  triggerRun: (
+    batchId: number,
+    payload: {
+      triggered_by: string;
+      checklist_snapshot: Record<string, boolean>;
+      mock_outcome?: string;
+    },
+    adminPin: string,
+  ) =>
+    apiFetch<RunRecord>(
+      `/api/batches/${batchId}/run`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
+  issueRunAction: (runId: number, action: 'play' | 'pause' | 'stop', adminPin: string) =>
+    apiFetch<{ ok: boolean }>(
+      `/api/runs/${runId}/action`,
+      { method: 'POST', body: JSON.stringify({ action }) },
+      adminPin,
+    ),
+  listLogs: (params?: { error_code?: string; run_id?: string; level?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.error_code) qs.set('error_code', params.error_code);
+    if (params?.run_id) qs.set('run_id', params.run_id);
+    if (params?.level) qs.set('level', params.level);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<RobotLog[]>(`/api/logs${suffix}`);
+  },
+  listProtocols: () => apiFetch<Protocol[]>('/api/protocols'),
+  registerProtocol: (
+    payload: { name: string; file_path: string; batch_mode: string },
+    adminPin: string,
+  ) =>
+    apiFetch<Protocol>(
+      '/api/protocols',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
+};

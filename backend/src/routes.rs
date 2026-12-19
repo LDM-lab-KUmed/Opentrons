@@ -1,0 +1,1217 @@
+use std::convert::Infallible;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use chrono::Utc;
+use futures_util::stream::Stream;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
+use uuid::Uuid;
+
+use crate::models::{
+    Batch, BatchDetailResponse, CreateSampleRequestInput, CreateSampleRequestResponse,
+    DeleteSampleRequestQuery, MaintenanceModeInput, Protocol, RegisterProtocolInput, RobotLog,
+    RunActionInput, RunRecord, SampleRequest, SseEvent, TriggerRunInput, UpdateGapPolicyInput,
+    UpdateRequestStatusInput, UpdateSampleRequestInput, WellAssignmentWithRequester,
+};
+use crate::poller::{ensure_today_batches, AppState};
+use crate::well_mapper::assign_wells;
+
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/meta", get(meta))
+        .route("/api/events", get(sse_events))
+        // Batches & Tab 1
+        .route("/api/batches/today", get(get_today_batches))
+        .route("/api/batches", get(list_batches))
+        .route("/api/batches/:id", get(get_batch_detail))
+        .route("/api/batches/:id/requests", get(list_batch_requests).post(create_sample_request))
+        .route("/api/requests/:id", patch(update_sample_request).delete(delete_sample_request))
+        // Tab 2: Operator control (Admin PIN protected)
+        .route("/api/batches/:id/gap-policy", patch(update_gap_policy))
+        .route("/api/batches/:id/lock", post(lock_batch))
+        .route("/api/batches/:id/reopen", post(reopen_batch))
+        .route("/api/batches/:id/requests/:req_id/status", post(update_request_status))
+        .route("/api/batches/:id/run", post(trigger_run))
+        .route("/api/runs/:id/action", post(issue_run_action))
+        // Tab 3: History, CSV, Logs, Protocols, Deploy Lock
+        .route("/api/batches/:id/csv", get(download_batch_csv))
+        .route("/api/logs", get(list_logs))
+        .route("/api/protocols", get(list_protocols).post(register_protocol))
+        .route("/api/deploy/status", get(deploy_status))
+        .route("/api/deploy/maintenance", post(set_maintenance_mode))
+        .with_state(state)
+}
+
+fn sha256_hex(input: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(input.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+fn is_admin(headers: &HeaderMap, state: &AppState) -> bool {
+    headers
+        .get("x-admin-pin")
+        .and_then(|v| v.to_str().ok())
+        .map(|pin| pin == state.config.admin_pin)
+        .unwrap_or(false)
+}
+
+fn require_admin(headers: &HeaderMap, state: &AppState) -> Result<(), (StatusCode, Json<Value>)> {
+    if is_admin(headers, state) {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "담당자 PIN(X-Admin-Pin)이 필요합니다." })),
+        ))
+    }
+}
+
+fn err_resp(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "error": msg.into() })))
+}
+
+async fn recalc_total_samples(state: &AppState, batch_id: i64) -> Result<i32, sqlx::Error> {
+    let total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COALESCE(SUM(sample_count), 0)
+        FROM sample_requests
+        WHERE batch_id = $1 AND status IN ('queued', 'assigned')
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let total_i32 = total as i32;
+    sqlx::query("UPDATE batches SET total_samples = $1 WHERE id = $2")
+        .bind(total_i32)
+        .bind(batch_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(total_i32)
+}
+
+async fn active_run_count(state: &AppState) -> i64 {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM runs WHERE status IN ('idle', 'running', 'paused', 'awaiting-recovery', 'stop-requested')",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0)
+}
+
+async fn health(State(state): State<AppState>) -> Json<Value> {
+    let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.pool)
+        .await
+        .is_ok();
+    let robot_health = state.robot.health().await;
+    let active_runs = active_run_count(&state).await;
+    let maintenance = state.maintenance_mode.load(Ordering::SeqCst);
+
+    Json(json!({
+        "ok": db_ok,
+        "db": if db_ok { "connected" } else { "error" },
+        "robot": match robot_health {
+            Ok(v) => json!({ "connected": true, "info": v }),
+            Err(e) => json!({ "connected": false, "error": e }),
+        },
+        "active_runs": active_runs,
+        "maintenance_mode": maintenance,
+        "deploy_locked": active_runs > 0,
+        "commit_hash": state.config.git_commit_hash,
+    }))
+}
+
+async fn meta(State(state): State<AppState>) -> Json<Value> {
+    let protocols = sqlx::query_as::<_, Protocol>(
+        "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE is_active = TRUE ORDER BY deployed_at DESC",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    Json(json!({
+        "commit_hash": state.config.git_commit_hash,
+        "github_repo_url": state.config.github_repo_url,
+        "rollback_workflow_url": format!("{}/actions/workflows/ci_cd.yml", state.config.github_repo_url.trim_end_matches('/')),
+        "default_gap_policy": state.config.default_gap_policy,
+        "morning_run_time": state.config.morning_run_time,
+        "morning_cutoff_time": state.config.morning_cutoff_time,
+        "afternoon_run_time": state.config.afternoon_run_time,
+        "afternoon_cutoff_time": state.config.afternoon_cutoff_time,
+        "robot_url": state.config.robot_url,
+        "active_protocols": protocols,
+    }))
+}
+
+async fn sse_events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let rx = state.events_tx.subscribe();
+    let stream = BroadcastStream::new(rx).filter_map(|msg| match msg {
+        Ok(ev) => {
+            let data = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
+            Some(Ok(Event::default().event(ev.event_type).data(data)))
+        }
+        Err(_) => None,
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn get_today_batches(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Batch>>, (StatusCode, Json<Value>)> {
+    let today_kst = ensure_today_batches(&state.pool, &state.config)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let batches = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches
+        WHERE batch_date = $1
+        ORDER BY CASE WHEN mode = 'MORNING_OV' THEN 0 ELSE 1 END
+        "#,
+    )
+    .bind(today_kst)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(batches))
+}
+
+async fn list_batches(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Batch>>, (StatusCode, Json<Value>)> {
+    let _ = ensure_today_batches(&state.pool, &state.config).await;
+    let batches = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches
+        ORDER BY batch_date DESC, CASE WHEN mode = 'MORNING_OV' THEN 0 ELSE 1 END
+        LIMIT 60
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(batches))
+}
+
+async fn get_batch_detail(
+    State(state): State<AppState>,
+    AxumPath(batch_id): AxumPath<i64>,
+) -> Result<Json<BatchDetailResponse>, (StatusCode, Json<Value>)> {
+    let batch = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches WHERE id = $1
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+
+    let requests = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        SELECT id, batch_id, requester_name, sample_count, sample_prefix, note, status,
+               created_at, updated_at
+        FROM sample_requests
+        WHERE batch_id = $1
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let wells = sqlx::query_as::<_, WellAssignmentWithRequester>(
+        r#"
+        SELECT w.id, w.batch_id, w.request_id, r.requester_name, w.plate_index,
+               w.well_pos, w.slot_type, w.sample_label, w.is_flagged
+        FROM well_assignments w
+        LEFT JOIN sample_requests r ON r.id = w.request_id
+        WHERE w.batch_id = $1
+        ORDER BY w.plate_index ASC, w.id ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let latest_run = sqlx::query_as::<_, RunRecord>(
+        r#"
+        SELECT id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
+               triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        FROM runs
+        WHERE batch_id = $1
+        ORDER BY started_at DESC
+        LIMIT 1
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(BatchDetailResponse {
+        batch,
+        requests,
+        wells,
+        latest_run,
+    }))
+}
+
+async fn list_batch_requests(
+    State(state): State<AppState>,
+    AxumPath(batch_id): AxumPath<i64>,
+) -> Result<Json<Vec<SampleRequest>>, (StatusCode, Json<Value>)> {
+    let requests = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        SELECT id, batch_id, requester_name, sample_count, sample_prefix, note, status,
+               created_at, updated_at
+        FROM sample_requests
+        WHERE batch_id = $1
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(requests))
+}
+
+async fn create_sample_request(
+    State(state): State<AppState>,
+    AxumPath(batch_id): AxumPath<i64>,
+    Json(input): Json<CreateSampleRequestInput>,
+) -> Result<(StatusCode, Json<CreateSampleRequestResponse>), (StatusCode, Json<Value>)> {
+    let name = input.requester_name.trim();
+    if name.is_empty() {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름을 입력하세요."));
+    }
+    if input.sample_count <= 0 || input.sample_count > 96 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
+    }
+
+    let batch = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches WHERE id = $1
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+
+    let initial_status = if batch.status == "open" {
+        "queued"
+    } else if batch.status == "locked" {
+        // Late request: automatically placed in deferred queue for operator review
+        "deferred"
+    } else {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            format!("현재 배치 상태({})에서는 신청할 수 없습니다.", batch.status),
+        ));
+    };
+
+    let edit_token = Uuid::new_v4().simple().to_string();
+    let token_hash = sha256_hex(&edit_token);
+
+    let req_row = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        INSERT INTO sample_requests (batch_id, requester_name, sample_count, sample_prefix, note, edit_token_hash, status)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING id, batch_id, requester_name, sample_count, sample_prefix, note, status, created_at, updated_at
+        "#,
+    )
+    .bind(batch_id)
+    .bind(name)
+    .bind(input.sample_count)
+    .bind(input.sample_prefix.trim())
+    .bind(input.note.trim())
+    .bind(&token_hash)
+    .bind(initial_status)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = recalc_total_samples(&state, batch_id).await;
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "request_created".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some(initial_status.to_string()),
+        message: Some(format!("{} ({}개)", name, input.sample_count)),
+        timestamp: Utc::now(),
+    });
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreateSampleRequestResponse {
+            request: req_row,
+            edit_token,
+        }),
+    ))
+}
+
+async fn update_sample_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(req_id): AxumPath<i64>,
+    Json(input): Json<UpdateSampleRequestInput>,
+) -> Result<Json<SampleRequest>, (StatusCode, Json<Value>)> {
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        r#"
+        SELECT r.batch_id, r.edit_token_hash, b.status
+        FROM sample_requests r
+        JOIN batches b ON b.id = r.batch_id
+        WHERE r.id = $1
+        "#,
+    )
+    .bind(req_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let (batch_id, stored_hash, batch_status) =
+        row.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
+
+    if batch_status != "open" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "마감된 배치의 신청은 수정할 수 없습니다.",
+        ));
+    }
+
+    let admin = is_admin(&headers, &state);
+    let token_ok = input
+        .edit_token
+        .as_deref()
+        .map(|t| sha256_hex(t) == stored_hash)
+        .unwrap_or(false);
+
+    if !admin && !token_ok {
+        return Err(err_resp(
+            StatusCode::UNAUTHORIZED,
+            "본인 수정 토큰 또는 담당자 PIN이 필요합니다.",
+        ));
+    }
+
+    if let Some(count) = input.sample_count {
+        if count <= 0 || count > 96 {
+            return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
+        }
+    }
+
+    let updated = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        UPDATE sample_requests
+        SET requester_name = COALESCE($1, requester_name),
+            sample_count   = COALESCE($2, sample_count),
+            sample_prefix  = COALESCE($3, sample_prefix),
+            note           = COALESCE($4, note),
+            updated_at     = NOW()
+        WHERE id = $5
+        RETURNING id, batch_id, requester_name, sample_count, sample_prefix, note, status, created_at, updated_at
+        "#,
+    )
+    .bind(input.requester_name.as_deref().map(str::trim))
+    .bind(input.sample_count)
+    .bind(input.sample_prefix.as_deref().map(str::trim))
+    .bind(input.note.as_deref().map(str::trim))
+    .bind(req_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = recalc_total_samples(&state, batch_id).await;
+    Ok(Json(updated))
+}
+
+async fn delete_sample_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(req_id): AxumPath<i64>,
+    Query(query): Query<DeleteSampleRequestQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let row: Option<(i64, String, String)> = sqlx::query_as(
+        r#"
+        SELECT r.batch_id, r.edit_token_hash, b.status
+        FROM sample_requests r
+        JOIN batches b ON b.id = r.batch_id
+        WHERE r.id = $1
+        "#,
+    )
+    .bind(req_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let (batch_id, stored_hash, batch_status) =
+        row.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
+
+    if batch_status != "open" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "마감된 배치의 신청은 취소할 수 없습니다.",
+        ));
+    }
+
+    let admin = is_admin(&headers, &state);
+    let token_ok = query
+        .edit_token
+        .as_deref()
+        .map(|t| sha256_hex(t) == stored_hash)
+        .unwrap_or(false);
+
+    if !admin && !token_ok {
+        return Err(err_resp(
+            StatusCode::UNAUTHORIZED,
+            "본인 취소 토큰 또는 담당자 PIN이 필요합니다.",
+        ));
+    }
+
+    sqlx::query("UPDATE sample_requests SET status = 'cancelled', updated_at = NOW() WHERE id = $1")
+        .bind(req_id)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = recalc_total_samples(&state, batch_id).await;
+    Ok(Json(json!({ "ok": true, "cancelled_id": req_id })))
+}
+
+async fn update_gap_policy(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(batch_id): AxumPath<i64>,
+    Json(input): Json<UpdateGapPolicyInput>,
+) -> Result<Json<Batch>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if !matches!(
+        input.gap_policy.as_str(),
+        "none" | "one_well" | "new_column" | "one_column"
+    ) {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "지원하지 않는 gap_policy 값입니다."));
+    }
+
+    let updated = sqlx::query_as::<_, Batch>(
+        r#"
+        UPDATE batches
+        SET gap_policy = $1
+        WHERE id = $2 AND status = 'open'
+        RETURNING id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+                  total_samples, created_at, locked_at
+        "#,
+    )
+    .bind(&input.gap_policy)
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| {
+        err_resp(
+            StatusCode::CONFLICT,
+            "접수 중(open) 상태의 배치에서만 gap_policy를 변경할 수 있습니다.",
+        )
+    })?;
+
+    Ok(Json(updated))
+}
+
+async fn lock_batch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(batch_id): AxumPath<i64>,
+) -> Result<Json<BatchDetailResponse>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let batch = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches WHERE id = $1 FOR UPDATE
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+
+    // Guard: prevent silent well re-calculation after lock
+    if batch.status != "open" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "이미 마감/확정된 배치는 웰 좌표를 재계산할 수 없습니다. 필요 시 명시적으로 재개(reopen)하세요.",
+        ));
+    }
+
+    let requests = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        SELECT id, batch_id, requester_name, sample_count, sample_prefix, note, status,
+               created_at, updated_at
+        FROM sample_requests
+        WHERE batch_id = $1 AND status = 'queued'
+        ORDER BY created_at ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let mapping = assign_wells(&requests, &batch.gap_policy, false);
+
+    sqlx::query("DELETE FROM well_assignments WHERE batch_id = $1")
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    for well in &mapping.wells {
+        sqlx::query(
+            r#"
+            INSERT INTO well_assignments (batch_id, request_id, plate_index, well_pos, slot_type, sample_label)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(batch_id)
+        .bind(well.request_id)
+        .bind(well.plate_index)
+        .bind(&well.well_pos)
+        .bind(&well.slot_type)
+        .bind(&well.sample_label)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+
+    for req_id in &mapping.assigned_request_ids {
+        sqlx::query("UPDATE sample_requests SET status = 'assigned', updated_at = NOW() WHERE id = $1")
+            .bind(req_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+
+    for req_id in &mapping.deferred_request_ids {
+        sqlx::query("UPDATE sample_requests SET status = 'deferred', updated_at = NOW() WHERE id = $1")
+            .bind(req_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+
+    let assigned_samples: i32 = mapping
+        .wells
+        .iter()
+        .filter(|w| w.slot_type == "sample")
+        .count() as i32;
+
+    sqlx::query(
+        r#"
+        UPDATE batches
+        SET status = 'locked', locked_at = NOW(), total_samples = $1
+        WHERE id = $2
+        "#,
+    )
+    .bind(assigned_samples)
+    .bind(batch_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "batch_locked".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some("locked".to_string()),
+        message: Some(format!("{}개 샘플 배정 완료", assigned_samples)),
+        timestamp: Utc::now(),
+    });
+
+    get_batch_detail(State(state), AxumPath(batch_id)).await
+}
+
+async fn reopen_batch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(batch_id): AxumPath<i64>,
+) -> Result<Json<BatchDetailResponse>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM batches WHERE id = $1 FOR UPDATE")
+        .bind(batch_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let status = status.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+    if status != "locked" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "마감(locked) 상태의 배치만 재개할 수 있습니다.",
+        ));
+    }
+
+    sqlx::query("DELETE FROM well_assignments WHERE batch_id = $1")
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    sqlx::query(
+        "UPDATE sample_requests SET status = 'queued', updated_at = NOW() WHERE batch_id = $1 AND status = 'assigned'",
+    )
+    .bind(batch_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    sqlx::query("UPDATE batches SET status = 'open', locked_at = NULL WHERE id = $1")
+        .bind(batch_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = recalc_total_samples(&state, batch_id).await;
+    get_batch_detail(State(state), AxumPath(batch_id)).await
+}
+
+async fn update_request_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath((batch_id, req_id)): AxumPath<(i64, i64)>,
+    Json(input): Json<UpdateRequestStatusInput>,
+) -> Result<Json<SampleRequest>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if !matches!(input.status.as_str(), "queued" | "deferred" | "cancelled") {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "허용되지 않는 상태값입니다."));
+    }
+
+    let batch_status: Option<String> = sqlx::query_scalar("SELECT status FROM batches WHERE id = $1")
+        .bind(batch_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    if batch_status.as_deref() != Some("open") {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "늦은 신청 편입/이월은 배치를 재개(open)한 상태에서 수행하세요.",
+        ));
+    }
+
+    let updated = sqlx::query_as::<_, SampleRequest>(
+        r#"
+        UPDATE sample_requests
+        SET status = $1, updated_at = NOW()
+        WHERE id = $2 AND batch_id = $3
+        RETURNING id, batch_id, requester_name, sample_count, sample_prefix, note, status, created_at, updated_at
+        "#,
+    )
+    .bind(&input.status)
+    .bind(req_id)
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
+
+    let _ = recalc_total_samples(&state, batch_id).await;
+    Ok(Json(updated))
+}
+
+fn build_well_map_csv(wells: &[WellAssignmentWithRequester]) -> String {
+    let mut out = String::from("plate_index,well_pos,slot_type,requester_name,sample_label\n");
+    for w in wells {
+        let requester = w.requester_name.as_deref().unwrap_or("");
+        out.push_str(&format!(
+            "{},{},{},{},{}\n",
+            w.plate_index,
+            w.well_pos,
+            w.slot_type,
+            requester.replace(',', " "),
+            w.sample_label.replace(',', " ")
+        ));
+    }
+    out
+}
+
+async fn trigger_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(batch_id): AxumPath<i64>,
+    Json(input): Json<TriggerRunInput>,
+) -> Result<(StatusCode, Json<RunRecord>), (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+
+    if state.maintenance_mode.load(Ordering::SeqCst) {
+        return Err(err_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "현재 배포 유지보수 잠금 상태입니다. 잠시 후 다시 시도하세요.",
+        ));
+    }
+
+    if input.triggered_by.trim().is_empty() {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
+    }
+
+    if active_run_count(&state).await > 0 {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "이미 실행 중인 오픈트론 작업이 있습니다.",
+        ));
+    }
+
+    let batch = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches WHERE id = $1
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+
+    if batch.status != "locked" && batch.status != "failed" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "배치를 먼저 마감(locked)한 뒤 실행할 수 있습니다.",
+        ));
+    }
+
+    let wells = sqlx::query_as::<_, WellAssignmentWithRequester>(
+        r#"
+        SELECT w.id, w.batch_id, w.request_id, r.requester_name, w.plate_index,
+               w.well_pos, w.slot_type, w.sample_label, w.is_flagged
+        FROM well_assignments w
+        LEFT JOIN sample_requests r ON r.id = w.request_id
+        WHERE w.batch_id = $1
+        ORDER BY w.plate_index ASC, w.id ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    if wells.is_empty() {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "배정된 웰이 없어 실행할 수 없습니다.",
+        ));
+    }
+
+    // Resolve active protocol for this batch mode (optional during Stage 2 mock-robot testing)
+    let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
+        sqlx::query_as::<_, Protocol>(
+            "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE id = $1",
+        )
+        .bind(pid)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        sqlx::query_as::<_, Protocol>(
+            "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE batch_mode = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
+        )
+        .bind(&batch.mode)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+
+    let (protocol_filename, protocol_bytes, protocol_id, commit_hash) = match protocol {
+        Some(p) => {
+            let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
+            let bytes = std::fs::read(&full_path).map_err(|e| {
+                err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("프로토콜 파일({})을 읽을 수 없습니다: {}", p.file_path, e),
+                )
+            })?;
+            let fname = Path::new(&p.file_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("protocol.py")
+                .to_string();
+            (fname, bytes, Some(p.id), p.commit_hash)
+        }
+        None => {
+            // Only allow dry-run mock payload when connected to mock-robot
+            if !state.config.robot_url.contains("mock") && !state.config.robot_url.contains("127.0.0.1") && !state.config.robot_url.contains("localhost") {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("{} 모드에 활성화된 프로토콜이 없습니다. 탭 3에서 프로토콜을 등록하세요.", batch.mode),
+                ));
+            }
+            let stub = format!(
+                "# Mock-only dry-run stub (batch_mode={})\nrequirements = {{'robotType': 'Flex', 'apiLevel': '2.20'}}\ndef run(protocol): pass\n",
+                batch.mode
+            );
+            (
+                format!("mock_{}.py", batch.mode.to_lowercase()),
+                stub.into_bytes(),
+                None,
+                state.config.git_commit_hash.clone(),
+            )
+        }
+    };
+
+    // 1. Upload protocol + labware/*.json and wait for analyses
+    let remote_protocol_id = state
+        .robot
+        .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    // 2. Upload well map CSV as dataFile
+    let csv_str = build_well_map_csv(&wells);
+    let data_file_id = state
+        .robot
+        .upload_data_file(&format!("batch_{}_wells.csv", batch_id), csv_str.into_bytes())
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    // 3. Create Run with runtime parameters
+    let sample_count = wells.iter().filter(|w| w.slot_type == "sample").count();
+    let mut rt_params = json!({
+        "batch_mode": batch.mode,
+        "sample_count": sample_count,
+    });
+    if let Some(outcome) = &input.mock_outcome {
+        rt_params["mock_outcome"] = json!(outcome);
+    }
+    let rt_files = json!({
+        "well_map_csv": data_file_id
+    });
+
+    let opentrons_run_id = state
+        .robot
+        .create_run(&remote_protocol_id, rt_params, rt_files)
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    // 4. Fetch & attach saved labware offsets
+    if let Ok(offsets) = state.robot.get_labware_offsets().await {
+        let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
+    }
+
+    // 5. Issue play action
+    state
+        .robot
+        .issue_action(&opentrons_run_id, "play")
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    // 6. Persist run record & update batch status
+    let run_record = sqlx::query_as::<_, RunRecord>(
+        r#"
+        INSERT INTO runs (batch_id, protocol_id, commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
+        VALUES ($1, $2, $3, $4, 'running', $5, $6)
+        RETURNING id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
+                  triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        "#,
+    )
+    .bind(batch_id)
+    .bind(protocol_id)
+    .bind(&commit_hash)
+    .bind(&opentrons_run_id)
+    .bind(input.triggered_by.trim())
+    .bind(&input.checklist_snapshot)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
+        .bind(batch_id)
+        .execute(&state.pool)
+        .await;
+
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO robot_logs (run_id, log_level, detail, raw_payload)
+        VALUES ($1, 'info', $2, $3)
+        "#,
+    )
+    .bind(run_record.id)
+    .bind(format!("Run started by {} (opentrons_run_id={})", run_record.triggered_by, opentrons_run_id))
+    .bind(json!({"protocol_id": remote_protocol_id, "data_file_id": data_file_id}))
+    .execute(&state.pool)
+    .await;
+
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "run_started".to_string(),
+        batch_id: Some(batch_id),
+        run_id: Some(run_record.id),
+        status: Some("running".to_string()),
+        message: Some(format!("실행 시작 ({})", run_record.triggered_by)),
+        timestamp: Utc::now(),
+    });
+
+    Ok((StatusCode::CREATED, Json(run_record)))
+}
+
+async fn issue_run_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(run_id): AxumPath<i64>,
+    Json(input): Json<RunActionInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if !matches!(input.action.as_str(), "play" | "pause" | "stop") {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "action은 play, pause, stop 중 하나여야 합니다."));
+    }
+
+    let run = sqlx::query_as::<_, RunRecord>(
+        r#"
+        SELECT id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
+               triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        FROM runs WHERE id = $1
+        "#,
+    )
+    .bind(run_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "실행 기록을 찾을 수 없습니다."))?;
+
+    state
+        .robot
+        .issue_action(&run.opentrons_run_id, &input.action)
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    let _ = sqlx::query(
+        "INSERT INTO robot_logs (run_id, log_level, detail, raw_payload) VALUES ($1, 'info', $2, $3)",
+    )
+    .bind(run.id)
+    .bind(format!("Operator issued action: {}", input.action))
+    .bind(json!({"action": input.action}))
+    .execute(&state.pool)
+    .await;
+
+    Ok(Json(json!({ "ok": true, "run_id": run.id, "action": input.action })))
+}
+
+async fn download_batch_csv(
+    State(state): State<AppState>,
+    AxumPath(batch_id): AxumPath<i64>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    let batch = sqlx::query_as::<_, Batch>(
+        r#"
+        SELECT id, batch_date, mode, cutoff_at, scheduled_run_at, gap_policy, status,
+               total_samples, created_at, locked_at
+        FROM batches WHERE id = $1
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
+
+    let wells = sqlx::query_as::<_, WellAssignmentWithRequester>(
+        r#"
+        SELECT w.id, w.batch_id, w.request_id, r.requester_name, w.plate_index,
+               w.well_pos, w.slot_type, w.sample_label, w.is_flagged
+        FROM well_assignments w
+        LEFT JOIN sample_requests r ON r.id = w.request_id
+        WHERE w.batch_id = $1
+        ORDER BY w.plate_index ASC, w.id ASC
+        "#,
+    )
+    .bind(batch_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let csv = format!("\u{FEFF}{}", build_well_map_csv(&wells));
+    let filename = format!("plate_map_{}_{}.csv", batch.batch_date, batch.mode);
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{}\"", filename),
+            ),
+        ],
+        csv,
+    )
+        .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+struct LogFilter {
+    error_code: Option<String>,
+    run_id: Option<i64>,
+    level: Option<String>,
+}
+
+async fn list_logs(
+    State(state): State<AppState>,
+    Query(filter): Query<LogFilter>,
+) -> Result<Json<Vec<RobotLog>>, (StatusCode, Json<Value>)> {
+    let logs = sqlx::query_as::<_, RobotLog>(
+        r#"
+        SELECT id, run_id, log_level, error_code, error_type, detail, raw_payload, created_at
+        FROM robot_logs
+        WHERE ($1::TEXT IS NULL OR error_code = $1)
+          AND ($2::BIGINT IS NULL OR run_id = $2)
+          AND ($3::TEXT IS NULL OR log_level = $3)
+        ORDER BY created_at DESC
+        LIMIT 200
+        "#,
+    )
+    .bind(filter.error_code.filter(|s| !s.trim().is_empty()))
+    .bind(filter.run_id)
+    .bind(filter.level.filter(|s| !s.trim().is_empty()))
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(logs))
+}
+
+async fn list_protocols(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Protocol>>, (StatusCode, Json<Value>)> {
+    let list = sqlx::query_as::<_, Protocol>(
+        "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols ORDER BY deployed_at DESC LIMIT 50",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(list))
+}
+
+async fn register_protocol(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<RegisterProtocolInput>,
+) -> Result<(StatusCode, Json<Protocol>), (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if !matches!(input.batch_mode.as_str(), "MORNING_OV" | "AFTERNOON_FAST") {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "batch_mode는 MORNING_OV 또는 AFTERNOON_FAST여야 합니다."));
+    }
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    sqlx::query("UPDATE protocols SET is_active = FALSE WHERE batch_mode = $1 AND is_active = TRUE")
+        .bind(&input.batch_mode)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let commit_hash = input
+        .commit_hash
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| state.config.git_commit_hash.clone());
+
+    let row = sqlx::query_as::<_, Protocol>(
+        r#"
+        INSERT INTO protocols (name, file_path, commit_hash, batch_mode, is_active)
+        VALUES ($1, $2, $3, $4, TRUE)
+        RETURNING id, name, file_path, commit_hash, batch_mode, is_active, deployed_at
+        "#,
+    )
+    .bind(input.name.trim())
+    .bind(input.file_path.trim())
+    .bind(commit_hash)
+    .bind(&input.batch_mode)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn deploy_status(State(state): State<AppState>) -> Json<Value> {
+    let active = active_run_count(&state).await;
+    let maintenance = state.maintenance_mode.load(Ordering::SeqCst);
+    Json(json!({
+        "active_runs": active,
+        "deploy_locked": active > 0,
+        "maintenance_mode": maintenance,
+        "commit_hash": state.config.git_commit_hash,
+    }))
+}
+
+async fn set_maintenance_mode(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<MaintenanceModeInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if input.enabled && active_run_count(&state).await > 0 {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "실행 중인 로봇 작업이 있어 유지보수 잠금을 켤 수 없습니다.",
+        ));
+    }
+    state.maintenance_mode.store(input.enabled, Ordering::SeqCst);
+    Ok(Json(json!({ "ok": true, "maintenance_mode": input.enabled })))
+}
