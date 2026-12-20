@@ -17,7 +17,6 @@ pub struct AppConfig {
     pub labware_dir: String,
     pub git_commit_hash: String,
     pub github_repo_url: String,
-    pub static_dir: Option<String>,
 }
 
 impl AppConfig {
@@ -51,10 +50,6 @@ impl AppConfig {
             git_commit_hash: env::var("GIT_COMMIT_HASH").unwrap_or_else(|_| "dev-local".to_string()),
             github_repo_url: env::var("GITHUB_REPO_URL")
                 .unwrap_or_else(|_| "https://github.com/LDM-lab-KUmed/Opentrons".to_string()),
-            static_dir: env::var("STATIC_DIR")
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
         }
     }
 }

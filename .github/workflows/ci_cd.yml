@@ -1,4 +1,4 @@
-name: Opentrons CI/CD & Rollback (Nix)
+name: Opentrons CI/CD & Rollback
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
         required: false
         default: ""
       skip_deploy:
-        description: "Run verification only without deploying to lab server"
+        description: "Run verification only without deploying to Windows runner"
         type: boolean
         required: false
         default: false
@@ -53,7 +53,7 @@ jobs:
       - name: Setup Rust & test backend
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Run Rust unit tests
+      - name: Run Rust unit tests & check
         working-directory: backend
         run: cargo test --locked || cargo test
 
@@ -69,83 +69,71 @@ jobs:
           npm run build
 
   deploy:
-    name: Deploy to Windows WSL2 Server via Nix (with Deploy Lock)
+    name: Deploy to Windows Lab Server (with Deploy Lock)
     needs: verify
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && inputs.skip_deploy != true)
-    runs-on: [self-hosted, linux]
+    runs-on: [self-hosted, windows]
     steps:
       - name: Checkout target ref
         uses: actions/checkout@v4
         with:
           ref: ${{ inputs.target_ref || github.sha }}
 
-      - name: Build Nix packages (before touching running server)
-        shell: bash
-        run: |
-          nix build .#backend --out-link /tmp/opentrons-next-backend
-          nix build .#frontend --out-link /tmp/opentrons-next-frontend
-          nix build .#mock-robot --out-link /tmp/opentrons-next-mock
-
       - name: Wait for Deploy Lock (block while Flex is running)
-        shell: bash
+        shell: pwsh
         run: |
-          for i in $(seq 1 60); do
-            STATUS_JSON=$(curl -sf --max-time 5 http://127.0.0.1:3000/api/deploy/status || true)
-            if [ -z "$STATUS_JSON" ]; then
-              echo "Backend not reachable yet (first deploy or stopped). Proceeding."
+          $maxRetries = 60
+          for ($i = 1; $i -le $maxRetries; $i++) {
+            try {
+              $res = Invoke-RestMethod -Uri "http://localhost:3000/api/deploy/status" -TimeoutSec 5
+              if (-not $res.deploy_locked) {
+                Write-Host "Deploy Lock is clear (active_runs=$($res.active_runs)). Proceeding."
+                exit 0
+              }
+              Write-Host "[$i/$maxRetries] Flex run active (active_runs=$($res.active_runs)); waiting 30s..."
+              Start-Sleep -Seconds 30
+            } catch {
+              Write-Host "Backend not reachable yet (first deploy or stopped). Proceeding."
               exit 0
-            fi
-            LOCKED=$(echo "$STATUS_JSON" | jq -r '.deploy_locked')
-            if [ "$LOCKED" != "true" ]; then
-              echo "Deploy Lock is clear. Proceeding."
-              exit 0
-            fi
-            echo "[$i/60] Flex run active; waiting 30s..."
-            sleep 30
-          done
-          echo "Timed out waiting for active Flex run to finish." >&2
+            }
+          }
+          Write-Error "Timed out waiting for active Flex run to finish."
           exit 1
 
       - name: Enable backend maintenance lock (prevent run race condition)
-        shell: bash
+        shell: pwsh
         env:
           ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
         run: |
-          PIN="${ADMIN_PIN:-1234}"
-          curl -sf --max-time 5 -X POST http://127.0.0.1:3000/api/deploy/maintenance \
-            -H "X-Admin-Pin: $PIN" \
-            -H "Content-Type: application/json" \
-            -d '{"enabled": true}' || echo "Maintenance lock skipped (server offline)."
+          $pin = if ($env:ADMIN_PIN) { $env:ADMIN_PIN } else { "1234" }
+          try {
+            Invoke-RestMethod `
+              -Method Post `
+              -Uri "http://localhost:3000/api/deploy/maintenance" `
+              -Headers @{ "X-Admin-Pin" = $pin } `
+              -ContentType "application/json" `
+              -Body '{"enabled": true}' `
+              -TimeoutSec 5 | Out-Null
+            Write-Host "Maintenance lock enabled."
+          } catch {
+            Write-Host "Maintenance lock skipped (server offline or first boot)."
+          }
 
-      - name: Sync protocols, labware, and Windows Opentrons App fallback folder
-        shell: bash
+      - name: Sync manual Opentrons App fallback folder
+        shell: pwsh
         run: |
-          SERVER_DIR="${OPENTRONS_SERVER_DIR:-/srv/opentrons}"
-          mkdir -p "$SERVER_DIR/protocols" "$SERVER_DIR/labware"
-          cp -f protocols/*.py "$SERVER_DIR/protocols/" 2>/dev/null || true
-          cp -f labware/*.json "$SERVER_DIR/labware/" 2>/dev/null || true
+          $fallback = Join-Path $env:USERPROFILE "Desktop\Opentrons_Manual_Protocols"
+          New-Item -ItemType Directory -Force -Path $fallback | Out-Null
+          Get-ChildItem -Path "protocols\*.py" -ErrorAction SilentlyContinue | Copy-Item -Destination $fallback -Force
+          Get-ChildItem -Path "labware\*.json" -ErrorAction SilentlyContinue | Copy-Item -Destination $fallback -Force
+          Write-Host "Synced protocols/labware to $fallback"
 
-          # Sync to Windows Desktop manual fallback folder if accessible via /mnt/c
-          WIN_FALLBACK="${WINDOWS_FALLBACK_DIR:-}"
-          if [ -n "$WIN_FALLBACK" ] && [ -d "$(dirname "$WIN_FALLBACK")" ]; then
-            mkdir -p "$WIN_FALLBACK"
-            cp -f protocols/*.py "$WIN_FALLBACK/" 2>/dev/null || true
-            cp -f labware/*.json "$WIN_FALLBACK/" 2>/dev/null || true
-          fi
-
-      - name: Atomically switch Nix symlinks & restart systemd service (preserve PostgreSQL)
-        shell: bash
+      - name: Update backend & frontend containers (preserve db / pgdata)
+        shell: pwsh
         run: |
-          SERVER_DIR="${OPENTRONS_SERVER_DIR:-/srv/opentrons}"
-          COMMIT_SHORT=$(git rev-parse --short HEAD)
-          mkdir -p "$SERVER_DIR"
-
-          ln -sfn "$(readlink -f /tmp/opentrons-next-backend)" "$SERVER_DIR/current-backend"
-          ln -sfn "$(readlink -f /tmp/opentrons-next-frontend)" "$SERVER_DIR/current-frontend"
-          ln -sfn "$(readlink -f /tmp/opentrons-next-mock)" "$SERVER_DIR/current-mock"
-          echo "GIT_COMMIT_HASH=$COMMIT_SHORT" > "$SERVER_DIR/release.env"
-
-          sudo systemctl restart opentrons-backend
-          echo "Deployed Nix build for commit $COMMIT_SHORT successfully."
+          $env:GIT_COMMIT_HASH = (git rev-parse --short HEAD)
+          docker compose up -d db mock-robot
+          docker compose up -d --build --no-deps backend frontend
+          Write-Host "Deployed commit $env:GIT_COMMIT_HASH successfully."
