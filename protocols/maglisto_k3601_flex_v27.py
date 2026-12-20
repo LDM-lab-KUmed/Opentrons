@@ -1,30 +1,30 @@
-"""BIONEER MagListo 5M Plasmid Extraction Kit (K-3601) — Opentrons Flex v27 (Optimized).
+"""BIONEER MagListo 5M Plasmid Extraction Kit (K-3601) — Opentrons Flex v27 (Heater-Shaker Optimized).
 
-Upgrades & Fixes from v26:
-1. Matches CURRENT physical Flex deck (Opentrons_Flex_Current_Deck_17904):
-   - Removed absent modules: Thermocycler, Absorbance Reader, Heater-Shaker.
-   - Updated module slots: Magnetic Block GEN1 -> C1, Temperature Module GEN2 -> D1.
-   - Uses Gripper + Left 1000 uL 1-ch + Right 1000 uL 8-ch + Trash Bin D3 + Staging A4/B4/C4.
-   - Uses both 200 uL filter tip rack (A1) and 1000 uL filter tip racks (A2, A3, staging A4/B4).
-2. Fixes all v26 bugs & safety gaps:
-   - Unified signed X-offset calculation across move_liquid() and waste_from() (with 0.0 mm ring-magnet mode).
-   - Eliminated hardcoded y=-13.5 mm partial-nozzle reservoir hack (full 8-channel centered at y=0).
-   - Eliminated PM1 >1000 uL single-aspirate overflow (8-channel column-wise dispense from reservoir).
-   - Default wet_run_confirmed=False safety gate enforced on real Flex (skipped during opentrons_simulate).
-   - Updated pause instructions and metadata description.
-3. Biological & quality improvements:
-   - Gentle low-speed pipette mixing replaces Heater-Shaker for P2/PC to prevent gDNA shearing.
-   - 80% EtOH split into 500 uL x 2 with 20 uL air gap to prevent dripping & volatility loss.
-   - Dedicated ultra-low flow rate (25 uL/s) for WE 25 uL residual removal and final eluate recovery.
-   - Added 30 s settle + secondary residual aspiration + configurable air-dry step (default 3 min) before elution.
-   - A/B test switch `skip_we_wash` for Magnetic Block GEN1 ring-magnet validation.
-4. Central server & throughput upgrades:
-   - Parameterized via add_parameters(): `batch_mode` (MORNING_OV / AFTERNOON_FAST), `sample_count` (1-32),
-     `elution_volume_ul`, `use_temp_module_elution`, `skip_we_wash`, `air_dry_minutes`, `wet_run_confirmed`.
-   - Tip conservation: reuses same column tips for EtOH dispense->mix, WE bulk->residual discard, DW dispense->mix.
-   - Non-blocking background preheat on D1 Temp Module when `use_temp_module_elution=True`.
-   - Supports 1-32 samples (1-4 columns) on a single 96 deep-well plate (Cols 1-4 crude, 5-8 intermediate, 9-12 clean)
-     and outputs directly into a 96-well PCR elution plate (B1) matching the central server plate map.
+Deck layout (matches lab Flex hardware + Heater-Shaker GEN1 on B1):
+- A1: 200 uL Filter Tip Rack (low-volume beads, elution DW, final recovery)
+- A2, A3, C3: 1000 uL Filter Tip Racks (active)
+- A4, B4: 1000 uL Filter Tip Racks (Staging Area spares); C4: empty Gripper swap slot
+- B1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter
+      (Also supports custom 24-well 1.7 mL tube rack via labware/*.json for tube-based workflows)
+- B2: 12-well Reagent Reservoir (nest_12_reservoir_15ml)
+- B3: Liquid Waste Reservoir (nest_1_reservoir_195ml)
+- C1: Magnetic Block GEN1
+- C2: Working 96 Deep-Well Plate (Cols 1-4 crude, 5-8 intermediate, 9-12 clean)
+- D1: Temperature Module GEN2 + 24-well Aluminum Block
+- D2: Clean 96-well PCR Elution Output Plate
+- D3: Trash Bin
+
+Key improvements over v26:
+1. Matches physical Flex deck (removed absent Thermocycler & Absorbance Reader; C1 MagBlock, D1 TempMod, B1 Heater-Shaker).
+2. Unified signed X-offset across move_liquid & waste_column (default center=0.0 mm for 96-ring MagBlock GEN1).
+3. Eliminated hardcoded y=-13.5 mm partial-nozzle hack (full 8-channel centered at y=0).
+4. Eliminated PM1 >1000 uL single-aspirate overflow (8-channel column-wise dispense from B2:A1).
+5. Heater-Shaker P2/PC gentle shaking (default 1000 rpm, configurable 400-1800 rpm to avoid gDNA shearing)
+   + saves tips by dispensing P2/PC above liquid with a single tip column.
+6. Non-blocking background 60C preheating on Heater-Shaker during EtOH wash -> zero heat-up wait at elution!
+7. 80% EtOH split into 500 uL x 2 + 20 uL air gap; ultra-low 25 uL/s flow rate for WE 25 uL residual & elution recovery;
+   30 s settle + secondary residual removal + configurable air-dry step (default 3 min).
+8. Runtime parameters via add_parameters() for central server integration (MORNING_OV / AFTERNOON_FAST, 1-32 samples).
 """
 
 from __future__ import annotations
@@ -35,17 +35,16 @@ from opentrons.types import Point
 
 requirements = {"robotType": "Flex", "apiLevel": "2.22"}
 metadata = {
-    "protocolName": "BIONEER MagListo K-3601 Flex v27 | 8ch Optimized (1-32 samples)",
+    "protocolName": "BIONEER MagListo K-3601 Flex v27 | Heater-Shaker + 8ch (1-32 samples)",
     "author": "LDM-lab-KUmed Automation",
     "description": (
         "Optimized BIONEER MagListo 5M Plasmid Miniprep for Opentrons Flex "
-        "(C1 MagBlock GEN1, D1 TempMod GEN2, D3 Trash, A4-C4 Staging, Gripper). "
-        "Single 96-deep-well plate (Cols 1-4 crude, 5-8 intermediate, 9-12 clean) -> B1 96-well elution plate."
+        "(B1 Heater-Shaker, C1 MagBlock GEN1, D1 TempMod GEN2, D3 Trash, A4-C4 Staging, Gripper). "
+        "Single 96-deep-well plate (Cols 1-4 crude, 5-8 intermediate, 9-12 clean) -> D2 96-well elution plate."
     ),
 }
 
 # ======================== TUNABLE CONSTANTS ========================
-# Labware identifiers (update if exact reservoir/plate brand differs after physical check)
 DEEP_WELL_LABWARE = "nest_96_wellplate_2ml_deep"
 ELUTION_PLATE_LABWARE = "opentrons_96_wellplate_200ul_pcr_full_skirt"
 REAGENT_RES_LABWARE = "nest_12_reservoir_15ml"
@@ -53,16 +52,16 @@ WASTE_RES_LABWARE = "nest_1_reservoir_195ml"
 TIPRACK_200_LABWARE = "opentrons_flex_96_filtertiprack_200ul"
 TIPRACK_1000_LABWARE = "opentrons_flex_96_filtertiprack_1000ul"
 TEMP_24_BLOCK_LABWARE = "opentrons_24_aluminumblock_nest_1.5ml_snapcap"
-TEMP_96_DEEP_ADAPTER = "opentrons_96_deep_well_temp_mod_adapter"
+HS_96_DEEP_ADAPTER = "opentrons_96_deep_well_adapter"
 
 # Magnetic Block GEN1 uses 96 ring magnets (beads form a ring around the wall).
-# Set "center" (0.0 mm) for symmetric ring magnets, or "left"/"right" if directional offset is validated.
+# Set "center" (0.0 mm) for symmetric ring magnets, or "left"/"right" after physical validation.
 BEAD_PELLET_SIDE_X = "center"  # "center" | "left" | "right"
 BEAD_SAFE_OFFSET_MM = 1.5
 LOW_VOLUME_OFFSET_MM = 0.5
 WE_WALL_OFFSET_MM = 2.0
 
-# Volumes (uL) — based on BIONEER One Page Protocol V2/2021-07-14
+# Volumes (uL) — BIONEER One Page Protocol V2/2021-07-14
 PM1_UL = 200
 P2_UL = 200
 PC_UL = 200
@@ -71,7 +70,7 @@ SECOND_CLEAR_UL = 500
 PB_UL = 600
 NANO_BEAD_UL = 50
 BIND_DISCARD_UL = 1100
-ETOH_SPLIT_UL = 500  # 500 uL x 2 = 1000 uL (with air gap)
+ETOH_SPLIT_UL = 500  # 500 uL x 2 = 1000 uL with air gap
 ETOH_AIR_GAP_UL = 20
 ETOH_DISCARD_UL = 1000
 WE_UL = 700
@@ -81,13 +80,13 @@ WE_RESIDUAL_UL = 25
 # Flow rates (uL/s)
 BULK_ASPIRATE_RATE = 180
 BULK_DISPENSE_RATE = 280
-GENTLE_LYSIS_ASPIRATE_RATE = 50   # Prevents gDNA shearing during P2/PC mixing
+GENTLE_LYSIS_ASPIRATE_RATE = 50
 GENTLE_LYSIS_DISPENSE_RATE = 80
 MIX_ASPIRATE_RATE = 220
 MIX_DISPENSE_RATE = 320
-LOW_VOL_ASPIRATE_RATE = 25        # Ultra-low speed for WE 25 uL & final eluate recovery
+LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
-WE_WALL_DISPENSE_RATE = 60        # Slow wall dispense so ring-magnet beads stay undisturbed
+WE_WALL_DISPENSE_RATE = 60
 
 # Heights (mm)
 RES_ASPIRATE_MM = 0.8
@@ -95,13 +94,15 @@ BULK_WASTE_HEIGHT_MM = 3.5
 CLEAR_ASPIRATE_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
 
-# Optimized magnetic & process timings (minutes)
+# Optimized timings
+LYSIS_SHAKE_SEC = 30
 DEBRIS_MAG_1_MIN = 2.5
 DEBRIS_MAG_2_MIN = 1.5
 BIND_MAG_MIN = 2.5
 ETOH_MAG_MIN = 1.5
 WE_MAG_MIN = 1.5
-ELUTION_HEAT_MIN = 1.0
+ELUTION_60C_MIN = 1.0
+ELUTION_SHAKE_RPM = 1000
 ELUTION_MAG_MIN = 1.5
 # ===================================================================
 
@@ -136,10 +137,19 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         unit="uL",
     )
     parameters.add_bool(
-        variable_name="use_temp_module_elution",
-        display_name="D1 60C TempMod Elution",
-        description="Enable only when 96 Deep Well Thermal Adapter is on D1.",
-        default=False,
+        variable_name="use_heater_shaker",
+        display_name="Use B1 Heater-Shaker",
+        description="Use B1 Heater-Shaker for P2/PC gentle shake and 60C elution.",
+        default=True,
+    )
+    parameters.add_int(
+        variable_name="lysis_shake_rpm",
+        display_name="P2/PC Shake RPM",
+        description="Gentle RPM (default 1000) to avoid gDNA shearing.",
+        default=1000,
+        minimum=400,
+        maximum=1800,
+        unit="rpm",
     )
     parameters.add_bool(
         variable_name="skip_we_wash",
@@ -169,17 +179,18 @@ def _signed_x(magnitude_mm: float) -> float:
         return +magnitude_mm
     if BEAD_PELLET_SIDE_X == "right":
         return -magnitude_mm
-    return 0.0  # symmetric center for 96 ring-magnet block
+    return 0.0
 
 
 def run(protocol: protocol_api.ProtocolContext) -> None:
     p = protocol.params
 
-    # Safety lock on real robot (allows opentrons_simulate CI to pass with default params)
+    # Safety lock on real robot (skipped during opentrons_simulate CI)
     if not protocol.is_simulating() and not p.wet_run_confirmed:
         raise RuntimeError(
-            "SAFETY LOCK: Confirm tip-rack lids are removed, deck configuration (C1 Mag, D1 Temp, D3 Trash, A4-C4 Staging) "
-            "matches physical hardware, and Labware Offsets are validated before setting wet_run_confirmed=True."
+            "SAFETY LOCK: Confirm tip-rack lids are removed, deck configuration "
+            "(B1 Heater-Shaker, C1 MagBlock, D1 TempMod, D3 Trash, A4-C4 Staging) matches physical hardware, "
+            "and Labware Offsets are validated before setting wet_run_confirmed=True."
         )
 
     num_cols = math.ceil(p.sample_count / 8)
@@ -191,18 +202,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     else:
         elution_add_ul = 30 if p.batch_mode == "MORNING_OV" else 15
 
-    # Leave ~3-8 uL safety margin above bead pellet
     elution_recovery_ul = max(10, elution_add_ul - (8 if elution_add_ul >= 30 else 3))
 
     # ======================== DECK & MODULES ========================
+    hs = None
+    hs_adapter = None
+    if p.use_heater_shaker:
+        hs = protocol.load_module("heaterShakerModuleV1", "B1")
+        hs_adapter = hs.load_adapter(HS_96_DEEP_ADAPTER)
+
     mag = protocol.load_module("magneticBlockV1", "C1")
     temp_mod = protocol.load_module("temperature module gen2", "D1")
-    if p.use_temp_module_elution:
-        temp_adapter = temp_mod.load_adapter(TEMP_96_DEEP_ADAPTER)
-    else:
-        temp_adapter = None
-        temp_mod.load_labware(TEMP_24_BLOCK_LABWARE)
-
+    temp_mod.load_labware(TEMP_24_BLOCK_LABWARE)
     trash = protocol.load_trash_bin("D3")
 
     # Tip racks: A1 (200 uL), A2/A3/C3 (1000 uL active), A4/B4 (1000 uL staging spares, C4 empty swap slot)
@@ -213,13 +224,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     staging_1000_1 = protocol.load_labware(TIPRACK_1000_LABWARE, "A4")
     staging_1000_2 = protocol.load_labware(TIPRACK_1000_LABWARE, "B4")
 
-    # Labware on working slots
-    elution_plate = protocol.load_labware(ELUTION_PLATE_LABWARE, "B1", label="Elution Output Plate (96-well)")
+    # Working labware
     res = protocol.load_labware(REAGENT_RES_LABWARE, "B2", label="Reagent Reservoir (12-well)")
     waste = protocol.load_labware(WASTE_RES_LABWARE, "B3", label="Liquid Waste")["A1"]
     plate = protocol.load_labware(DEEP_WELL_LABWARE, "C2", label="MagListo Working Deep-Well Plate")
+    elution_plate = protocol.load_labware(ELUTION_PLATE_LABWARE, "D2", label="Elution Output Plate (96-well)")
 
-    # Pipettes (right 8-channel is primary; left 1-channel loaded to match physical gantry)
+    # Pipettes
     _p1000_1ch = protocol.load_instrument("flex_1channel_1000", "left", tip_racks=[tiprack_200, tiprack_1000_1])
     p1000_8ch = protocol.load_instrument(
         "flex_8channel_1000",
@@ -229,7 +240,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p1000_8ch.flow_rate.aspirate = BULK_ASPIRATE_RATE
     p1000_8ch.flow_rate.dispense = BULK_DISPENSE_RATE
 
-    # Track 1000 uL tip columns + automatic Gripper staging replenishment (C4 -> A4 -> B4)
+    # Automatic Gripper staging tip-rack replenishment (C4 -> A4 -> B4)
     active_1000_racks = [tiprack_1000_1, tiprack_1000_2, tiprack_1000_3]
     staging_racks = [(staging_1000_1, "A4"), (staging_1000_2, "B4")]
     empty_swap_slot = "C4"
@@ -274,7 +285,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     we_wells = [res["A10"], res["A11"]]
     elution_buf = res["A12"]
 
-    # Column groups on single 96-deep-well plate (C2) & output plate (B1)
+    # Column groups on single 96-deep-well plate (C2) & output plate (D2)
     crude_cols = [plate.rows()[0][i] for i in range(0, num_cols)]         # Cols 1..num_cols
     inter_cols = [plate.rows()[0][i] for i in range(4, 4 + num_cols)]     # Cols 5..4+num_cols
     clean_cols = [plate.rows()[0][i] for i in range(8, 8 + num_cols)]     # Cols 9..8+num_cols
@@ -296,6 +307,17 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         finally:
             p1000_8ch.flow_rate.aspirate, p1000_8ch.flow_rate.dispense = prev
 
+    def shake_plate(dest_after: object, rpm: int, seconds: int, msg: str) -> None:
+        assert hs is not None and hs_adapter is not None
+        hs.open_labware_latch()
+        protocol.move_labware(plate, hs_adapter, use_gripper=True)
+        hs.close_labware_latch()
+        hs.set_and_wait_for_shake_speed(rpm)
+        protocol.delay(seconds=seconds, msg=msg)
+        hs.deactivate_shaker()
+        hs.open_labware_latch()
+        protocol.move_labware(plate, dest_after, use_gripper=True)
+
     def waste_column(src: protocol_api.Well, total_ul: float, height_mm: float, x_mm: float, asp_rate: float = BULK_ASPIRATE_RATE) -> None:
         prev_asp = p1000_8ch.flow_rate.aspirate
         p1000_8ch.flow_rate.aspirate = asp_rate
@@ -312,13 +334,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== PRE-RUN CHECKLIST PAUSE ========================
     protocol.pause(
-        f"[MagListo v27 | {p.batch_mode} | {p.sample_count} samples ({num_cols} col)] "
+        f"[MagListo v27 | {p.batch_mode} | {p.sample_count} samples ({num_cols} col) | HS={'ON' if p.use_heater_shaker else 'OFF'}] "
         "VERIFY BEFORE START: "
         "(1) A1 200uL & A2/A3/C3/A4/B4 1000uL tip-rack lids REMOVED (keep C4 empty as swap slot); "
         "(2) C2 Deep-Well Plate Cols 1-4 contain spun-down bacterial pellets; "
         "(3) B2 12-well reservoir filled: A1 PM1(+RNase A, mixed), A2 P2 (clear, 56C warmed if precipitated), "
         "A3 PC, A4-A5 PB, A6 NanoBeads, A7-A9 fresh 80% EtOH, A10-A11 WE, A12 DW/EA; "
-        "(4) B3 empty Waste, B1 clean 96-well Elution Plate, C1 MagBlock, D1 TempMod, D3 Trash Bin."
+        "(4) B1 Heater-Shaker(+96 Deep Well Adapter), B3 empty Waste, C1 MagBlock, D1 TempMod, D2 clean 96-well Elution Plate, D3 Trash Bin."
     )
 
     # ======================== STEP 1: PM1 RESUSPENSION ========================
@@ -331,28 +353,48 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         mix_well(col, 6, 160, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.5)
         drop_tip()
 
-    # ======================== STEP 2: P2 LYSIS (GENTLE MIX) ========================
-    protocol.comment("Step 2: Add P2 (200 uL) and gently pipette-mix (no vortex/high-rpm shear)")
-    for col in crude_cols:
+    # ======================== STEP 2: P2 LYSIS ========================
+    if p.use_heater_shaker and hs is not None:
+        protocol.comment(f"Step 2: Dispense P2 (200 uL) above liquid and shake gently ({p.lysis_shake_rpm} rpm x {LYSIS_SHAKE_SEC}s)")
         pick_1000_tip()
-        p1000_8ch.aspirate(P2_UL, p2.bottom(RES_ASPIRATE_MM))
-        p1000_8ch.dispense(P2_UL, col.top(-3))
-        mix_well(col, 5, 250, GENTLE_LYSIS_ASPIRATE_RATE, GENTLE_LYSIS_DISPENSE_RATE, z_mm=2.0)
+        for col in crude_cols:
+            p1000_8ch.aspirate(P2_UL, p2.bottom(RES_ASPIRATE_MM))
+            p1000_8ch.dispense(P2_UL, col.top(-3))
+            p1000_8ch.blow_out(col.top(-3))
         drop_tip()
-    protocol.delay(seconds=45, msg="Gentle alkaline lysis incubation")
+        shake_plate("C2", p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "P2 gentle lysis shaking on B1 Heater-Shaker")
+    else:
+        protocol.comment("Step 2: Add P2 (200 uL) and gently pipette-mix (Heater-Shaker disabled)")
+        for col in crude_cols:
+            pick_1000_tip()
+            p1000_8ch.aspirate(P2_UL, p2.bottom(RES_ASPIRATE_MM))
+            p1000_8ch.dispense(P2_UL, col.top(-3))
+            mix_well(col, 5, 250, GENTLE_LYSIS_ASPIRATE_RATE, GENTLE_LYSIS_DISPENSE_RATE, z_mm=2.0)
+            drop_tip()
+        protocol.delay(seconds=45, msg="Gentle alkaline lysis incubation")
 
     # ======================== STEP 3: PC NEUTRALIZATION ========================
-    protocol.comment("Step 3: Add PC (200 uL) and gently pipette-mix")
-    for col in crude_cols:
+    if p.use_heater_shaker and hs is not None:
+        protocol.comment(f"Step 3: Dispense PC (200 uL) above liquid, shake gently, and move directly to C1 MagBlock")
         pick_1000_tip()
-        p1000_8ch.aspirate(PC_UL, pc.bottom(RES_ASPIRATE_MM))
-        p1000_8ch.dispense(PC_UL, col.top(-3))
-        mix_well(col, 5, 350, GENTLE_LYSIS_ASPIRATE_RATE, GENTLE_LYSIS_DISPENSE_RATE, z_mm=2.0)
+        for col in crude_cols:
+            p1000_8ch.aspirate(PC_UL, pc.bottom(RES_ASPIRATE_MM))
+            p1000_8ch.dispense(PC_UL, col.top(-3))
+            p1000_8ch.blow_out(col.top(-3))
         drop_tip()
+        shake_plate(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "PC gentle neutralization shaking on B1 Heater-Shaker")
+    else:
+        protocol.comment("Step 3: Add PC (200 uL) and gently pipette-mix, then move to C1 MagBlock")
+        for col in crude_cols:
+            pick_1000_tip()
+            p1000_8ch.aspirate(PC_UL, pc.bottom(RES_ASPIRATE_MM))
+            p1000_8ch.dispense(PC_UL, col.top(-3))
+            mix_well(col, 5, 350, GENTLE_LYSIS_ASPIRATE_RATE, GENTLE_LYSIS_DISPENSE_RATE, z_mm=2.0)
+            drop_tip()
+        protocol.move_labware(plate, mag, use_gripper=True)
 
     # ======================== STEP 4: DUAL MAGNETIC CLARIFICATION ========================
-    protocol.comment("Step 4: Move plate to C1 Magnetic Block for dual debris clarification")
-    protocol.move_labware(plate, mag, use_gripper=True)
+    protocol.comment("Step 4: Dual debris clarification on C1 Magnetic Block")
     protocol.delay(minutes=DEBRIS_MAG_1_MIN, msg="First debris magnetic clearing on C1")
 
     for src, dst in zip(crude_cols, inter_cols):
@@ -374,7 +416,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== STEP 5: PB + MAGNETIC NANO BEADS BINDING ========================
     protocol.comment("Step 5: Add PB (600 uL) and Magnetic NanoBeads (50 uL) to clean wells")
-    # Dispense PB (single tip reused across clean columns since dispensing above liquid)
     pick_1000_tip()
     for idx, col in enumerate(clean_cols):
         pb_src = pb_wells[idx // 2]
@@ -383,7 +424,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1000_8ch.blow_out(col.top(-3))
     drop_tip()
 
-    # Dispense Magnetic NanoBeads with 200 uL filter tips (pre-mixed well!)
     pick_200_tip()
     mix_well(bead_well, 8, 150, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.5)
     for col in clean_cols:
@@ -392,7 +432,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1000_8ch.blow_out(col.top(-3))
     drop_tip()
 
-    # Thorough off-magnet DNA binding mix (10 cycles x 750 uL)
     for col in clean_cols:
         pick_1000_tip()
         mix_well(col, 10, 750, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=2.0)
@@ -406,14 +445,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         waste_column(col, BIND_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
         drop_tip()
 
-    # Start non-blocking background preheat on D1 Temp Module if 60C elution is enabled
-    if p.use_temp_module_elution:
-        protocol.comment("Preheating D1 Temperature Module to 60C in background")
-        temp_mod.start_set_temperature(60)
+    # Non-blocking background preheat on B1 Heater-Shaker so 60C is ready by Step 9
+    if p.use_heater_shaker and hs is not None:
+        protocol.comment("Preheating B1 Heater-Shaker to 60C in background during EtOH washes")
+        hs.set_target_temperature(60)
 
     # ======================== STEP 6 & 7: 80% EtOH WASH x2 (500 uL x2 + AIR GAP) ========================
     for wash_num in (1, 2):
-        protocol.comment(f"Step {5 + wash_num}: 80% EtOH Wash #{wash_num} (500 uL x 2 with air gap; tip reused for mix)")
+        protocol.comment(f"Step {5 + wash_num}: 80% EtOH Wash #{wash_num} (500 uL x 2 + air gap; tip reused for mix)")
         protocol.move_labware(plate, "C2", use_gripper=True)
 
         for idx, col in enumerate(clean_cols):
@@ -424,7 +463,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1000_8ch.air_gap(ETOH_AIR_GAP_UL)
                 p1000_8ch.dispense(ETOH_SPLIT_UL + ETOH_AIR_GAP_UL, col.top(-3))
                 p1000_8ch.blow_out(col.top(-3))
-            # Reuse same tip immediately for off-magnet wash mix (saves 1 column of tips per wash)
             mix_well(col, 8, 700, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=2.0)
             drop_tip()
 
@@ -454,7 +492,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
         protocol.delay(minutes=WE_MAG_MIN, msg="WE wash contact on C1 Magnetic Block")
 
-        # Bulk WE discard + 30s settle + low-speed residual 25 uL removal with SAME tip (saves tips!)
         for col in clean_cols:
             pick_1000_tip()
             waste_column(col, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
@@ -462,18 +499,17 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             waste_column(col, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
             drop_tip()
     else:
-        protocol.comment("Step 8: WE wash skipped (A/B test mode); performing secondary EtOH residual removal")
+        protocol.comment("Step 8: WE wash skipped (A/B test); performing secondary EtOH residual removal")
         protocol.delay(seconds=30, msg="EtOH wall drainage before secondary residual removal")
         for col in clean_cols:
             pick_200_tip()
             waste_column(col, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
             drop_tip()
 
-    # Air-dry step to eliminate residual EtOH before low-volume elution
     if p.air_dry_minutes > 0:
         protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying beads on C1 ({p.air_dry_minutes} min)")
 
-    # ======================== STEP 9: ELUTION (DW / EA) ========================
+    # ======================== STEP 9: 60C ELUTION (DW / EA) ========================
     protocol.comment(f"Step 9: Elution with {elution_add_ul} uL ({p.batch_mode}); reuse 200 uL tip for mix")
     protocol.move_labware(plate, "C2", use_gripper=True)
 
@@ -485,19 +521,25 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         mix_well(col, 10, mix_vol, LOW_VOL_ASPIRATE_RATE * 2, LOW_VOL_DISPENSE_RATE * 2, z_mm=0.8)
         drop_tip()
 
-    if p.use_temp_module_elution and temp_adapter is not None:
-        protocol.move_labware(plate, temp_adapter, use_gripper=True)
-        temp_mod.await_temperature(60)
-        protocol.delay(minutes=ELUTION_HEAT_MIN, msg="60C elution on D1 Temperature Module")
-        temp_mod.deactivate()
+    if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+        hs.open_labware_latch()
+        protocol.move_labware(plate, hs_adapter, use_gripper=True)
+        hs.close_labware_latch()
+        hs.wait_for_temperature()
+        hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
+        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on B1 Heater-Shaker")
+        hs.deactivate_shaker()
+        hs.deactivate_heater()
+        hs.open_labware_latch()
+        protocol.move_labware(plate, mag, use_gripper=True)
     else:
-        protocol.delay(minutes=2.0, msg="Room-temperature elution incubation (D1 96-well adapter not enabled)")
+        protocol.delay(minutes=2.0, msg="Room-temperature elution incubation (Heater-Shaker disabled)")
+        protocol.move_labware(plate, mag, use_gripper=True)
 
-    protocol.move_labware(plate, mag, use_gripper=True)
     protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final magnetic separation before eluate recovery")
 
     # ======================== STEP 10: ULTRA-LOW-SPEED ELUATE RECOVERY ========================
-    protocol.comment(f"Step 10: Recovering {elution_recovery_ul} uL clean plasmid DNA into B1 96-well plate")
+    protocol.comment(f"Step 10: Recovering {elution_recovery_ul} uL clean plasmid DNA into D2 96-well plate")
     prev_rates = (p1000_8ch.flow_rate.aspirate, p1000_8ch.flow_rate.dispense)
     p1000_8ch.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE
     p1000_8ch.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
@@ -512,7 +554,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1000_8ch.flow_rate.aspirate, p1000_8ch.flow_rate.dispense = prev_rates
 
     protocol.comment(
-        f"DONE [MagListo v27 | {p.batch_mode} | {p.sample_count} samples ({num_cols} cols)]: "
-        f"Eluates in B1 Cols 1-{num_cols} (target {elution_recovery_ul} uL). "
+        f"DONE [MagListo v27 HS={'ON' if p.use_heater_shaker else 'OFF'} | {p.batch_mode} | {p.sample_count} samples ({num_cols} cols)]: "
+        f"Eluates in D2 Cols 1-{num_cols} (target {elution_recovery_ul} uL). "
         f"Tips used: {used_tips_1000}x 1000uL + {used_tips_200}x 200uL."
     )
