@@ -62,7 +62,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     spawn_background_poller(state.clone());
 
-    let app = routes::build_router(state)
+    let mut app = routes::build_router(state);
+
+    if let Some(static_dir) = &config.static_dir {
+        let index_file = format!("{}/index.html", static_dir.trim_end_matches('/'));
+        tracing::info!("Serving frontend SPA from {}", static_dir);
+        let serve_dir = tower_http::services::ServeDir::new(static_dir)
+            .not_found_service(tower_http::services::ServeFile::new(index_file));
+        app = app.fallback_service(serve_dir);
+    }
+
+    let app = app
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))
         .layer(TraceLayer::new_for_http());
 
