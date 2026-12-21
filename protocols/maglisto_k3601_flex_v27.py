@@ -34,7 +34,7 @@ from opentrons.types import Point
 
 requirements = {"robotType": "Flex", "apiLevel": "2.22"}
 metadata = {
-    "protocolName": "BIONEER MagListo K-3601 Flex v27 | Heater-Shaker + 1ch/8ch Auto (1-32 samples)",
+    "protocolName": "BIONEER MagListo K-3601 Flex v27 [Standard / 기본] (1-32 samples)",
     "author": "LDM-lab-KUmed Automation",
     "description": (
         "Optimized BIONEER MagListo 5M Plasmid Miniprep for Opentrons Flex "
