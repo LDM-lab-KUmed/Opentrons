@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
+import { DeckSetupGuide, GuideKitKey, resolveGuideKitKey } from './components/DeckSetupGuide';
 import { PlateMap96 } from './components/PlateMap96';
 import type {
   AssayType,
@@ -14,7 +15,7 @@ import type {
   RunRecord,
 } from './types';
 
-type TopTab = 'reservation' | 'quickrun' | 'history';
+type TopTab = 'reservation' | 'quickrun' | 'guide' | 'history';
 type ReservationSubTab = 'apply' | 'operate';
 
 const QUICK_COUNTS = [1, 2, 4, 8, 12, 16];
@@ -208,6 +209,13 @@ export const App: React.FC = () => {
   const [qrSampleCount, setQrSampleCount] = useState<number>(8);
   const [qrElutionUl, setQrElutionUl] = useState<number>(30);
   const [qrChecklist, setQrChecklist] = useState<Record<string, boolean>>({});
+
+  // Deck & Protocol Guide tab + inline pre-run preview toggles
+  const [guideKit, setGuideKit] = useState<GuideKitKey>('maglisto');
+  const [guideSamples, setGuideSamples] = useState<number>(8);
+  const [guideElution, setGuideElution] = useState<number>(30);
+  const [showBatchDeckGuide, setShowBatchDeckGuide] = useState<boolean>(true);
+  const [showQuickDeckGuide, setShowQuickDeckGuide] = useState<boolean>(true);
 
   // History & Protocol Registration tab state
   const [allBatches, setAllBatches] = useState<Batch[]>([]);
@@ -671,7 +679,7 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Top Navigation: 2 Core Operating Modes + History */}
+      {/* Main Top Navigation */}
       <nav className="tabs" role="tablist">
         <button
           className={`tab-btn ${tab === 'reservation' ? 'active' : ''}`}
@@ -686,10 +694,16 @@ export const App: React.FC = () => {
           2. 즉시 실행 (바로 돌리기)
         </button>
         <button
+          className={`tab-btn ${tab === 'guide' ? 'active' : ''}`}
+          onClick={() => setTab('guide')}
+        >
+          3. 덱 배치 & 프로토콜 안내
+        </button>
+        <button
           className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
           onClick={() => setTab('history')}
         >
-          3. 기록 · CSV · 프로토콜 관리
+          4. 기록 · CSV · 프로토콜 관리
         </button>
       </nav>
 
@@ -1194,6 +1208,36 @@ export const App: React.FC = () => {
 
               <div className="card">
                 <div className="card-header">
+                  <h2>실행 전 덱 배치도 & 시약량 확인</h2>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setShowBatchDeckGuide((v) => !v)}
+                  >
+                    {showBatchDeckGuide ? '배치도 접기' : '배치도 · 프로토콜 펼치기'}
+                  </button>
+                </div>
+                {showBatchDeckGuide && (
+                  <DeckSetupGuide
+                    kitKey={resolveGuideKitKey(
+                      'miniprep',
+                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.file_path,
+                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.name,
+                    )}
+                    sampleCount={runSampleCount}
+                    elutionVolumeUl={
+                      runElutionUl > 0
+                        ? runElutionUl
+                        : detail.batch.mode === 'MORNING_OV'
+                          ? 30
+                          : 15
+                    }
+                  />
+                )}
+              </div>
+
+              <div className="card">
+                <div className="card-header">
                   <h2>STEP 3. 미니프렙 키트 선택 & 오픈트론 시작</h2>
                   <button
                     type="button"
@@ -1414,6 +1458,30 @@ export const App: React.FC = () => {
 
           <div className="card">
             <div className="card-header">
+              <h2>실행 전 덱 배치도 · 시약량 · 프로토콜 확인</h2>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setShowQuickDeckGuide((v) => !v)}
+              >
+                {showQuickDeckGuide ? '배치도 접기' : '배치도 · 프로토콜 펼치기'}
+              </button>
+            </div>
+            {showQuickDeckGuide && (
+              <DeckSetupGuide
+                kitKey={resolveGuideKitKey(
+                  qrAssay,
+                  qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.file_path,
+                  qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.name,
+                )}
+                sampleCount={qrSampleCount}
+                elutionVolumeUl={qrElutionUl}
+              />
+            )}
+          </div>
+
+          <div className="card">
+            <div className="card-header">
               <h2>3. 샘플 수 설정 & 준비 확인 후 바로 실행</h2>
               <button
                 type="button"
@@ -1543,7 +1611,76 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {/* ==================== TAB 3: HISTORY, CSV, PROTOCOLS ==================== */}
+      {/* ==================== TAB 3: VISUAL DECK SETUP & PROTOCOL GUIDE ==================== */}
+      {tab === 'guide' && (
+        <div className="card">
+          <div className="card-header">
+            <h2>덱 배치도 · 시약 분주량 · 한글 프로토콜 안내</h2>
+            <span style={{ fontSize: 12.5, color: '#64748b' }}>
+              키트와 샘플 수를 고르면 필요한 시약량(mL)과 덱 배치가 자동으로 계산됩니다
+            </span>
+          </div>
+
+          <div className="run-config-box" style={{ marginBottom: 18 }}>
+            <div className="btn-row" style={{ justifyContent: 'space-between' }}>
+              <div className="btn-row">
+                <strong style={{ fontSize: 13 }}>키트 / 실험:</strong>
+                <div className="quick-counts" style={{ marginBottom: 0 }}>
+                  {(
+                    [
+                      ['maglisto', '바이오니아 MagListo (v27)'],
+                      ['dabead', '바이오팩트 DaBead (v1)'],
+                      ['pcr', 'PCR 정제'],
+                      ['gel', 'Gel 정제'],
+                      ['midiprep', 'Midiprep'],
+                    ] as Array<[GuideKitKey, string]>
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className={`chip-btn ${guideKit === k ? 'active' : ''}`}
+                      onClick={() => setGuideKit(k)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="btn-row">
+                <strong style={{ fontSize: 13 }}>샘플 수:</strong>
+                {[8, 16, 24, 32].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    className={`chip-btn ${guideSamples === n ? 'active' : ''}`}
+                    onClick={() => setGuideSamples(n)}
+                  >
+                    {n}개
+                  </button>
+                ))}
+                <select
+                  value={guideElution}
+                  onChange={(e) => setGuideElution(Number(e.target.value))}
+                  style={{ padding: '5px 8px', fontSize: 12.5 }}
+                >
+                  <option value={30}>용출 30 µL (오전)</option>
+                  <option value={15}>용출 15 µL (오후)</option>
+                  <option value={50}>용출 50 µL</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <DeckSetupGuide
+            kitKey={guideKit}
+            sampleCount={guideSamples}
+            elutionVolumeUl={guideElution}
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 4: HISTORY, CSV, PROTOCOLS ==================== */}
       {tab === 'history' && (
         <>
           {renderPinBar()}
