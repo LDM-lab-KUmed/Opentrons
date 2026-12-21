@@ -48,10 +48,10 @@ const ASSAY_META: Array<{
 ];
 
 const CHECKLIST_ITEMS = [
-  { key: 'plate_loaded', label: '샘플 플레이트(C2) 세팅 및 A1 방향을 확인했어요' },
-  { key: 'tips_ok', label: '팁랙 뚜껑을 벗기고 팁 잔량을 확인했어요 (A1 200 µL, A2/A3/C3 1000 µL)' },
-  { key: 'modules_ok', label: 'B1 Heater-Shaker, C1 자석 블록, D1 온도 모듈이 제자리에 있어요' },
-  { key: 'trash_ok', label: 'D3 쓰레기통·B3 폐액통을 비우고, D2 새 용출 플레이트를 올렸어요' },
+  { key: 'plate_loaded', label: 'B1 1.7 mL 튜브랙(펠릿·뚜껑 개방) 및 C2 빈 96 딥웰 플레이트를 확인했어요' },
+  { key: 'tips_ok', label: '팁랙 뚜껑을 모두 벗기고 팁 잔량을 확인했어요 (A1 200 µL, A2 1000 µL)' },
+  { key: 'modules_ok', label: 'C1 96-well 자석 블록, D1 Heater-Shaker(+96 딥웰 어댑터)가 제자리에 있어요' },
+  { key: 'trash_ok', label: 'D3 쓰레기통·B3 폐액통을 비우고, D2 새 96웰 용출 플레이트를 올렸어요' },
   { key: 'gripper_clear', label: '그리퍼 이동 경로에 장애물이 없고 장비 문을 닫았어요' },
 ];
 

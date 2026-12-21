@@ -35,15 +35,16 @@ flowchart LR
 * **랩 내부 접속 망 분리**: 노트북과 로봇 사이는 유선 직결을 유지하고, 랩원 접속 경로는 Tailscale(우선 권장) 또는 실험실 전용 공유기(고정 IP)로 분리해 공용 와이파이 차단을 회피
 
 ### 2.2 대상 하드웨어 기준 (Opentrons Flex)
-* **그리퍼**: **Flex Gripper 장착 (확정)** — Heater-Shaker / Magnetic Block ↔ 일반 슬롯 및 Staging Area 팁랙·플레이트 자동 이동
-* **피펫**: 좌 `1000 µL 1채널 피펫`, 우 `1000 µL 8채널 피펫`
+* **그리퍼**: **Flex Gripper 장착 (확정)** — Heater-Shaker(`D1`) / Magnetic Block(`C1`) ↔ 일반 슬롯 및 Staging Area 팁랙·플레이트 자동 이동
+* **피펫**: 좌 `1000 µL 1채널 피펫` (1~7샘플 및 `B1` 1.7 mL 튜브 재현탁 담당), 우 `1000 µL 8채널 피펫` (8~32샘플 플레이트 처리 담당)
 * **모듈 및 픽스처**:
-  * `B1`: **Heater-Shaker Module GEN1** (96 Deep Well 어댑터 및 커스텀 24-well 1.7 mL 튜브 랙 어댑터 장착 가능)
-  * `C1`: Magnetic Block GEN1
-  * `D1`: Temperature Module GEN2 + 24구 알루미늄 블록
-  * `D3`: Trash Bin
-  * `A4~C4`: Staging Area
-* **기본 팁랙 배치**: `A1` (`200 µL` 팁랙), `A2`/`A3`/`C3` (`1000 µL` 활성 팁랙), `A4`/`B4` (Staging 예비 팁랙, `C4` 빈 교체 슬롯)
+  * `B1`: **24-well 1.5/1.7 mL 튜브랙** (`opentrons_24_tuberack_nest_1.5ml_snapcap`) — Col 1~5 펠릿 튜브(`A1–D1` 등, 뚜껑 개방) 및 1채널 소량 시약(`A6` NanoBeads, `B6` DW/EA)
+  * `B2`: 12-well 시약 리저버 (`nest_12_reservoir_15ml`) / `B3`: 폐액 리저버 (`nest_1_reservoir_195ml`)
+  * `C1`: **96-well Magnetic Block GEN1** / `C2`: 작업용 96 Deep-Well Plate (`nest_96_wellplate_2ml_deep`)
+  * `D1`: **Heater-Shaker Module GEN1 + 96 Deep-Well 어댑터** (`opentrons_96_deep_well_adapter`, Temperature Module 미장착)
+  * `D2`: 최종 96-well PCR 용출 플레이트 / `D3`: Trash Bin
+  * `A4~C4`: Staging Area (대량 배치 시 예비 팁랙 및 스왑 슬롯)
+* **기본 팁랙 배치**: `A1` (`200 µL` 필터 팁랙), `A2` (`1000 µL` 활성 팁랙; 샘플 수 증가 시 `A3`/`C3` 및 Staging `A4`/`B4` 자동 확장)
 
 ---
 

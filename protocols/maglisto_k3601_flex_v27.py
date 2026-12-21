@@ -1,29 +1,22 @@
-"""BIONEER MagListo 5M Plasmid Extraction Kit (K-3601) — Opentrons Flex v27 (Heater-Shaker + 1ch/8ch Auto).
+"""BIONEER MagListo 5M Plasmid Extraction Kit (K-3601) — Opentrons Flex v27 [STANDARD / 기본].
 
-Deck layout (matches lab Flex hardware + Heater-Shaker GEN1 on B1):
-- A1: 200 uL Filter Tip Rack (low-volume beads, elution DW, final recovery)
-- A2 (always) + A3, C3, Staging A4, B4 (loaded only as needed for sample count): 1000 uL Filter Tip Racks
-- C4: empty Gripper swap slot (used when staging tip racks are loaded)
-- B1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter
+Physical Flex hardware layout (unified across all v27 variants):
+- A1: 200 uL Filter Tip Rack (lid OFF; 4 samples -> 9 tips)
+- A2 (+ A3/C3/Staging A4/B4 loaded only as needed): 1000 uL Filter Tip Racks (lid OFF; 4 samples -> 44 tips)
+- B1: 24-well 1.5/1.7 mL Tube Rack (opentrons_24_tuberack_nest_1.5ml_snapcap)
+      - Col 1 (A1-D1): 4 spun-down bacterial pellets in 1.7 mL tubes (lids OPEN) for Step 1 PM1 resuspension
+      - Col 6 (A6, B6): Small-volume reagents (A6: NanoBeads 400 uL, B6: Elution DW/EA 300 uL, lids OPEN)
 - B2: 12-well Reagent Reservoir (nest_12_reservoir_15ml)
-- B3: Liquid Waste Reservoir (nest_1_reservoir_195ml)
-- C1: Magnetic Block GEN1
-- C2: Working 96 Deep-Well Plate (Cols 1-4 crude, 5-8 intermediate, 9-12 clean)
-- D1: Temperature Module GEN2 + 24-well 1.5 mL Aluminum Block
-      (In 1-channel mode, D1:A1 holds Magnetic NanoBeads & D1:A2 holds Elution DW/EA to save reagent!)
-- D2: Clean 96-well PCR Elution Output Plate
-- D3: Trash Bin
+      - A1 PM1 (2.5 mL), A2 P2 (2.5 mL), A3 PC (2.5 mL), A4 PB (4.0 mL), A7 80% EtOH (10.0 mL), A10 WE (4.5 mL)
+- B3: Liquid Waste Reservoir (nest_1_reservoir_195ml, empty)
+- C1: Magnetic Block GEN1 (96-well, empty — Gripper moves C2 plate here)
+- C2: Working 96 Deep-Well Plate (nest_96_wellplate_2ml_deep, starts EMPTY when starting from B1 1.7 mL tubes)
+- D1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter (NO Temperature Module on deck)
+- D2: Clean 96-well PCR Elution Output Plate (opentrons_96_wellplate_200ul_pcr_full_skirt; output A1-D1)
+- D3: Trash Bin (empty)
 
-Key features:
-1. Auto pipette mode (default): uses Left 1-channel (flex_1channel_1000) for 1-7 samples (exact wells, zero wasted tips/reagents)
-   and Right 8-channel (flex_8channel_1000) for 8-32 samples (column-wise). Default sample_count = 4 (C2: A1-D1).
-2. In 1-channel mode, loads only needed tip racks (for 4 samples: A1 200 uL + A2 1000 uL only; 44x 1000 uL + 9x 200 uL tips)
-   and optionally pulls small-volume NanoBeads (D1:A1) and Elution DW/EA (D1:A2) from 1.5 mL tubes to minimize dead volume.
-3. Unified signed X-offset across liquid transfers & waste removal (default center=0.0 mm for 96-ring MagBlock GEN1).
-4. Heater-Shaker P2/PC gentle shaking (default 1000 rpm, configurable 400-1800 rpm to avoid gDNA shearing)
-   + non-blocking background 60C preheating during EtOH wash -> zero heat-up wait at elution.
-5. 80% EtOH volume-tracked across A7-A9 (12 mL usable/well, auto pause for refill if >16 samples), split 500 uL x 2 + 20 uL air gap;
-   ultra-low 25 uL/s flow rate for WE 25 uL residual & elution recovery; configurable air-dry step (default 3 min).
+Standard mode uses fresh tips at every liquid-handling step (most conservative baseline):
+- 4 samples (1ch auto, B1 tubes ON, D1 HS ON): 44x 1000 uL + 9x 200 uL = 53 tips.
 """
 
 from __future__ import annotations
@@ -34,12 +27,12 @@ from opentrons.types import Point
 
 requirements = {"robotType": "Flex", "apiLevel": "2.22"}
 metadata = {
-    "protocolName": "BIONEER MagListo K-3601 Flex v27 [Standard / 기본] (1-32 samples)",
+    "protocolName": "BIONEER MagListo K-3601 Flex v27 [Standard / D1-HS + B1-1.7mL]",
     "author": "LDM-lab-KUmed Automation",
     "description": (
-        "Optimized BIONEER MagListo 5M Plasmid Miniprep for Opentrons Flex "
-        "(B1 Heater-Shaker, C1 MagBlock GEN1, D1 TempMod GEN2, D3 Trash, Gripper). "
-        "Auto-selects 1ch for 1-7 samples (default 4: A1-D1) and 8ch for 8-32 samples."
+        "Standard (fresh-tip baseline) BIONEER MagListo 5M Miniprep for Opentrons Flex "
+        "(C1 MagBlock, D1 Heater-Shaker + 96 Deep-Well Adapter, B1 24-well 1.7mL tube pellets -> C2 plate, B2 12-well reservoir). "
+        "4 samples: 44x 1000uL + 9x 200uL = 53 tips."
     ),
 }
 
@@ -50,11 +43,9 @@ REAGENT_RES_LABWARE = "nest_12_reservoir_15ml"
 WASTE_RES_LABWARE = "nest_1_reservoir_195ml"
 TIPRACK_200_LABWARE = "opentrons_flex_96_filtertiprack_200ul"
 TIPRACK_1000_LABWARE = "opentrons_flex_96_filtertiprack_1000ul"
-TEMP_24_BLOCK_LABWARE = "opentrons_24_aluminumblock_nest_1.5ml_snapcap"
+TUBE_RACK_24_LABWARE = "opentrons_24_tuberack_nest_1.5ml_snapcap"
 HS_96_DEEP_ADAPTER = "opentrons_96_deep_well_adapter"
 
-# Magnetic Block GEN1 uses 96 ring magnets (beads form a ring around the wall).
-# Set "center" (0.0 mm) for symmetric ring magnets, or "left"/"right" after physical validation.
 BEAD_PELLET_SIDE_X = "center"  # "center" | "left" | "right"
 BEAD_SAFE_OFFSET_MM = 1.5
 LOW_VOLUME_OFFSET_MM = 0.5
@@ -69,10 +60,10 @@ SECOND_CLEAR_UL = 500
 PB_UL = 600
 NANO_BEAD_UL = 50
 BIND_DISCARD_UL = 1100
-ETOH_SPLIT_UL = 500  # 500 uL x 2 = 1000 uL with air gap
+ETOH_SPLIT_UL = 500
 ETOH_AIR_GAP_UL = 20
 ETOH_DISCARD_UL = 1000
-ETOH_USABLE_PER_WELL_UL = 12000.0  # Max safe usable volume per 15 mL trough well
+ETOH_USABLE_PER_WELL_UL = 12000.0
 WE_UL = 700
 WE_DISCARD_UL = 720
 WE_RESIDUAL_UL = 25
@@ -90,12 +81,12 @@ WE_WALL_DISPENSE_RATE = 60
 
 # Heights (mm)
 RES_ASPIRATE_MM = 0.8
-TUBE_ASPIRATE_MM = 1.0
+TUBE_ASPIRATE_MM = 0.8
 BULK_WASTE_HEIGHT_MM = 3.5
 CLEAR_ASPIRATE_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
 
-# Optimized timings
+# Timings
 LYSIS_SHAKE_SEC = 30
 DEBRIS_MAG_1_MIN = 2.5
 DEBRIS_MAG_2_MIN = 1.5
@@ -122,16 +113,22 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     parameters.add_int(
         variable_name="sample_count",
         display_name="Sample Count (1-32)",
-        description="Total samples arranged column-major in C2 Cols 1-4 (default 4 = A1-D1).",
+        description="Total samples (default 4: B1 1.7mL tubes A1-D1 -> C2 A1-D1).",
         default=4,
         minimum=1,
         maximum=32,
         unit="samples",
     )
+    parameters.add_bool(
+        variable_name="start_from_b1_tubes",
+        display_name="Start Pellets in B1 1.7mL",
+        description="ON: Resuspend pellets in B1 24-well 1.7mL tubes (1-20 samples) and transfer to C2.",
+        default=True,
+    )
     parameters.add_str(
         variable_name="pipette_mode",
         display_name="Pipette Mode",
-        description="AUTO uses Left 1ch for 1-7 samples (saves tips/reagents) and Right 8ch for 8-32 samples.",
+        description="AUTO uses Left 1ch for 1-7 samples and Right 8ch for 8-32 samples (plate steps).",
         choices=[
             {"display_name": "Auto (1-7: 1ch / 8-32: 8ch)", "value": "AUTO"},
             {"display_name": "Force 1-Channel (Left)", "value": "SINGLE_1CH"},
@@ -140,9 +137,9 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         default="AUTO",
     )
     parameters.add_bool(
-        variable_name="small_reagents_in_d1",
-        display_name="Use D1 Tubes (Beads/DW, 1ch)",
-        description="In 1ch mode, aspirate NanoBeads from D1:A1 and Elution DW/EA from D1:A2 to save reagent.",
+        variable_name="small_reagents_in_b1",
+        display_name="Use B1 Tubes (Beads/DW, 1ch)",
+        description="In 1ch mode, aspirate NanoBeads from B1:A6 and Elution DW/EA from B1:B6 to save reagent.",
         default=True,
     )
     parameters.add_int(
@@ -156,8 +153,8 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     )
     parameters.add_bool(
         variable_name="use_heater_shaker",
-        display_name="Use B1 Heater-Shaker",
-        description="Use B1 Heater-Shaker for P2/PC gentle shake and 60C elution.",
+        display_name="Use D1 Heater-Shaker",
+        description="Use D1 Heater-Shaker (+ 96 Deep-Well Adapter) for P2/PC gentle shake and 60C elution.",
         default=True,
     )
     parameters.add_int(
@@ -178,7 +175,7 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     parameters.add_float(
         variable_name="air_dry_minutes",
         display_name="Ethanol Air-Dry Time",
-        description="Air-dry duration on Magnetic Block after final wash.",
+        description="Air-dry duration on C1 Magnetic Block after final wash.",
         default=3.0,
         minimum=0.0,
         maximum=10.0,
@@ -203,17 +200,19 @@ def _signed_x(magnitude_mm: float) -> float:
 def run(protocol: protocol_api.ProtocolContext) -> None:
     p = protocol.params
 
-    # Safety lock on real robot (skipped during opentrons_simulate CI)
     if not protocol.is_simulating() and not p.wet_run_confirmed:
         raise RuntimeError(
-            "SAFETY LOCK: Confirm tip-rack lids are removed, deck configuration "
-            "(B1 Heater-Shaker, C1 MagBlock, D1 TempMod, D3 Trash) matches physical hardware, "
+            "SAFETY LOCK: Confirm tip-rack lids are removed, B1 1.7mL tube lids are OPEN, "
+            "deck configuration (C1 MagBlock, D1 Heater-Shaker + 96 Deep-Well Adapter, D3 Trash) matches physical hardware, "
             "and Labware Offsets (LPC) are validated before setting wet_run_confirmed=True."
         )
 
     num_cols = math.ceil(p.sample_count / 8)
     if not (1 <= p.sample_count <= 32):
         raise ValueError("v27 single-plate dual-clarification supports 1 to 32 samples (1 to 4 columns).")
+
+    if p.start_from_b1_tubes and p.sample_count > 20:
+        raise ValueError("B1 24-well 1.7mL tube rack supports up to 20 sample pellets (Cols 1-5) while keeping Col 6 free.")
 
     if p.pipette_mode == "SINGLE_1CH":
         use_1ch = True
@@ -222,7 +221,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     else:
         use_1ch = p.sample_count < 8
 
-    use_d1_tubes = use_1ch and p.small_reagents_in_d1
+    use_b1_small_tubes = use_1ch and p.small_reagents_in_b1
 
     if p.elution_volume_ul > 0:
         elution_add_ul = max(15, p.elution_volume_ul)
@@ -232,30 +231,32 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     elution_recovery_ul = max(10, elution_add_ul - (8 if elution_add_ul >= 30 else 3))
 
     # ======================== DECK & MODULES ========================
+    # Matches physical lab Flex: C1 = Magnetic Block GEN1, D1 = Heater-Shaker GEN1 (+ 96 Deep-Well Adapter)
+    mag = protocol.load_module("magneticBlockV1", "C1")
+
     hs = None
     hs_adapter = None
     if p.use_heater_shaker:
-        hs = protocol.load_module("heaterShakerModuleV1", "B1")
+        hs = protocol.load_module("heaterShakerModuleV1", "D1")
         hs_adapter = hs.load_adapter(HS_96_DEEP_ADAPTER)
 
-    mag = protocol.load_module("magneticBlockV1", "C1")
-    temp_mod = protocol.load_module("temperature module gen2", "D1")
-    temp_block = temp_mod.load_labware(TEMP_24_BLOCK_LABWARE, label="D1 24-well 1.5mL Aluminum Block")
     trash = protocol.load_trash_bin("D3")
 
-    # Dynamically load only the 1000 uL tip racks needed for this sample count
+    # Calculate exact 1000 uL tip racks needed (Standard)
     n_units = p.sample_count if use_1ch else num_cols
-    picks_1000 = (
-        n_units  # Step 1: PM1
-        + (1 if p.use_heater_shaker else n_units)  # Step 2: P2
+    tips_per_pick = 1 if use_1ch else 8
+    step1_tips = p.sample_count if p.start_from_b1_tubes else (n_units * tips_per_pick)
+    plate_picks_1000 = (
+        (1 if p.use_heater_shaker else n_units)  # Step 2: P2
         + (1 if p.use_heater_shaker else n_units)  # Step 3: PC
-        + 2 * n_units  # Step 4: Dual clarification
-        + 1 + 2 * n_units  # Step 5: PB add + mix + bind discard
+        + 2 * n_units  # Step 4: Dual clarification (4a + 4b fresh)
+        + 1 + 2 * n_units  # Step 5: PB + mix + bind discard
         + 4 * n_units  # Step 6 & 7: 2x EtOH add/mix + discard
         + ((1 + n_units) if not p.skip_we_wash else 0)  # Step 8: WE add + discard
     )
-    tips_per_pick = 1 if use_1ch else 8
-    needed_1000_racks = max(1, math.ceil((picks_1000 * tips_per_pick) / 96))
+    step1_reserved_tips = (math.ceil(step1_tips / 8) * 8) if (p.start_from_b1_tubes and not use_1ch) else step1_tips
+    total_1000_tips_est = step1_reserved_tips + (plate_picks_1000 * tips_per_pick)
+    needed_1000_racks = max(1, math.ceil(total_1000_tips_est / 96))
 
     tiprack_200 = protocol.load_labware(TIPRACK_200_LABWARE, "A1")
     active_1000_slots = ["A2", "A3", "C3"]
@@ -275,13 +276,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     loaded_1000_slots = [r.parent for r in active_1000_racks] + [s for _, s in staging_racks]
 
+    # B1 24-well 1.5/1.7 mL Tube Rack
+    tube_rack = None
+    if p.start_from_b1_tubes or use_b1_small_tubes:
+        tube_rack = protocol.load_labware(TUBE_RACK_24_LABWARE, "B1", label="B1 24-well 1.7mL Tube Rack")
+
     # Working labware
     res = protocol.load_labware(REAGENT_RES_LABWARE, "B2", label="Reagent Reservoir (12-well)")
     waste = protocol.load_labware(WASTE_RES_LABWARE, "B3", label="Liquid Waste")["A1"]
     plate = protocol.load_labware(DEEP_WELL_LABWARE, "C2", label="MagListo Working Deep-Well Plate")
     elution_plate = protocol.load_labware(ELUTION_PLATE_LABWARE, "D2", label="Elution Output Plate (96-well)")
 
-    # Pipettes (load both to match physical Flex hardware; select active pipette)
+    # Pipettes
     p1000_1ch = protocol.load_instrument(
         "flex_1channel_1000",
         "left",
@@ -292,21 +298,36 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         "right",
         tip_racks=[tiprack_200] + active_1000_racks,
     )
+    p1000_1ch.flow_rate.aspirate = BULK_ASPIRATE_RATE
+    p1000_1ch.flow_rate.dispense = BULK_DISPENSE_RATE
+    p1000_8ch.flow_rate.aspirate = BULK_ASPIRATE_RATE
+    p1000_8ch.flow_rate.dispense = BULK_DISPENSE_RATE
     pip = p1000_1ch if use_1ch else p1000_8ch
-    pip.flow_rate.aspirate = BULK_ASPIRATE_RATE
-    pip.flow_rate.dispense = BULK_DISPENSE_RATE
 
-    # Tip queues + Automatic Gripper staging tip-rack replenishment (C4 -> A4 -> B4)
     empty_swap_slot = "C4"
-    if use_1ch:
-        tip_1000_queue = [w for r in active_1000_racks for w in r.wells()]
-        tip_200_queue = list(tiprack_200.wells())
-    else:
-        tip_1000_queue = [w for r in active_1000_racks for w in r.rows()[0]]
-        tip_200_queue = list(tiprack_200.rows()[0])
-
     used_tips_1000 = 0
     used_tips_200 = 0
+
+    if use_1ch:
+        tip_1000_1ch_queue = [w for r in active_1000_racks for w in r.wells()]
+        tip_1000_queue = tip_1000_1ch_queue
+        tip_200_queue = list(tiprack_200.wells())
+    else:
+        reserved_1ch_cols = math.ceil(p.sample_count / 8) if p.start_from_b1_tubes else 0
+        tip_1000_1ch_queue = [
+            w for col in active_1000_racks[0].columns()[:reserved_1ch_cols] for w in col
+        ]
+        tip_1000_queue = list(active_1000_racks[0].rows()[0][reserved_1ch_cols:]) + [
+            w for r in active_1000_racks[1:] for w in r.rows()[0]
+        ]
+        tip_200_queue = list(tiprack_200.rows()[0])
+
+    def pick_1000_tip_1ch() -> None:
+        nonlocal used_tips_1000
+        if not tip_1000_1ch_queue:
+            raise RuntimeError("Out of 1000 uL 1ch tips for Step 1 tube resuspension.")
+        p1000_1ch.pick_up_tip(tip_1000_1ch_queue.pop(0))
+        used_tips_1000 += 1
 
     def pick_1000_tip() -> None:
         nonlocal tip_1000_queue, used_tips_1000, empty_swap_slot
@@ -330,12 +351,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         pip.pick_up_tip(tip_200_queue.pop(0))
         used_tips_200 += tips_per_pick
 
-    def drop_tip() -> None:
-        if pip.has_tip:
-            pip.drop_tip(trash)
+    def drop_tip(active_pip: protocol_api.InstrumentContext | None = None) -> None:
+        target_pip = active_pip or pip
+        if target_pip.has_tip:
+            target_pip.drop_tip(trash)
 
-    # Reagent layout
-    # Bulk buffers in B2 12-well reservoir (15 mL each)
+    # Reagents
     pm1 = res["A1"]
     p2 = res["A2"]
     pc = res["A3"]
@@ -343,10 +364,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     etoh_wells = [res["A7"], res["A8"], res["A9"]]
     we_wells = [res["A10"], res["A11"]]
 
-    # Small-volume reagents: D1 1.5 mL tubes (1ch default) or B2 reservoir (8ch / fallback)
-    if use_d1_tubes:
-        bead_well = temp_block["A1"]
-        elution_buf = temp_block["A2"]
+    if use_b1_small_tubes and tube_rack is not None:
+        bead_well = tube_rack["A6"]
+        elution_buf = tube_rack["B6"]
         small_asp_mm = TUBE_ASPIRATE_MM
         bead_mix_z_mm = 1.0
     else:
@@ -355,7 +375,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         small_asp_mm = RES_ASPIRATE_MM
         bead_mix_z_mm = 1.5
 
-    # Track 80% EtOH usable volume per B2 well (A7-A9, max 12 mL/well) to prevent sucking air
     etoh_remaining_ul = [ETOH_USABLE_PER_WELL_UL for _ in etoh_wells]
     etoh_well_idx = 0
 
@@ -373,15 +392,17 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         etoh_remaining_ul[etoh_well_idx] -= needed_total_ul
         return etoh_wells[etoh_well_idx]
 
-    # Target wells (individual wells in 1ch mode, top well of each column in 8ch mode)
-    if use_1ch:
-        def _slice_wells(lw: protocol_api.Labware, start_col: int) -> list[protocol_api.Well]:
-            return [w for col in lw.columns()[start_col : start_col + 4] for w in col][: p.sample_count]
+    def _slice_wells(lw: protocol_api.Labware, start_col: int, col_span: int = 4) -> list[protocol_api.Well]:
+        return [w for col in lw.columns()[start_col : start_col + col_span] for w in col][: p.sample_count]
 
-        crude_targets = _slice_wells(plate, 0)         # e.g. 4 samples -> A1, B1, C1, D1
-        inter_targets = _slice_wells(plate, 4)         # e.g. 4 samples -> A5, B5, C5, D5
-        clean_targets = _slice_wells(plate, 8)         # e.g. 4 samples -> A9, B9, C9, D9
-        output_targets = _slice_wells(elution_plate, 0)
+    crude_wells_individual = _slice_wells(plate, 0, 4)
+    sample_tubes = _slice_wells(tube_rack, 0, 5) if (p.start_from_b1_tubes and tube_rack is not None) else []
+
+    if use_1ch:
+        crude_targets = crude_wells_individual
+        inter_targets = _slice_wells(plate, 4, 4)
+        clean_targets = _slice_wells(plate, 8, 4)
+        output_targets = _slice_wells(elution_plate, 0, 4)
         target_summary = f"{crude_targets[0].well_name}-{crude_targets[-1].well_name}"
     else:
         crude_targets = [plate.rows()[0][i] for i in range(0, num_cols)]
@@ -392,23 +413,32 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     def _col_group(idx: int) -> int:
         col_idx = (idx // 8) if use_1ch else idx
-        return col_idx // 2  # Cols 1-2 -> 0, Cols 3-4 -> 1
+        return col_idx // 2
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
     we_x = _signed_x(WE_WALL_OFFSET_MM)
 
-    def mix_well(well: protocol_api.Well, cycles: int, vol: float, asp_rate: float, disp_rate: float, z_mm: float = 1.5) -> None:
-        prev = (pip.flow_rate.aspirate, pip.flow_rate.dispense)
-        pip.flow_rate.aspirate = asp_rate
-        pip.flow_rate.dispense = disp_rate
+    def mix_well(
+        well: protocol_api.Well,
+        cycles: int,
+        vol: float,
+        asp_rate: float,
+        disp_rate: float,
+        z_mm: float = 1.5,
+        active_pip: protocol_api.InstrumentContext | None = None,
+    ) -> None:
+        target_pip = active_pip or pip
+        prev = (target_pip.flow_rate.aspirate, target_pip.flow_rate.dispense)
+        target_pip.flow_rate.aspirate = asp_rate
+        target_pip.flow_rate.dispense = disp_rate
         try:
             for _ in range(cycles):
-                pip.aspirate(vol, well.bottom(z_mm))
-                pip.dispense(vol, well.bottom(max(0.8, z_mm - 0.5)))
-            pip.blow_out(well.top(-3))
+                target_pip.aspirate(vol, well.bottom(z_mm))
+                target_pip.dispense(vol, well.bottom(max(0.8, z_mm - 0.5)))
+            target_pip.blow_out(well.top(-3))
         finally:
-            pip.flow_rate.aspirate, pip.flow_rate.dispense = prev
+            target_pip.flow_rate.aspirate, target_pip.flow_rate.dispense = prev
 
     def shake_plate(dest_after: object, rpm: int, seconds: int, msg: str) -> None:
         assert hs is not None and hs_adapter is not None
@@ -436,44 +466,62 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             pip.flow_rate.aspirate = prev_asp
 
     # ======================== PRE-RUN CHECKLIST PAUSE ========================
+    pellet_loc_msg = (
+        f"B1 1.7mL tubes ({sample_tubes[0].well_name}-{sample_tubes[-1].well_name}, LIDS OPEN) -> C2 starts EMPTY"
+        if p.start_from_b1_tubes
+        else f"C2 Deep-Well Plate ({target_summary}) contains pellets"
+    )
     small_reagent_msg = (
-        "D1 1.5mL tubes: A1 NanoBeads, A2 DW/EA"
-        if use_d1_tubes
+        "B1 1.7mL tubes (LIDS OPEN): A6 NanoBeads (400 uL), B6 DW/EA (300 uL)"
+        if use_b1_small_tubes
         else "B2 A6 NanoBeads, B2 A12 DW/EA"
     )
     protocol.pause(
-        f"[MagListo v27 | {'1ch' if use_1ch else '8ch'} | {p.batch_mode} | {p.sample_count} samples ({target_summary}) | HS={'ON' if p.use_heater_shaker else 'OFF'}] "
+        f"[MagListo v27 STANDARD | {'1ch' if use_1ch else '8ch'} | {p.batch_mode} | {p.sample_count} samples ({target_summary}) | D1 HS={'ON' if p.use_heater_shaker else 'OFF'}] "
         f"VERIFY BEFORE START: "
         f"(1) Tip-rack lids REMOVED on A1 (200uL) & {'/'.join(str(s) for s in loaded_1000_slots)} (1000uL)"
-        f"{' (keep C4 empty as swap slot)' if staging_racks else ''}; "
-        f"(2) C2 Deep-Well Plate ({target_summary}) contains spun-down bacterial pellets; "
-        f"(3) B2 12-well reservoir filled: A1 PM1(+RNase A), A2 P2 (clear), A3 PC, A4(-A5) PB, A7(-A9) fresh 80% EtOH, A10(-A11) WE; "
+        f"{' (keep C4 empty)' if staging_racks else ''}; "
+        f"(2) Pellets: {pellet_loc_msg}; "
+        f"(3) B2 12-well reservoir filled: A1 PM1, A2 P2, A3 PC, A4(-A5) PB, A7(-A9) 80% EtOH, A10(-A11) WE; "
         f"Small reagents: {small_reagent_msg}; "
-        f"(4) B1 Heater-Shaker(+96 Deep Well Adapter), B3 empty Waste, C1 MagBlock, D1 TempMod+24-well Block, D2 clean 96-well Elution Plate, D3 Trash Bin."
+        f"(4) C1 96-well MagBlock (empty), D1 Heater-Shaker (+ 96 Deep-Well Adapter, empty), B3 empty Waste, D2 clean Elution Plate, D3 Trash."
     )
 
     # ======================== STEP 1: PM1 RESUSPENSION ========================
-    protocol.comment("Step 1: Dispense PM1 (200 uL) and resuspend bacterial pellets")
-    pm1_mix_vol = 300 if use_1ch else 400
-    pm1_mix_z = 1.0 if use_1ch else 2.0
-    for target in crude_targets:
-        pick_1000_tip()
-        mix_well(pm1, 3, pm1_mix_vol, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=pm1_mix_z)
-        pip.aspirate(PM1_UL, pm1.bottom(RES_ASPIRATE_MM))
-        pip.dispense(PM1_UL, target.bottom(2.0))
-        mix_well(target, 6, 160, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.5)
-        drop_tip()
+    if p.start_from_b1_tubes:
+        protocol.comment("Step 1 [Standard]: Add PM1 (200 uL) into B1 1.7 mL tubes, resuspend pellets (8x mix), transfer to C2 plate")
+        for tube, dst_well in zip(sample_tubes, crude_wells_individual):
+            pick_1000_tip_1ch()
+            mix_well(pm1, 3, 300, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.0, active_pip=p1000_1ch)
+            p1000_1ch.aspirate(PM1_UL, pm1.bottom(RES_ASPIRATE_MM))
+            p1000_1ch.dispense(PM1_UL, tube.bottom(2.0))
+            mix_well(tube, 8, 160, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.2, active_pip=p1000_1ch)
+            p1000_1ch.aspirate(PM1_UL, tube.bottom(TUBE_ASPIRATE_MM))
+            p1000_1ch.dispense(PM1_UL, dst_well.bottom(2.0))
+            p1000_1ch.blow_out(dst_well.top(-3))
+            drop_tip(p1000_1ch)
+    else:
+        protocol.comment("Step 1 [Standard]: Dispense PM1 (200 uL) into C2 plate and resuspend pellets")
+        pm1_mix_vol = 300 if use_1ch else 400
+        pm1_mix_z = 1.0 if use_1ch else 2.0
+        for target in crude_targets:
+            pick_1000_tip()
+            mix_well(pm1, 3, pm1_mix_vol, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=pm1_mix_z)
+            pip.aspirate(PM1_UL, pm1.bottom(RES_ASPIRATE_MM))
+            pip.dispense(PM1_UL, target.bottom(2.0))
+            mix_well(target, 6, 160, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.5)
+            drop_tip()
 
     # ======================== STEP 2: P2 LYSIS ========================
     if p.use_heater_shaker and hs is not None:
-        protocol.comment(f"Step 2: Dispense P2 (200 uL) above liquid and shake gently ({p.lysis_shake_rpm} rpm x {LYSIS_SHAKE_SEC}s)")
+        protocol.comment(f"Step 2: Dispense P2 (200 uL) above liquid and shake gently on D1 HS ({p.lysis_shake_rpm} rpm x {LYSIS_SHAKE_SEC}s)")
         pick_1000_tip()
         for target in crude_targets:
             pip.aspirate(P2_UL, p2.bottom(RES_ASPIRATE_MM))
             pip.dispense(P2_UL, target.top(-3))
             pip.blow_out(target.top(-3))
         drop_tip()
-        shake_plate("C2", p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "P2 gentle lysis shaking on B1 Heater-Shaker")
+        shake_plate("C2", p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "P2 gentle lysis shaking on D1 Heater-Shaker")
     else:
         protocol.comment("Step 2: Add P2 (200 uL) and gently pipette-mix (Heater-Shaker disabled)")
         for target in crude_targets:
@@ -486,14 +534,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== STEP 3: PC NEUTRALIZATION ========================
     if p.use_heater_shaker and hs is not None:
-        protocol.comment("Step 3: Dispense PC (200 uL) above liquid, shake gently, and move directly to C1 MagBlock")
+        protocol.comment("Step 3: Dispense PC (200 uL) above liquid, shake gently on D1 HS, and move to C1 MagBlock")
         pick_1000_tip()
         for target in crude_targets:
             pip.aspirate(PC_UL, pc.bottom(RES_ASPIRATE_MM))
             pip.dispense(PC_UL, target.top(-3))
             pip.blow_out(target.top(-3))
         drop_tip()
-        shake_plate(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "PC gentle neutralization shaking on B1 Heater-Shaker")
+        shake_plate(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "PC gentle neutralization shaking on D1 Heater-Shaker")
     else:
         protocol.comment("Step 3: Add PC (200 uL) and gently pipette-mix, then move to C1 MagBlock")
         for target in crude_targets:
@@ -556,9 +604,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         waste_target(target, BIND_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
         drop_tip()
 
-    # Non-blocking background preheat on B1 Heater-Shaker so 60C is ready by Step 9
+    # Non-blocking background preheat on D1 Heater-Shaker (EtOH washes stay on C2/C1, never heated)
     if p.use_heater_shaker and hs is not None:
-        protocol.comment("Preheating B1 Heater-Shaker to 60C in background during EtOH washes")
+        protocol.comment("Preheating D1 Heater-Shaker to 60C in background during EtOH washes")
         hs.set_target_temperature(60)
 
     # ======================== STEP 6 & 7: 80% EtOH WASH x2 (500 uL x2 + AIR GAP) ========================
@@ -638,7 +686,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         hs.close_labware_latch()
         hs.wait_for_temperature()
         hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
-        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on B1 Heater-Shaker")
+        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 Heater-Shaker")
         hs.deactivate_shaker()
         hs.deactivate_heater()
         hs.open_labware_latch()
@@ -665,7 +713,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         pip.flow_rate.aspirate, pip.flow_rate.dispense = prev_rates
 
     protocol.comment(
-        f"DONE [MagListo v27 {'1ch' if use_1ch else '8ch'} | HS={'ON' if p.use_heater_shaker else 'OFF'} | {p.batch_mode} | {p.sample_count} samples ({target_summary})]: "
+        f"DONE [MagListo v27 STANDARD {'1ch' if use_1ch else '8ch'} | D1-HS={'ON' if p.use_heater_shaker else 'OFF'} | B1-Tubes={'ON' if p.start_from_b1_tubes else 'OFF'} | {p.batch_mode} | {p.sample_count} samples ({target_summary})]: "
         f"Eluates in D2 ({target_summary}, target {elution_recovery_ul} uL). "
         f"Tips used: {used_tips_1000}x 1000uL + {used_tips_200}x 200uL."
     )
