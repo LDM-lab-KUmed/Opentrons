@@ -928,11 +928,18 @@ async fn trigger_run(
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
     // 3. Create Run with runtime parameters
-    let sample_count = wells.iter().filter(|w| w.slot_type == "sample").count();
+    let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
+    let effective_sample_count = input
+        .sample_count
+        .filter(|&n| n >= 1 && n <= 96)
+        .unwrap_or(assigned_sample_count.max(1));
     let mut rt_params = json!({
         "batch_mode": batch.mode,
-        "sample_count": sample_count,
+        "sample_count": effective_sample_count,
     });
+    if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
+        rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
     if let Some(outcome) = &input.mock_outcome {
         rt_params["mock_outcome"] = json!(outcome);
     }

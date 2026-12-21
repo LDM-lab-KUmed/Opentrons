@@ -13,22 +13,85 @@ import type {
 
 type TabKey = 'apply' | 'control' | 'history';
 
+const QUICK_COUNTS = [1, 2, 4, 8, 12, 16];
+const RUN_PRESETS = [8, 16, 24, 32];
+
 const CHECKLIST_ITEMS = [
-  { key: 'plate_loaded', label: 'C2 딥웰 플레이트 샘플 분주 완료 및 A1 방향 확인' },
-  { key: 'tips_ok', label: '팁랙 뚜껑 제거 및 잔량 확인 (A1 200 µL, A2/A3/C3/A4/B4 1000 µL)' },
-  { key: 'modules_ok', label: 'B1 Heater-Shaker(96 어댑터), C1 Magnetic Block, D1 Temp Module 확인' },
-  { key: 'trash_ok', label: 'D3 Trash Bin 비움, B3 Waste 비움, D2 용출 플레이트 장착 확인' },
-  { key: 'gripper_clear', label: 'Flex Gripper 이동 경로 장애물 없음 및 전면 도어 닫힘 확인' },
+  { key: 'plate_loaded', label: 'C2 딥웰 플레이트에 샘플을 옮겨 담고 A1 방향을 확인했어요' },
+  { key: 'tips_ok', label: '팁랙 뚜껑을 모두 벗기고 팁 잔량을 확인했어요 (A1 200 µL, A2/A3/C3 1000 µL)' },
+  { key: 'modules_ok', label: 'B1 Heater-Shaker, C1 자석 블록, D1 온도 모듈이 제자리에 있어요' },
+  { key: 'trash_ok', label: 'D3 쓰레기통·B3 폐액통을 비우고, D2 새 96웰 용출 플레이트를 올렸어요' },
+  { key: 'gripper_clear', label: '그리퍼 이동 경로에 장애물이 없고 장비 문을 닫았어요' },
 ];
 
+const GAP_LABELS: Record<GapPolicy, string> = {
+  new_column: '신청자마다 새 열에서 시작 (8채널 추천)',
+  one_well: '신청자 사이 1칸 띄우기',
+  one_column: '신청자 사이 1줄(8칸) 통째로 비우기',
+  none: '빈칸 없이 붙여서 배치',
+};
+
+function batchStatusKo(status: string): string {
+  switch (status) {
+    case 'open':
+      return '접수 중';
+    case 'locked':
+      return '자리 확정됨';
+    case 'running':
+      return '로봇 실행 중';
+    case 'completed':
+      return '완료';
+    case 'failed':
+      return '실패';
+    case 'cancelled':
+      return '취소됨';
+    default:
+      return status;
+  }
+}
+
+function requestStatusKo(status: string): string {
+  switch (status) {
+    case 'queued':
+      return '접수 완료';
+    case 'assigned':
+      return '웰 배정됨';
+    case 'deferred':
+      return '다음 배치 이월';
+    case 'cancelled':
+      return '취소됨';
+    default:
+      return status;
+  }
+}
+
+function runStatusKo(status: string): string {
+  switch (status) {
+    case 'running':
+      return '실행 중';
+    case 'paused':
+      return '일시정지';
+    case 'awaiting-recovery':
+      return '현장 확인 필요';
+    case 'succeeded':
+      return '정상 완료';
+    case 'failed':
+      return '에러로 중단';
+    case 'stopped':
+      return '수동 중단됨';
+    default:
+      return status;
+  }
+}
+
 function modeShortTitle(mode: string): string {
-  return mode === 'MORNING_OV' ? '오전 배치 (MORNING_OV)' : '오후 배치 (AFTERNOON_FAST)';
+  return mode === 'MORNING_OV' ? '오전 프렙 (10:30)' : '오후 프렙 (15:30)';
 }
 
 function modeDetailSubtitle(mode: string): string {
   return mode === 'MORNING_OV'
-    ? 'Overnight 배양 · Elution 30 µL (회수 ~22 µL)'
-    : '당일 5.5h 저균체 배양 · 빠른 스크리닝 · Elution ~12 µL';
+    ? 'Overnight 배양 · 용출 30 µL (회수 ~22 µL)'
+    : '당일 5.5시간 배양 · 빠른 스크리닝 · 용출 ~12 µL';
 }
 
 function formatKstTime(iso: string): string {
@@ -56,6 +119,9 @@ export const App: React.FC = () => {
   const [adminPin, setAdminPin] = useState<string>(
     () => sessionStorage.getItem('opentrons_admin_pin') ?? '',
   );
+  const [showPinInput, setShowPinInput] = useState<boolean>(
+    () => !sessionStorage.getItem('opentrons_admin_pin'),
+  );
 
   const [myTokens, setMyTokens] = useState<Record<number, string>>(() => {
     try {
@@ -65,15 +131,24 @@ export const App: React.FC = () => {
     }
   });
 
-  // Tab 1 form state
-  const [reqName, setReqName] = useState('');
+  // Tab 1 form state (remember last user name for convenience)
+  const [reqName, setReqName] = useState<string>(
+    () => localStorage.getItem('opentrons_last_requester') ?? '',
+  );
   const [reqCount, setReqCount] = useState(4);
   const [reqPrefix, setReqPrefix] = useState('');
   const [reqNote, setReqNote] = useState('');
+  const [showOptional, setShowOptional] = useState(false);
 
   // Tab 2 operator state
-  const [operatorName, setOperatorName] = useState('');
+  const [operatorName, setOperatorName] = useState<string>(
+    () => localStorage.getItem('opentrons_last_operator') ?? '',
+  );
+  const [quickAddName, setQuickAddName] = useState('');
+  const [quickAddCount, setQuickAddCount] = useState(4);
   const [checklist, setChecklist] = useState<Record<string, boolean>>({});
+  const [runSampleCount, setRunSampleCount] = useState<number>(8);
+  const [runElutionUl, setRunElutionUl] = useState<number>(0); // 0 = auto by batch mode
   const [mockOutcome, setMockOutcome] = useState<string>('succeed');
 
   // Tab 3 history/logs/protocols state
@@ -88,7 +163,6 @@ export const App: React.FC = () => {
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [sseNotice, setSseNotice] = useState<string | null>(null);
 
   const savePin = (val: string) => {
     setAdminPin(val);
@@ -107,7 +181,7 @@ export const App: React.FC = () => {
       setTodayBatches(today);
       setSelectedBatchId((prev) => prev ?? today[0]?.id ?? null);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : '서버 연결 실패');
+      setErrorMsg(e instanceof Error ? e.message : '서버에 연결할 수 없습니다.');
     }
   }, []);
 
@@ -116,8 +190,11 @@ export const App: React.FC = () => {
     try {
       const d = await api.getBatchDetail(batchId);
       setDetail(d);
+      const assigned = d.wells.filter((w) => w.slot_type === 'sample').length;
+      const fallbackCount = assigned > 0 ? assigned : Math.max(1, d.batch.total_samples);
+      setRunSampleCount(fallbackCount);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : '배치 상세 조회 실패');
+      setErrorMsg(e instanceof Error ? e.message : '배치 정보를 불러오지 못했습니다.');
     }
   }, []);
 
@@ -132,7 +209,7 @@ export const App: React.FC = () => {
       setLogs(l);
       setProtocols(p);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : '이력 조회 실패');
+      setErrorMsg(e instanceof Error ? e.message : '이력을 불러오지 못했습니다.');
     }
   }, [logErrorCode, logLevel]);
 
@@ -152,15 +229,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const es = new EventSource('/api/events');
-    const onEvent = (ev: MessageEvent) => {
-      try {
-        const data = JSON.parse(ev.data);
-        setSseNotice(
-          `[${data.event_type}] ${data.status ?? ''} ${data.message ?? ''}`.trim(),
-        );
-      } catch {
-        // ignore parse error
-      }
+    const onEvent = () => {
       refreshCore();
       if (selectedBatchId) refreshDetail(selectedBatchId);
     };
@@ -177,12 +246,22 @@ export const App: React.FC = () => {
     [checklist],
   );
 
+  const handleToggleAllChecklist = () => {
+    const nextVal = !allChecked;
+    const next: Record<string, boolean> = {};
+    for (const item of CHECKLIST_ITEMS) {
+      next[item.key] = nextVal;
+    }
+    setChecklist(next);
+  };
+
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedBatchId) return;
     setErrorMsg(null);
     setNotice(null);
     try {
+      localStorage.setItem('opentrons_last_requester', reqName.trim());
       const res = await api.createRequest(selectedBatchId, {
         requester_name: reqName,
         sample_count: reqCount,
@@ -196,13 +275,52 @@ export const App: React.FC = () => {
       setReqNote('');
       setNotice(
         res.request.status === 'deferred'
-          ? '마감 이후 접수되어 대기열(deferred)로 등록되었습니다. 담당자에게 알려주세요.'
-          : `${res.request.requester_name}님 샘플 ${res.request.sample_count}개 신청이 완료되었습니다.`,
+          ? '이미 마감된 배치라 대기열로 등록되었어요. 담당자에게 편입을 요청해 주세요.'
+          : `${res.request.requester_name}님 샘플 ${res.request.sample_count}개가 접수되었습니다!`,
       );
       await refreshCore();
       await refreshDetail(selectedBatchId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '신청 실패');
+      setErrorMsg(err instanceof Error ? err.message : '신청에 실패했습니다.');
+    }
+  };
+
+  const handleQuickAddOperator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedBatchId || !quickAddName.trim()) return;
+    setErrorMsg(null);
+    try {
+      await api.createRequest(selectedBatchId, {
+        requester_name: quickAddName.trim(),
+        sample_count: quickAddCount,
+        sample_prefix: '',
+        note: '현장 추가',
+      });
+      setQuickAddName('');
+      setQuickAddCount(4);
+      setNotice('현장 샘플을 바로 추가했습니다.');
+      await refreshCore();
+      await refreshDetail(selectedBatchId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '현장 추가 실패');
+    }
+  };
+
+  const handleAdjustSampleCount = async (reqId: number, currentCount: number, delta: number) => {
+    const nextCount = Math.max(1, Math.min(96, currentCount + delta));
+    if (nextCount === currentCount) return;
+    setErrorMsg(null);
+    try {
+      await api.updateRequest(
+        reqId,
+        { sample_count: nextCount, edit_token: myTokens[reqId] },
+        adminPin || undefined,
+      );
+      setNotice(`샘플 수를 ${nextCount}개로 조정했습니다.`);
+      await refreshCore();
+      await refreshDetail(selectedBatchId);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '샘플 수 변경 실패 (본인 신청이거나 담당자 PIN이 필요합니다)');
     }
   };
 
@@ -223,10 +341,10 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     try {
       await api.updateGapPolicy(selectedBatchId, policy, adminPin);
-      setNotice(`빈칸 규칙(gap_policy)을 ${policy}로 변경했습니다.`);
+      setNotice(`빈칸 규칙을 "${GAP_LABELS[policy]}"로 변경했습니다.`);
       await refreshDetail(selectedBatchId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'gap_policy 변경 실패');
+      setErrorMsg(err instanceof Error ? err.message : '변경 실패 (담당자 PIN을 확인하세요)');
     }
   };
 
@@ -235,11 +353,11 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     try {
       await api.lockBatch(selectedBatchId, adminPin);
-      setNotice('배치가 마감되고 96웰 좌표가 확정되었습니다.');
+      setNotice('접수가 마감되고 96웰 자리가 자동 배치되었습니다! 이제 2단계 도면을 확인하세요.');
       await refreshCore();
       await refreshDetail(selectedBatchId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '마감 실패');
+      setErrorMsg(err instanceof Error ? err.message : '마감 실패 (담당자 PIN을 확인하세요)');
     }
   };
 
@@ -248,11 +366,11 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     try {
       await api.reopenBatch(selectedBatchId, adminPin);
-      setNotice('배치를 재개(open)했습니다. 기존 웰 매핑은 초기화되었습니다.');
+      setNotice('접수를 다시 열었습니다. 샘플 수를 수정한 뒤 다시 마감하세요.');
       await refreshCore();
       await refreshDetail(selectedBatchId);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '재개 실패');
+      setErrorMsg(err instanceof Error ? err.message : '마감 해제 실패');
     }
   };
 
@@ -261,7 +379,7 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     try {
       await api.updateRequestStatus(selectedBatchId, reqId, status, adminPin);
-      setNotice(`신청 #${reqId} 상태를 ${status}로 변경했습니다.`);
+      setNotice(`신청 상태를 "${requestStatusKo(status)}"로 변경했습니다.`);
       await refreshDetail(selectedBatchId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '상태 변경 실패');
@@ -272,17 +390,20 @@ export const App: React.FC = () => {
     if (!selectedBatchId) return;
     setErrorMsg(null);
     try {
+      localStorage.setItem('opentrons_last_operator', operatorName.trim());
       const isMock = meta?.robot_url.includes('mock') || meta?.robot_url.includes('localhost');
       await api.triggerRun(
         selectedBatchId,
         {
           triggered_by: operatorName,
           checklist_snapshot: checklist,
+          sample_count: runSampleCount,
+          elution_volume_ul: runElutionUl,
           mock_outcome: isMock ? mockOutcome : undefined,
         },
         adminPin,
       );
-      setNotice('오픈트론 Flex 실행을 시작했습니다.');
+      setNotice(`오픈트론 Flex 실행을 시작했습니다! (${runSampleCount}개 샘플 기준)`);
       await refreshCore();
       await refreshDetail(selectedBatchId);
     } catch (err) {
@@ -296,7 +417,8 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     try {
       await api.issueRunAction(runId, action, adminPin);
-      setNotice(`로봇 제어 명령(${action})을 전송했습니다.`);
+      const label = action === 'pause' ? '일시정지' : action === 'play' ? '재개' : '비상 중단';
+      setNotice(`로봇에 "${label}" 명령을 보냈습니다.`);
       await refreshDetail(selectedBatchId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '제어 명령 실패');
@@ -313,7 +435,7 @@ export const App: React.FC = () => {
       );
       setProtoName('');
       setProtoPath('');
-      setNotice('프로토콜 매핑을 등록했습니다.');
+      setNotice('프로토콜이 등록되었습니다.');
       await refreshHistory();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '프로토콜 등록 실패');
@@ -324,6 +446,14 @@ export const App: React.FC = () => {
     meta?.robot_url.includes('mock') || meta?.robot_url.includes('localhost'),
   );
 
+  // Determine current operator step in Tab 2
+  const currentStep = useMemo(() => {
+    if (!detail) return 1;
+    if (detail.batch.status === 'open') return 1;
+    if (detail.batch.status === 'locked' && !allChecked) return 2;
+    return 3;
+  }, [detail, allChecked]);
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -333,10 +463,9 @@ export const App: React.FC = () => {
           </div>
           <div>
             <div className="brand-eyebrow">KOREA UNIVERSITY · LDM BIOTECH LAB</div>
-            <h1>Opentrons Flex 중앙 관제 시스템</h1>
+            <h1>LDM 미니프렙 자동화</h1>
             <div className="topbar-sub">
-              <span>Flex · Gripper · B1 Heater-Shaker · C1 MagBlock · D1 TempMod</span>
-              <code>{health?.commit_hash ?? '...'}</code>
+              <span>Opentrons Flex · 하루 2회 자동 미니프렙 신청 및 실행</span>
             </div>
           </div>
         </div>
@@ -344,24 +473,16 @@ export const App: React.FC = () => {
         <div className="status-pills">
           <span className={`status-chip ${health?.ok ? 'ok' : 'err'}`}>
             <span className="status-dot" />
-            DB {health?.db === 'connected' ? '연결됨' : '점검 중'}
+            서버 {health?.ok ? '정상' : '연결 확인 필요'}
           </span>
           <span className={`status-chip ${health?.robot.connected ? 'ok' : 'err'}`}>
             <span className="status-dot" />
-            {health?.robot.connected
-              ? health.robot.info?.name ?? 'Flex 연결됨'
-              : '로봇 미연결'}
+            로봇 {health?.robot.connected ? '연결됨' : '미연결'}
           </span>
           {health?.deploy_locked && (
             <span className="status-chip warn">
               <span className="status-dot" />
-              Deploy Lock (실행 중)
-            </span>
-          )}
-          {health?.maintenance_mode && (
-            <span className="status-chip warn">
-              <span className="status-dot" />
-              유지보수 잠금
+              로봇 가동 중
             </span>
           )}
         </div>
@@ -372,31 +493,26 @@ export const App: React.FC = () => {
           className={`tab-btn ${tab === 'apply' ? 'active' : ''}`}
           onClick={() => setTab('apply')}
         >
-          1. 프렙 신청 (랩원)
+          1. 샘플 신청 (랩원)
         </button>
         <button
           className={`tab-btn ${tab === 'control' ? 'active' : ''}`}
           onClick={() => setTab('control')}
         >
-          2. 배치 관제 & 96웰 맵 (담당자)
+          2. 자리 배치 & 로봇 실행 (담당자)
         </button>
         <button
           className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
           onClick={() => setTab('history')}
         >
-          3. 이력 · 에러 · 배포 관리
+          3. 기록 · CSV · 설정
         </button>
       </nav>
 
       {errorMsg && <div className="banner error">{errorMsg}</div>}
       {notice && <div className="banner info">{notice}</div>}
-      {sseNotice && (
-        <div className="banner warn">
-          <span>실시간 장비 이벤트: {sseNotice}</span>
-        </div>
-      )}
 
-      {/* Today's Morning / Afternoon Batch Cards */}
+      {/* Today's Morning / Afternoon Batch Selector */}
       {(tab === 'apply' || tab === 'control') && (
         <div className="batch-strip">
           {todayBatches.map((b) => {
@@ -410,19 +526,15 @@ export const App: React.FC = () => {
               >
                 <div className="batch-card-head">
                   <span className="batch-title">{modeShortTitle(b.mode)}</span>
-                  <span className={`pill ${b.status}`}>{b.status}</span>
+                  <span className={`pill ${b.status}`}>{batchStatusKo(b.status)}</span>
                 </div>
                 <div className="batch-meta">{modeDetailSubtitle(b.mode)}</div>
                 <div className="progress-track">
                   <div className="progress-fill" style={{ width: `${pct}%` }} />
                 </div>
                 <div className="batch-foot">
-                  <span>
-                    누적 {b.total_samples} / 96 샘플 ({pct}%)
-                  </span>
-                  <span>
-                    마감 {formatKstTime(b.cutoff_at)} · 실행 {formatKstTime(b.scheduled_run_at)}
-                  </span>
+                  <span>현재 {b.total_samples}개 신청됨 (최대 96)</span>
+                  <span>마감 {formatKstTime(b.cutoff_at)}</span>
                 </div>
               </button>
             );
@@ -430,112 +542,203 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 1: Lab member request form */}
+      {/* ==================== TAB 1: SIMPLE LAB MEMBER APPLY ==================== */}
       {tab === 'apply' && detail && (
         <div className="grid-2">
           <div className="card">
             <div className="card-header">
-              <h2>미니프렙 샘플 신청</h2>
-              <span className={`pill ${detail.batch.status}`}>{detail.batch.status}</span>
+              <h2>{modeShortTitle(detail.batch.mode)} 신청하기</h2>
+              <span className={`pill ${detail.batch.status}`}>
+                {batchStatusKo(detail.batch.status)}
+              </span>
             </div>
             <form onSubmit={handleSubmitRequest}>
               <div className="form-row">
-                <label>신청자 이름 *</label>
+                <label>이름</label>
                 <input
                   required
                   value={reqName}
                   onChange={(e) => setReqName(e.target.value)}
-                  placeholder="예: 홍길동"
+                  placeholder="이름을 입력하세요 (예: 홍길동)"
                 />
               </div>
+
               <div className="form-row">
-                <label>샘플 개수 (1~96) *</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={96}
-                  required
-                  value={reqCount}
-                  onChange={(e) => setReqCount(Number(e.target.value))}
-                />
+                <label>샘플 개수</label>
+                <div className="quick-counts">
+                  {QUICK_COUNTS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      className={`chip-btn ${reqCount === n ? 'active' : ''}`}
+                      onClick={() => setReqCount(n)}
+                    >
+                      {n}개
+                    </button>
+                  ))}
+                </div>
+                <div className="counter-group">
+                  <button
+                    type="button"
+                    className="counter-btn"
+                    onClick={() => setReqCount((c) => Math.max(1, c - 1))}
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={96}
+                    required
+                    value={reqCount}
+                    onChange={(e) => setReqCount(Math.max(1, Math.min(96, Number(e.target.value) || 1)))}
+                    style={{ width: 88, textAlign: 'center', fontWeight: 800 }}
+                  />
+                  <button
+                    type="button"
+                    className="counter-btn"
+                    onClick={() => setReqCount((c) => Math.min(96, c + 1))}
+                  >
+                    +
+                  </button>
+                  <span style={{ fontSize: 13, color: '#64748b' }}>개 (1~96)</span>
+                </div>
               </div>
-              <div className="form-row">
-                <label>샘플명 접두어 (선택, 미입력 시 이름 자동 사용)</label>
-                <input
-                  value={reqPrefix}
-                  onChange={(e) => setReqPrefix(e.target.value)}
-                  placeholder="예: pUC19_mut"
-                />
-              </div>
-              <div className="form-row">
-                <label>메모 (선택)</label>
-                <input
-                  value={reqNote}
-                  onChange={(e) => setReqNote(e.target.value)}
-                  placeholder="예: 저복제 플라스미드 / 특이사항"
-                />
-              </div>
+
+              <button
+                type="button"
+                className="optional-toggle"
+                onClick={() => setShowOptional((v) => !v)}
+              >
+                {showOptional ? '▾ 선택 입력 닫기' : '▸ 샘플 이름 · 메모 추가하기 (선택)'}
+              </button>
+
+              {showOptional && (
+                <>
+                  <div className="form-row">
+                    <label>샘플 이름 접두어 (안 적으면 본인 이름으로 자동 표시)</label>
+                    <input
+                      value={reqPrefix}
+                      onChange={(e) => setReqPrefix(e.target.value)}
+                      placeholder="예: pUC19_mut"
+                    />
+                  </div>
+                  <div className="form-row">
+                    <label>메모</label>
+                    <input
+                      value={reqNote}
+                      onChange={(e) => setReqNote(e.target.value)}
+                      placeholder="예: 저복제 플라스미드"
+                    />
+                  </div>
+                </>
+              )}
+
               <button
                 type="submit"
                 className="btn btn-primary"
-                style={{ width: '100%' }}
+                style={{ width: '100%', padding: '12px 16px', fontSize: 15 }}
                 disabled={detail.batch.status !== 'open' && detail.batch.status !== 'locked'}
               >
                 {detail.batch.status === 'locked'
-                  ? '늦은 신청 (대기열) 등록'
-                  : '미니프렙 신청 등록'}
+                  ? `늦은 신청으로 ${reqCount}개 등록하기`
+                  : `${reqCount}개 샘플 신청하기`}
               </button>
             </form>
           </div>
 
           <div className="card">
             <div className="card-header">
-              <h2>현재 접수 현황 ({detail.batch.total_samples} / 96 샘플)</h2>
-              <code>gap: {detail.batch.gap_policy}</code>
+              <h2>오늘 신청 목록 (총 {detail.batch.total_samples}개)</h2>
+              <span style={{ fontSize: 12, color: '#64748b' }}>
+                마감 전까지 내 샘플 수를 바로 바꿀 수 있어요
+              </span>
             </div>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
                     <th>이름</th>
-                    <th>샘플 수</th>
-                    <th>접두어</th>
+                    <th>샘플 수 조정</th>
                     <th>상태</th>
-                    <th>작업</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
-                  {detail.requests.length === 0 ? (
+                  {detail.requests.filter((r) => r.status !== 'cancelled').length === 0 ? (
                     <tr>
-                      <td colSpan={5} style={{ color: '#64748b', textAlign: 'center', padding: 24 }}>
-                        아직 등록된 신청이 없습니다.
+                      <td colSpan={4} style={{ color: '#64748b', textAlign: 'center', padding: 28 }}>
+                        아직 신청자가 없습니다. 왼쪽에서 첫 신청을 등록해 보세요!
                       </td>
                     </tr>
                   ) : (
-                    detail.requests.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          <strong>{r.requester_name}</strong>
-                        </td>
-                        <td>{r.sample_count}개</td>
-                        <td>{r.sample_prefix || '-'}</td>
-                        <td>
-                          <span className={`pill ${r.status}`}>{r.status}</span>
-                        </td>
-                        <td>
-                          {detail.batch.status === 'open' &&
-                            r.status !== 'cancelled' &&
-                            (myTokens[r.id] || adminPin) && (
-                              <button
-                                className="btn"
-                                onClick={() => handleCancelRequest(r.id)}
-                              >
-                                취소
-                              </button>
-                            )}
-                        </td>
-                      </tr>
-                    ))
+                    detail.requests
+                      .filter((r) => r.status !== 'cancelled')
+                      .map((r) => {
+                        const canEdit =
+                          detail.batch.status === 'open' && Boolean(myTokens[r.id] || adminPin);
+                        return (
+                          <tr key={r.id}>
+                            <td>
+                              <strong>{r.requester_name}</strong>
+                              {myTokens[r.id] && (
+                                <span
+                                  className="pill open"
+                                  style={{ marginLeft: 6, fontSize: 10.5 }}
+                                >
+                                  내 신청
+                                </span>
+                              )}
+                              {r.note && (
+                                <div style={{ fontSize: 11.5, color: '#64748b' }}>{r.note}</div>
+                              )}
+                            </td>
+                            <td>
+                              {canEdit ? (
+                                <div className="counter-group">
+                                  <button
+                                    type="button"
+                                    className="counter-btn"
+                                    disabled={r.sample_count <= 1}
+                                    onClick={() =>
+                                      handleAdjustSampleCount(r.id, r.sample_count, -1)
+                                    }
+                                  >
+                                    −
+                                  </button>
+                                  <span className="counter-val">{r.sample_count}개</span>
+                                  <button
+                                    type="button"
+                                    className="counter-btn"
+                                    disabled={r.sample_count >= 96}
+                                    onClick={() =>
+                                      handleAdjustSampleCount(r.id, r.sample_count, +1)
+                                    }
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <strong>{r.sample_count}개</strong>
+                              )}
+                            </td>
+                            <td>
+                              <span className={`pill ${r.status}`}>{requestStatusKo(r.status)}</span>
+                            </td>
+                            <td>
+                              {canEdit && (
+                                <button
+                                  className="btn"
+                                  style={{ padding: '5px 10px', fontSize: 12 }}
+                                  onClick={() => handleCancelRequest(r.id)}
+                                >
+                                  취소
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                   )}
                 </tbody>
               </table>
@@ -544,23 +747,73 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: Operator control & 96-well plate map */}
+      {/* ==================== TAB 2: GUIDED 3-STEP OPERATOR VIEW ==================== */}
       {tab === 'control' && detail && (
         <>
-          <div className="pin-bar">
-            <strong>담당자 PIN</strong>
-            <input
-              type="password"
-              value={adminPin}
-              onChange={(e) => savePin(e.target.value)}
-              placeholder="기본값: 1234"
-              style={{ width: 150, padding: '6px 10px' }}
-            />
-            <span style={{ color: '#64748b' }}>
-              마감 · 재개 · 오픈트론 실행 · 비상 중단 제어 시 필요 (`.env`의 `ADMIN_PIN`으로 변경 가능)
-            </span>
+          {/* Compact Admin PIN Unlock Bar */}
+          <div className={`pin-bar ${adminPin && !showPinInput ? 'unlocked' : ''}`}>
+            {adminPin && !showPinInput ? (
+              <>
+                <strong style={{ color: '#166534' }}>담당자 모드 활성화됨 ✓</strong>
+                <span style={{ color: '#475569' }}>
+                  샘플 수 조정 · 마감 · 로봇 실행 기능을 사용할 수 있습니다.
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginLeft: 'auto', padding: '5px 10px', fontSize: 12 }}
+                  onClick={() => setShowPinInput(true)}
+                >
+                  PIN 변경
+                </button>
+              </>
+            ) : (
+              <>
+                <strong>담당자 PIN 입력</strong>
+                <input
+                  type="password"
+                  value={adminPin}
+                  onChange={(e) => savePin(e.target.value)}
+                  placeholder="기본값: 1234"
+                  style={{ width: 140, padding: '6px 10px' }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '6px 12px' }}
+                  disabled={!adminPin.trim()}
+                  onClick={() => setShowPinInput(false)}
+                >
+                  잠금 해제
+                </button>
+                <span style={{ color: '#64748b' }}>
+                  실수로 로봇이 움직이는 것을 막기 위한 담당자 비밀번호입니다.
+                </span>
+              </>
+            )}
           </div>
 
+          {/* 3-Step Visual Progress Guide */}
+          <div className="stepper-bar">
+            <div className={`step-pill ${currentStep === 1 ? 'current' : 'done'}`}>
+              <span className="step-num">{currentStep > 1 ? '✓' : '1'}</span>
+              <span>샘플 수 확인 & 접수 마감</span>
+            </div>
+            <div
+              className={`step-pill ${
+                currentStep === 2 ? 'current' : currentStep > 2 ? 'done' : ''
+              }`}
+            >
+              <span className="step-num">{currentStep > 2 ? '✓' : '2'}</span>
+              <span>96웰 도면 보고 샘플 담기</span>
+            </div>
+            <div className={`step-pill ${currentStep === 3 ? 'current' : ''}`}>
+              <span className="step-num">3</span>
+              <span>준비 확인 & 오픈트론 실행</span>
+            </div>
+          </div>
+
+          {/* Active Run Status Banner */}
           {detail.latest_run && (
             <div
               className={`banner ${
@@ -573,107 +826,98 @@ export const App: React.FC = () => {
               }`}
             >
               <div>
-                <strong>최근 실행 #{detail.latest_run.id}</strong> · 상태:{' '}
-                <span className={`pill ${detail.latest_run.status}`}>{detail.latest_run.status}</span>{' '}
+                <strong>최근 실행 (#{detail.latest_run.id})</strong> · 상태:{' '}
+                <span className={`pill ${detail.latest_run.status}`}>
+                  {runStatusKo(detail.latest_run.status)}
+                </span>{' '}
                 · 담당자: {detail.latest_run.triggered_by}
                 {detail.latest_run.error_summary && (
-                  <div style={{ marginTop: 4 }}>에러: {detail.latest_run.error_summary}</div>
+                  <div style={{ marginTop: 4 }}>상세: {detail.latest_run.error_summary}</div>
                 )}
               </div>
+              {['running', 'paused', 'awaiting-recovery'].includes(detail.latest_run.status) && (
+                <div className="btn-row">
+                  <button
+                    className="btn btn-warn"
+                    onClick={() =>
+                      handleRunAction(detail.latest_run?.status === 'running' ? 'pause' : 'play')
+                    }
+                  >
+                    {detail.latest_run.status === 'running' ? '일시정지' : '다시 재개'}
+                  </button>
+                  <button className="btn btn-danger" onClick={() => handleRunAction('stop')}>
+                    비상 중단
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
+          {/* STEP 1 CARD: Sample Count Adjustment & Lock */}
           <div className="card">
             <div className="card-header">
-              <h2>배치 마감 및 빈칸 규칙(gap_policy) 제어</h2>
-              <span className={`pill ${detail.batch.status}`}>{detail.batch.status}</span>
-            </div>
-            <div className="btn-row">
-              <label style={{ fontSize: 13, fontWeight: 700, color: '#334155' }}>빈칸 규칙:</label>
-              <select
-                value={detail.batch.gap_policy}
-                disabled={detail.batch.status !== 'open'}
-                onChange={(e) => handleGapPolicyChange(e.target.value as GapPolicy)}
-              >
-                <option value="new_column">new_column (새 컬럼 시작 · 8채널 권장)</option>
-                <option value="one_well">one_well (1웰 비우기)</option>
-                <option value="one_column">one_column (1컬럼 통째로 비우기)</option>
-                <option value="none">none (빈칸 없음)</option>
-              </select>
-
-              <button
-                className="btn btn-primary"
-                disabled={detail.batch.status !== 'open'}
-                onClick={handleLockBatch}
-              >
-                접수 마감 & 96웰 자동 배정
-              </button>
-              <button
-                className="btn"
-                disabled={detail.batch.status !== 'locked'}
-                onClick={handleReopenBatch}
-              >
-                마감 해제 (재개)
-              </button>
-              <a
-                className="btn"
-                href={`/api/batches/${detail.batch.id}/csv`}
-                download
-                style={{ textDecoration: 'none' }}
-              >
-                플레이트 맵 CSV 다운로드
-              </a>
-            </div>
-          </div>
-
-          <div className="card">
-            <div className="card-header">
-              <h2>96웰 플레이트 배정 도면 (세로 컬럼 우선 A1→H1)</h2>
-              <span style={{ fontSize: 12, color: '#64748b' }}>
-                마우스를 올리면 웰별 소유자와 샘플명이 표시됩니다
+              <h2>STEP 1. 샘플 수 조정 & 자리 배치 확정 (총 {detail.batch.total_samples}개)</h2>
+              <span className={`pill ${detail.batch.status}`}>
+                {batchStatusKo(detail.batch.status)}
               </span>
             </div>
-            {detail.wells.length === 0 ? (
-              <div style={{ color: '#64748b', fontSize: 13.5, padding: '20px 4px' }}>
-                상단의 <strong>[접수 마감 & 96웰 자동 배정]</strong>을 누르면 신청자별 색상과 빈칸이
-                구분된 96웰 도면이 생성됩니다.
-              </div>
-            ) : (
-              <PlateMap96 wells={detail.wells} />
-            )}
-          </div>
 
-          <div className="grid-2">
-            <div className="card">
-              <div className="card-header">
-                <h2>신청 목록 / 늦은 신청 관리</h2>
-              </div>
-              <div className="table-wrap">
-                <table>
-                  <thead>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>신청자</th>
+                    <th>샘플 수 조정</th>
+                    <th>상태</th>
+                    <th>담당자 관리</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.requests.filter((r) => r.status !== 'cancelled').length === 0 ? (
                     <tr>
-                      <th>이름</th>
-                      <th>개수</th>
-                      <th>상태</th>
-                      <th>담당자 조치</th>
+                      <td colSpan={4} style={{ color: '#64748b', textAlign: 'center', padding: 18 }}>
+                        접수된 샘플이 없습니다. 아래에서 현장 샘플을 바로 추가할 수도 있습니다.
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {detail.requests.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} style={{ color: '#64748b', textAlign: 'center', padding: 20 }}>
-                          접수된 신청이 없습니다.
-                        </td>
-                      </tr>
-                    ) : (
-                      detail.requests.map((r) => (
+                  ) : (
+                    detail.requests
+                      .filter((r) => r.status !== 'cancelled')
+                      .map((r) => (
                         <tr key={r.id}>
                           <td>
                             <strong>{r.requester_name}</strong>
                           </td>
-                          <td>{r.sample_count}개</td>
                           <td>
-                            <span className={`pill ${r.status}`}>{r.status}</span>
+                            {detail.batch.status === 'open' ? (
+                              <div className="counter-group">
+                                <button
+                                  type="button"
+                                  className="counter-btn"
+                                  disabled={r.sample_count <= 1}
+                                  onClick={() =>
+                                    handleAdjustSampleCount(r.id, r.sample_count, -1)
+                                  }
+                                >
+                                  −
+                                </button>
+                                <span className="counter-val">{r.sample_count}개</span>
+                                <button
+                                  type="button"
+                                  className="counter-btn"
+                                  disabled={r.sample_count >= 96}
+                                  onClick={() =>
+                                    handleAdjustSampleCount(r.id, r.sample_count, +1)
+                                  }
+                                >
+                                  +
+                                </button>
+                              </div>
+                            ) : (
+                              <strong>{r.sample_count}개</strong>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`pill ${r.status}`}>{requestStatusKo(r.status)}</span>
                           </td>
                           <td className="btn-row">
                             {detail.batch.status === 'open' && r.status === 'deferred' && (
@@ -681,7 +925,7 @@ export const App: React.FC = () => {
                                 className="btn"
                                 onClick={() => handleRequestStatus(r.id, 'queued')}
                               >
-                                편입
+                                이번 배치에 포함
                               </button>
                             )}
                             {detail.batch.status === 'open' && r.status === 'queued' && (
@@ -689,74 +933,236 @@ export const App: React.FC = () => {
                                 className="btn"
                                 onClick={() => handleRequestStatus(r.id, 'deferred')}
                               >
-                                이월
+                                다음 배치로 미루기
+                              </button>
+                            )}
+                            {detail.batch.status === 'open' && (
+                              <button
+                                className="btn"
+                                onClick={() => handleCancelRequest(r.id)}
+                              >
+                                삭제
                               </button>
                             )}
                           </td>
                         </tr>
                       ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                  )}
+                </tbody>
+              </table>
             </div>
 
-            <div className="card">
-              <div className="card-header">
-                <h2>준비 체크리스트 & 오픈트론 실행</h2>
-                <span className="pill">
-                  {Object.values(checklist).filter(Boolean).length} / {CHECKLIST_ITEMS.length} 확인
-                </span>
-              </div>
-              <div className="form-row">
-                <label>실행 담당자 이름 *</label>
+            {/* Quick Walk-up Sample Add (while open) */}
+            {detail.batch.status === 'open' && (
+              <form className="inline-add-bar" onSubmit={handleQuickAddOperator}>
+                <strong style={{ fontSize: 12.5 }}>+ 현장 샘플 바로 추가:</strong>
                 <input
-                  value={operatorName}
-                  onChange={(e) => setOperatorName(e.target.value)}
-                  placeholder="담당자 성함"
+                  value={quickAddName}
+                  onChange={(e) => setQuickAddName(e.target.value)}
+                  placeholder="이름"
+                  style={{ width: 130, padding: '6px 10px' }}
                 />
-              </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={96}
+                  value={quickAddCount}
+                  onChange={(e) => setQuickAddCount(Math.max(1, Number(e.target.value) || 1))}
+                  style={{ width: 72, padding: '6px 8px', textAlign: 'center' }}
+                />
+                <span style={{ fontSize: 12.5 }}>개</span>
+                <button type="submit" className="btn" style={{ padding: '6px 12px' }}>
+                  추가
+                </button>
+              </form>
+            )}
 
-              <div className="checklist">
-                {CHECKLIST_ITEMS.map((item) => {
-                  const checked = Boolean(checklist[item.key]);
-                  return (
-                    <label
-                      key={item.key}
-                      className={`checklist-item ${checked ? 'checked' : ''}`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) =>
-                          setChecklist((prev) => ({ ...prev, [item.key]: e.target.checked }))
-                        }
-                      />
-                      <span>{item.label}</span>
-                    </label>
-                  );
-                })}
-              </div>
-
-              {isMockEnv && (
-                <div className="form-row">
-                  <label>Mock-Robot 테스트 시나리오</label>
-                  <select
-                    value={mockOutcome}
-                    onChange={(e) => setMockOutcome(e.target.value)}
-                  >
-                    <option value="succeed">정상 완료 (succeeded)</option>
-                    <option value="fail">중간 에러 실패 (failed · TipPickupError 3001)</option>
-                    <option value="awaiting_recovery">
-                      복구 대기 (awaiting-recovery · LiquidPresenceError 4012)
+            <div className="btn-row" style={{ marginTop: 16, justifyContent: 'space-between' }}>
+              <div className="btn-row">
+                <label style={{ fontSize: 13, fontWeight: 700, color: '#334155' }}>
+                  신청자 간 빈칸:
+                </label>
+                <select
+                  value={detail.batch.gap_policy}
+                  disabled={detail.batch.status !== 'open'}
+                  onChange={(e) => handleGapPolicyChange(e.target.value as GapPolicy)}
+                >
+                  {(Object.keys(GAP_LABELS) as GapPolicy[]).map((k) => (
+                    <option key={k} value={k}>
+                      {GAP_LABELS[k]}
                     </option>
-                  </select>
-                </div>
-              )}
+                  ))}
+                </select>
+              </div>
 
               <div className="btn-row">
+                {detail.batch.status === 'open' ? (
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: '10px 20px', fontSize: 14 }}
+                    onClick={handleLockBatch}
+                  >
+                    접수 마감하고 96웰 자리 배치하기 →
+                  </button>
+                ) : (
+                  <button
+                    className="btn"
+                    disabled={detail.batch.status !== 'locked'}
+                    onClick={handleReopenBatch}
+                  >
+                    ← 샘플 수 다시 수정하기 (마감 해제)
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* STEP 2 CARD: 96-Well Plate Map */}
+          <div className="card">
+            <div className="card-header">
+              <h2>STEP 2. 96웰 도면 보고 플레이트에 샘플 옮기기</h2>
+              {detail.wells.length > 0 && (
+                <a
+                  className="btn"
+                  href={`/api/batches/${detail.batch.id}/csv`}
+                  download
+                  style={{ textDecoration: 'none' }}
+                >
+                  시퀀싱 의뢰용 CSV 저장
+                </a>
+              )}
+            </div>
+            {detail.wells.length === 0 ? (
+              <div style={{ color: '#64748b', fontSize: 13.5, padding: '18px 4px' }}>
+                위에서 <strong>[접수 마감하고 96웰 자리 배치하기]</strong>를 누르면 신청자별 색상으로
+                96웰 위치가 자동 배정됩니다.
+              </div>
+            ) : (
+              <PlateMap96 wells={detail.wells} />
+            )}
+          </div>
+
+          {/* STEP 3 CARD: Run Sample Count Adjustment + Checklist + Launch */}
+          <div className="card">
+            <div className="card-header">
+              <h2>STEP 3. 실행 조건 확인 & 오픈트론 시작</h2>
+              <button type="button" className="btn" onClick={handleToggleAllChecklist}>
+                {allChecked ? '체크 모두 해제' : '준비 항목 전체 확인 ✓'}
+              </button>
+            </div>
+
+            <div className="grid-2">
+              <div>
+                <div className="run-config-box">
+                  <div className="run-config-title">실행 샘플 수 & 용출량 조정</div>
+                  <div className="form-row">
+                    <label>로봇에 전달할 실제 샘플 수 (자동 계산: {detail.batch.total_samples}개)</label>
+                    <div className="quick-counts">
+                      {RUN_PRESETS.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          className={`chip-btn ${runSampleCount === n ? 'active' : ''}`}
+                          onClick={() => setRunSampleCount(n)}
+                        >
+                          {n}개
+                        </button>
+                      ))}
+                    </div>
+                    <div className="counter-group">
+                      <button
+                        type="button"
+                        className="counter-btn"
+                        onClick={() => setRunSampleCount((c) => Math.max(1, c - 1))}
+                      >
+                        −
+                      </button>
+                      <input
+                        type="number"
+                        min={1}
+                        max={96}
+                        value={runSampleCount}
+                        onChange={(e) =>
+                          setRunSampleCount(Math.max(1, Math.min(96, Number(e.target.value) || 1)))
+                        }
+                        style={{ width: 84, textAlign: 'center', fontWeight: 800 }}
+                      />
+                      <button
+                        type="button"
+                        className="counter-btn"
+                        onClick={() => setRunSampleCount((c) => Math.min(96, c + 1))}
+                      >
+                        +
+                      </button>
+                      <span style={{ fontSize: 12.5, color: '#64748b' }}>
+                        (8채널 {Math.ceil(runSampleCount / 8)}열 사용)
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="form-row" style={{ marginBottom: 0 }}>
+                    <label>용출 버퍼 양 (DW / EA)</label>
+                    <select
+                      value={runElutionUl}
+                      onChange={(e) => setRunElutionUl(Number(e.target.value))}
+                    >
+                      <option value={0}>
+                        자동 ({detail.batch.mode === 'MORNING_OV' ? '오전 기본 30 µL' : '오후 기본 15 µL'})
+                      </option>
+                      <option value={30}>30 µL (오전 표준)</option>
+                      <option value={15}>15 µL (오후 저균체 농축)</option>
+                      <option value={50}>50 µL (고수율)</option>
+                      <option value={100}>100 µL (매뉴얼 정량)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <label>실행 담당자 이름 *</label>
+                  <input
+                    value={operatorName}
+                    onChange={(e) => setOperatorName(e.target.value)}
+                    placeholder="담당자 성함을 입력하세요"
+                  />
+                </div>
+
+                {isMockEnv && (
+                  <div className="form-row">
+                    <label>테스트용 가상 로봇 시나리오</label>
+                    <select value={mockOutcome} onChange={(e) => setMockOutcome(e.target.value)}>
+                      <option value="succeed">정상 완료 테스트</option>
+                      <option value="fail">중간 에러 발생 테스트 (3001)</option>
+                      <option value="awaiting_recovery">현장 확인 대기 테스트 (4012)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="checklist" style={{ marginTop: 0 }}>
+                  {CHECKLIST_ITEMS.map((item) => {
+                    const checked = Boolean(checklist[item.key]);
+                    return (
+                      <label
+                        key={item.key}
+                        className={`checklist-item ${checked ? 'checked' : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setChecklist((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                          }
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+
                 <button
                   className="btn btn-primary"
+                  style={{ width: '100%', padding: '13px 18px', fontSize: 15 }}
                   disabled={
                     !allChecked ||
                     !operatorName.trim() ||
@@ -764,31 +1170,7 @@ export const App: React.FC = () => {
                   }
                   onClick={handleTriggerRun}
                 >
-                  오픈트론 실행
-                </button>
-                <button
-                  className="btn btn-warn"
-                  disabled={
-                    !detail.latest_run ||
-                    !['running', 'paused', 'awaiting-recovery'].includes(detail.latest_run.status)
-                  }
-                  onClick={() =>
-                    handleRunAction(
-                      detail.latest_run?.status === 'running' ? 'pause' : 'play',
-                    )
-                  }
-                >
-                  {detail.latest_run?.status === 'running' ? '일시정지' : '재개'}
-                </button>
-                <button
-                  className="btn btn-danger"
-                  disabled={
-                    !detail.latest_run ||
-                    !['running', 'paused', 'awaiting-recovery'].includes(detail.latest_run.status)
-                  }
-                  onClick={() => handleRunAction('stop')}
-                >
-                  비상 중단
+                  오픈트론 실행 시작 ({runSampleCount}개 샘플)
                 </button>
               </div>
             </div>
@@ -796,20 +1178,20 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {/* TAB 3: History, Error Logs, Protocol Slots & Rollback */}
+      {/* ==================== TAB 3: HISTORY, CSV, PROTOCOLS ==================== */}
       {tab === 'history' && (
         <>
-          <div className="pin-bar">
+          <div className={`pin-bar ${adminPin ? 'unlocked' : ''}`}>
             <strong>운영자 PIN</strong>
             <input
               type="password"
               value={adminPin}
               onChange={(e) => savePin(e.target.value)}
               placeholder="기본값: 1234"
-              style={{ width: 150, padding: '6px 10px' }}
+              style={{ width: 140, padding: '6px 10px' }}
             />
             <span>
-              현재 배포 커밋: <code>{meta?.commit_hash ?? '...'}</code>
+              버전: <code>{meta?.commit_hash ?? '...'}</code>
             </span>
             {meta?.rollback_workflow_url && (
               <a
@@ -819,7 +1201,7 @@ export const App: React.FC = () => {
                 className="btn"
                 style={{ textDecoration: 'none', marginLeft: 'auto' }}
               >
-                GitHub Actions 롤백 워크플로우 열기 ↗
+                GitHub 롤백 페이지 열기 ↗
               </a>
             )}
           </div>
@@ -827,15 +1209,15 @@ export const App: React.FC = () => {
           <div className="grid-2">
             <div className="card">
               <div className="card-header">
-                <h2>과거 배치 이력 & CSV 다운로드</h2>
+                <h2>과거 배치 기록 & CSV 다운로드</h2>
               </div>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
                       <th>날짜</th>
-                      <th>모드</th>
-                      <th>샘플</th>
+                      <th>구분</th>
+                      <th>샘플 수</th>
                       <th>상태</th>
                       <th>CSV</th>
                     </tr>
@@ -844,14 +1226,14 @@ export const App: React.FC = () => {
                     {allBatches.map((b) => (
                       <tr key={b.id}>
                         <td>{b.batch_date}</td>
-                        <td>{b.mode}</td>
+                        <td>{b.mode === 'MORNING_OV' ? '오전' : '오후'}</td>
                         <td>{b.total_samples}개</td>
                         <td>
-                          <span className={`pill ${b.status}`}>{b.status}</span>
+                          <span className={`pill ${b.status}`}>{batchStatusKo(b.status)}</span>
                         </td>
                         <td>
                           <a href={`/api/batches/${b.id}/csv`} download>
-                            다운로드
+                            저장
                           </a>
                         </td>
                       </tr>
@@ -863,20 +1245,20 @@ export const App: React.FC = () => {
 
             <div className="card">
               <div className="card-header">
-                <h2>프로토콜 슬롯 매핑 (protocols/ 연동)</h2>
+                <h2>프로토콜 연결 설정</h2>
               </div>
               <form onSubmit={handleRegisterProtocol} style={{ marginBottom: 16 }}>
                 <div className="form-row">
-                  <label>프로토콜 표시 이름</label>
+                  <label>프로토콜 이름</label>
                   <input
                     required
                     value={protoName}
                     onChange={(e) => setProtoName(e.target.value)}
-                    placeholder="예: BIONEER MagListo K-3601 Flex v27"
+                    placeholder="예: 바이오니아 MagListo v27"
                   />
                 </div>
                 <div className="form-row">
-                  <label>protocols/ 내 파일 경로</label>
+                  <label>protocols/ 폴더 파일명</label>
                   <input
                     required
                     value={protoPath}
@@ -885,19 +1267,19 @@ export const App: React.FC = () => {
                   />
                 </div>
                 <div className="form-row">
-                  <label>배치 모드</label>
+                  <label>적용할 배치</label>
                   <select
                     value={protoMode}
                     onChange={(e) =>
                       setProtoMode(e.target.value as 'MORNING_OV' | 'AFTERNOON_FAST')
                     }
                   >
-                    <option value="MORNING_OV">MORNING_OV</option>
-                    <option value="AFTERNOON_FAST">AFTERNOON_FAST</option>
+                    <option value="MORNING_OV">오전 프렙 (10:30)</option>
+                    <option value="AFTERNOON_FAST">오후 프렙 (15:30)</option>
                   </select>
                 </div>
                 <button type="submit" className="btn btn-primary">
-                  활성 프로토콜 등록
+                  프로토콜 등록
                 </button>
               </form>
 
@@ -905,30 +1287,30 @@ export const App: React.FC = () => {
                 <table>
                   <thead>
                     <tr>
-                      <th>모드</th>
+                      <th>배치</th>
                       <th>이름</th>
-                      <th>파일 경로</th>
-                      <th>활성</th>
+                      <th>파일명</th>
+                      <th>상태</th>
                     </tr>
                   </thead>
                   <tbody>
                     {protocols.length === 0 ? (
                       <tr>
                         <td colSpan={4} style={{ color: '#64748b', textAlign: 'center', padding: 18 }}>
-                          등록된 프로토콜이 없습니다 (Mock 테스트 모드 사용 가능).
+                          등록된 프로토콜이 없습니다 (현재 테스트 모드).
                         </td>
                       </tr>
                     ) : (
                       protocols.map((p) => (
                         <tr key={p.id}>
-                          <td>{p.batch_mode}</td>
+                          <td>{p.batch_mode === 'MORNING_OV' ? '오전' : '오후'}</td>
                           <td>{p.name}</td>
                           <td>
                             <code>{p.file_path}</code>
                           </td>
                           <td>
                             <span className={`pill ${p.is_active ? 'open' : ''}`}>
-                              {p.is_active ? '활성' : '-'}
+                              {p.is_active ? '사용 중' : '-'}
                             </span>
                           </td>
                         </tr>
@@ -942,18 +1324,18 @@ export const App: React.FC = () => {
 
           <div className="card">
             <div className="card-header">
-              <h2>로봇 실행 · 에러 로그 검색</h2>
+              <h2>로봇 실행 · 에러 기록</h2>
             </div>
             <div className="btn-row" style={{ marginBottom: 14 }}>
               <input
-                placeholder="에러 코드 (예: 3001)"
+                placeholder="에러 코드 검색 (예: 3001)"
                 value={logErrorCode}
                 onChange={(e) => setLogErrorCode(e.target.value)}
               />
               <select value={logLevel} onChange={(e) => setLogLevel(e.target.value)}>
-                <option value="">전체 레벨</option>
-                <option value="error">error</option>
-                <option value="info">info</option>
+                <option value="">전체 보기</option>
+                <option value="error">에러만 보기</option>
+                <option value="info">일반 기록만 보기</option>
               </select>
               <button className="btn" onClick={refreshHistory}>
                 검색
@@ -963,11 +1345,11 @@ export const App: React.FC = () => {
               <table>
                 <thead>
                   <tr>
-                    <th>시각 (KST)</th>
-                    <th>Run</th>
-                    <th>레벨</th>
-                    <th>코드 / 타입</th>
-                    <th>상세</th>
+                    <th>시각</th>
+                    <th>실행</th>
+                    <th>구분</th>
+                    <th>에러 코드</th>
+                    <th>내용</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -983,7 +1365,9 @@ export const App: React.FC = () => {
                         <td>{formatKstTime(l.created_at)}</td>
                         <td>#{l.run_id}</td>
                         <td>
-                          <span className={`pill ${l.log_level}`}>{l.log_level}</span>
+                          <span className={`pill ${l.log_level}`}>
+                            {l.log_level === 'error' ? '에러' : '기록'}
+                          </span>
                         </td>
                         <td>
                           {l.error_code ? `${l.error_code} (${l.error_type ?? ''})` : '-'}

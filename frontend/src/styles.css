@@ -713,3 +713,173 @@ tbody tr:hover {
   height: 16px;
   accent-color: var(--green-600);
 }
+
+/* ==================== INTUITIVE UX CONTROLS ==================== */
+.stepper-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.step-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid var(--slate-200);
+  color: var(--slate-500);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.step-pill.current {
+  border-color: var(--cyan-600);
+  background: #f0f9ff;
+  color: var(--navy-900);
+  box-shadow: 0 4px 12px rgba(8, 145, 178, 0.14);
+}
+
+.step-pill.done {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.step-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--slate-100);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.step-pill.current .step-num {
+  background: var(--cyan-600);
+  color: #ffffff;
+}
+
+.step-pill.done .step-num {
+  background: var(--green-600);
+  color: #ffffff;
+}
+
+.quick-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.chip-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1.5px solid var(--slate-200);
+  background: #ffffff;
+  color: var(--slate-700);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.chip-btn:hover {
+  border-color: var(--cyan-600);
+  color: var(--cyan-600);
+}
+
+.chip-btn.active {
+  background: var(--navy-900);
+  border-color: var(--navy-900);
+  color: #ffffff;
+}
+
+.counter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.counter-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1.5px solid var(--slate-200);
+  background: #ffffff;
+  color: var(--navy-900);
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.counter-btn:hover:not(:disabled) {
+  background: var(--slate-100);
+  border-color: var(--cyan-600);
+}
+
+.counter-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.counter-val {
+  min-width: 42px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 14px;
+  color: var(--navy-900);
+}
+
+.run-config-box {
+  background: #f8fafc;
+  border: 1.5px solid var(--slate-200);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.run-config-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--navy-900);
+  margin-bottom: 10px;
+}
+
+.inline-add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  background: var(--slate-50);
+  border: 1px dashed var(--slate-300);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-top: 12px;
+}
+
+.optional-toggle {
+  background: none;
+  border: none;
+  color: var(--cyan-600);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 0 10px;
+  text-align: left;
+}
+
+.pin-bar.unlocked {
+  border-left-color: var(--green-600);
+  background: #f0fdf4;
+}

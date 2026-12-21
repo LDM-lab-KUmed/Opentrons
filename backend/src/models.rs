@@ -140,6 +140,10 @@ pub struct TriggerRunInput {
     #[serde(default)]
     pub protocol_id: Option<i64>,
     #[serde(default)]
+    pub sample_count: Option<i32>,
+    #[serde(default)]
+    pub elution_volume_ul: Option<i32>,
+    #[serde(default)]
     pub mock_outcome: Option<String>,
 }
 

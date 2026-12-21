@@ -55,6 +55,22 @@ export const api = {
       `/api/batches/${batchId}/requests`,
       { method: 'POST', body: JSON.stringify(payload) },
     ),
+  updateRequest: (
+    reqId: number,
+    payload: {
+      requester_name?: string;
+      sample_count?: number;
+      sample_prefix?: string;
+      note?: string;
+      edit_token?: string;
+    },
+    adminPin?: string,
+  ) =>
+    apiFetch<SampleRequest>(
+      `/api/requests/${reqId}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      adminPin,
+    ),
   deleteRequest: (reqId: number, editToken?: string, adminPin?: string) => {
     const qs = editToken ? `?edit_token=${encodeURIComponent(editToken)}` : '';
     return apiFetch<{ ok: boolean }>(`/api/requests/${reqId}${qs}`, { method: 'DELETE' }, adminPin);
@@ -80,6 +96,8 @@ export const api = {
     payload: {
       triggered_by: string;
       checklist_snapshot: Record<string, boolean>;
+      sample_count?: number;
+      elution_volume_ul?: number;
       mock_outcome?: string;
     },
     adminPin: string,
