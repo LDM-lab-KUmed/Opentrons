@@ -5,16 +5,16 @@ const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 const COLS = Array.from({ length: 12 }, (_, i) => i + 1);
 
 const PALETTE = [
-  '#dbeafe',
-  '#dcfce7',
-  '#fef3c7',
-  '#fce7f3',
-  '#e0e7ff',
-  '#ffedd5',
-  '#ccfbf1',
-  '#f3e8ff',
-  '#fee2e2',
-  '#ecfccb',
+  { bg: '#e0f2fe', border: '#38bdf8', text: '#0369a1' },
+  { bg: '#dcfce7', border: '#4ade80', text: '#15803d' },
+  { bg: '#fef3c7', border: '#fbbf24', text: '#b45309' },
+  { bg: '#fce7f3', border: '#f472b6', text: '#be185d' },
+  { bg: '#ede9fe', border: '#a78bfa', text: '#6d28d9' },
+  { bg: '#ffedd5', border: '#fb923c', text: '#c2410c' },
+  { bg: '#ccfbf1', border: '#2dd4bf', text: '#0f766e' },
+  { bg: '#fee2e2', border: '#f87171', text: '#b91c1c' },
+  { bg: '#e0e7ff', border: '#818cf8', text: '#4338ca' },
+  { bg: '#ecfccb', border: '#a3e635', text: '#4d7c0f' },
 ];
 
 interface Props {
@@ -23,7 +23,7 @@ interface Props {
 
 export const PlateMap96: React.FC<Props> = ({ wells }) => {
   const byPos = new Map<string, WellAssignment>();
-  const requesterColors = new Map<string, string>();
+  const requesterColors = new Map<string, (typeof PALETTE)[number]>();
   let colorIdx = 0;
 
   for (const w of wells) {
@@ -39,8 +39,17 @@ export const PlateMap96: React.FC<Props> = ({ wells }) => {
   return (
     <div className="plate-wrapper">
       <div className="plate-legend">
-        {Array.from(requesterColors.entries()).map(([name, color]) => (
-          <span key={name} className="legend-chip" style={{ backgroundColor: color }}>
+        {Array.from(requesterColors.entries()).map(([name, style]) => (
+          <span
+            key={name}
+            className="legend-chip"
+            style={{
+              backgroundColor: style.bg,
+              borderColor: style.border,
+              color: style.text,
+            }}
+          >
+            <span className="legend-dot" style={{ backgroundColor: style.border }} />
             {name}
           </span>
         ))}
@@ -48,48 +57,66 @@ export const PlateMap96: React.FC<Props> = ({ wells }) => {
         <span className="legend-chip empty-chip">미사용</span>
       </div>
 
-      <div className="plate-grid" role="grid" aria-label="96-well plate map">
-        <div className="plate-corner" />
-        {COLS.map((c) => (
-          <div key={c} className="plate-col-header">
-            {c}
+      <div className="plate-chassis">
+        <div className="plate-grid" role="grid" aria-label="96-well plate map">
+          <div className="plate-corner" title="A1 기준 방향 (좌상단)">
+            A1
           </div>
-        ))}
+          {COLS.map((c) => (
+            <div key={c} className="plate-col-header">
+              {c}
+            </div>
+          ))}
 
-        {ROWS.map((row) => (
-          <React.Fragment key={row}>
-            <div className="plate-row-header">{row}</div>
-            {COLS.map((col) => {
-              const pos = `${row}${col}`;
-              const w = byPos.get(pos);
-              let bg = '#f8fafc';
-              let cls = 'well-cell empty';
-              let title = `${pos}: 미사용`;
-              let label = '';
+          {ROWS.map((row) => (
+            <React.Fragment key={row}>
+              <div className="plate-row-header">{row}</div>
+              {COLS.map((col) => {
+                const pos = `${row}${col}`;
+                const w = byPos.get(pos);
 
-              if (w) {
-                if (w.slot_type === 'blank') {
-                  bg = '#e2e8f0';
-                  cls = 'well-cell blank';
-                  title = `${pos}: BLANK (신청자 간 빈칸)`;
-                  label = 'BLK';
-                } else if (w.slot_type === 'sample') {
-                  bg = requesterColors.get(w.requester_name ?? '') ?? '#dbeafe';
-                  cls = 'well-cell sample';
-                  title = `${pos}: ${w.requester_name ?? ''} / ${w.sample_label}`;
-                  label = w.sample_label;
+                if (w?.slot_type === 'sample') {
+                  const style = requesterColors.get(w.requester_name ?? '') ?? PALETTE[0];
+                  return (
+                    <div
+                      key={pos}
+                      className="well-cell sample"
+                      style={{
+                        backgroundColor: style.bg,
+                        borderColor: style.border,
+                        color: style.text,
+                      }}
+                      title={`${pos} · ${w.requester_name ?? ''} · ${w.sample_label}`}
+                    >
+                      <span className="well-pos">{pos}</span>
+                      <span className="well-label">{w.sample_label}</span>
+                    </div>
+                  );
                 }
-              }
 
-              return (
-                <div key={pos} className={cls} style={{ backgroundColor: bg }} title={title}>
-                  <span className="well-pos">{pos}</span>
-                  <span className="well-label">{label}</span>
-                </div>
-              );
-            })}
-          </React.Fragment>
-        ))}
+                if (w?.slot_type === 'blank') {
+                  return (
+                    <div
+                      key={pos}
+                      className="well-cell blank"
+                      title={`${pos} · BLANK (신청자 간 빈칸 격리)`}
+                    >
+                      <span className="well-pos">{pos}</span>
+                      <span className="well-label">BLANK</span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={pos} className="well-cell empty" title={`${pos} · 미사용`}>
+                    <span className="well-pos">{pos}</span>
+                    <span className="well-dot" />
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
       </div>
     </div>
   );
