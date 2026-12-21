@@ -19,9 +19,10 @@ use uuid::Uuid;
 
 use crate::models::{
     Batch, BatchDetailResponse, CreateSampleRequestInput, CreateSampleRequestResponse,
-    DeleteSampleRequestQuery, MaintenanceModeInput, Protocol, RegisterProtocolInput, RobotLog,
-    RunActionInput, RunRecord, SampleRequest, SseEvent, TriggerRunInput, UpdateGapPolicyInput,
-    UpdateRequestStatusInput, UpdateSampleRequestInput, WellAssignmentWithRequester,
+    DeleteSampleRequestQuery, MaintenanceModeInput, Protocol, QuickRunInput, RegisterProtocolInput,
+    RobotLog, RunActionInput, RunRecord, SampleRequest, SseEvent, TriggerRunInput,
+    UpdateGapPolicyInput, UpdateRequestStatusInput, UpdateSampleRequestInput,
+    WellAssignmentWithRequester,
 };
 use crate::poller::{ensure_today_batches, AppState};
 use crate::well_mapper::assign_wells;
@@ -31,20 +32,22 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/meta", get(meta))
         .route("/api/events", get(sse_events))
-        // Batches & Tab 1
+        // Batches & Reservation Tab
         .route("/api/batches/today", get(get_today_batches))
         .route("/api/batches", get(list_batches))
         .route("/api/batches/:id", get(get_batch_detail))
         .route("/api/batches/:id/requests", get(list_batch_requests).post(create_sample_request))
         .route("/api/requests/:id", patch(update_sample_request).delete(delete_sample_request))
-        // Tab 2: Operator control (Admin PIN protected)
+        // Operator control & Quick Run (Admin PIN protected)
         .route("/api/batches/:id/gap-policy", patch(update_gap_policy))
         .route("/api/batches/:id/lock", post(lock_batch))
         .route("/api/batches/:id/reopen", post(reopen_batch))
         .route("/api/batches/:id/requests/:req_id/status", post(update_request_status))
         .route("/api/batches/:id/run", post(trigger_run))
+        .route("/api/quick-runs", post(trigger_quick_run))
+        .route("/api/runs/recent", get(list_recent_runs))
         .route("/api/runs/:id/action", post(issue_run_action))
-        // Tab 3: History, CSV, Logs, Protocols, Deploy Lock
+        // History, CSV, Logs, Protocols, Deploy Lock
         .route("/api/batches/:id/csv", get(download_batch_csv))
         .route("/api/logs", get(list_logs))
         .route("/api/protocols", get(list_protocols).post(register_protocol))
@@ -137,7 +140,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 
 async fn meta(State(state): State<AppState>) -> Json<Value> {
     let protocols = sqlx::query_as::<_, Protocol>(
-        "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE is_active = TRUE ORDER BY deployed_at DESC",
+        "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE is_active = TRUE ORDER BY deployed_at DESC",
     )
     .fetch_all(&state.pool)
     .await
@@ -263,8 +266,9 @@ async fn get_batch_detail(
 
     let latest_run = sqlx::query_as::<_, RunRecord>(
         r#"
-        SELECT id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
-               triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+               error_summary, started_at, ended_at
         FROM runs
         WHERE batch_id = $1
         ORDER BY started_at DESC
@@ -856,10 +860,10 @@ async fn trigger_run(
         ));
     }
 
-    // Resolve active protocol for this batch mode (optional during Stage 2 mock-robot testing)
+    // Resolve active protocol for this batch mode (optional during mock-robot testing)
     let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
         sqlx::query_as::<_, Protocol>(
-            "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE id = $1",
+            "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE id = $1",
         )
         .bind(pid)
         .fetch_optional(&state.pool)
@@ -867,7 +871,7 @@ async fn trigger_run(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     } else {
         sqlx::query_as::<_, Protocol>(
-            "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols WHERE batch_mode = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
+            "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE batch_mode = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
         )
         .bind(&batch.mode)
         .fetch_optional(&state.pool)
@@ -875,7 +879,7 @@ async fn trigger_run(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     };
 
-    let (protocol_filename, protocol_bytes, protocol_id, commit_hash) = match protocol {
+    let (protocol_filename, protocol_bytes, protocol_id, protocol_name, assay_type, commit_hash) = match protocol {
         Some(p) => {
             let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
             let bytes = std::fs::read(&full_path).map_err(|e| {
@@ -889,10 +893,9 @@ async fn trigger_run(
                 .and_then(|s| s.to_str())
                 .unwrap_or("protocol.py")
                 .to_string();
-            (fname, bytes, Some(p.id), p.commit_hash)
+            (fname, bytes, Some(p.id), p.name, p.assay_type, p.commit_hash)
         }
         None => {
-            // Only allow dry-run mock payload when connected to mock-robot
             if !state.config.robot_url.contains("mock") && !state.config.robot_url.contains("127.0.0.1") && !state.config.robot_url.contains("localhost") {
                 return Err(err_resp(
                     StatusCode::BAD_REQUEST,
@@ -900,26 +903,26 @@ async fn trigger_run(
                 ));
             }
             let stub = format!(
-                "# Mock-only dry-run stub (batch_mode={})\nrequirements = {{'robotType': 'Flex', 'apiLevel': '2.20'}}\ndef run(protocol): pass\n",
+                "# Mock-only dry-run stub (batch_mode={})\nrequirements = {{'robotType': 'Flex', 'apiLevel': '2.22'}}\ndef run(protocol): pass\n",
                 batch.mode
             );
             (
                 format!("mock_{}.py", batch.mode.to_lowercase()),
                 stub.into_bytes(),
                 None,
+                format!("Mock {}", batch.mode),
+                "miniprep".to_string(),
                 state.config.git_commit_hash.clone(),
             )
         }
     };
 
-    // 1. Upload protocol + labware/*.json and wait for analyses
     let remote_protocol_id = state
         .robot
         .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    // 2. Upload well map CSV as dataFile
     let csv_str = build_well_map_csv(&wells);
     let data_file_id = state
         .robot
@@ -927,7 +930,6 @@ async fn trigger_run(
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    // 3. Create Run with runtime parameters
     let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
     let effective_sample_count = input
         .sample_count
@@ -953,29 +955,31 @@ async fn trigger_run(
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    // 4. Fetch & attach saved labware offsets
     if let Ok(offsets) = state.robot.get_labware_offsets().await {
         let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
     }
 
-    // 5. Issue play action
     state
         .robot
         .issue_action(&opentrons_run_id, "play")
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    // 6. Persist run record & update batch status
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
-        INSERT INTO runs (batch_id, protocol_id, commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
-        VALUES ($1, $2, $3, $4, 'running', $5, $6)
-        RETURNING id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
-                  triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+                          commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
+        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, 'running', $8, $9)
+        RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+                  commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+                  error_summary, started_at, ended_at
         "#,
     )
     .bind(batch_id)
     .bind(protocol_id)
+    .bind(&assay_type)
+    .bind(&protocol_name)
+    .bind(effective_sample_count)
     .bind(&commit_hash)
     .bind(&opentrons_run_id)
     .bind(input.triggered_by.trim())
@@ -996,7 +1000,7 @@ async fn trigger_run(
         "#,
     )
     .bind(run_record.id)
-    .bind(format!("Run started by {} (opentrons_run_id={})", run_record.triggered_by, opentrons_run_id))
+    .bind(format!("Batch run started by {} ({}, {} samples)", run_record.triggered_by, protocol_name, effective_sample_count))
     .bind(json!({"protocol_id": remote_protocol_id, "data_file_id": data_file_id}))
     .execute(&state.pool)
     .await;
@@ -1013,6 +1017,196 @@ async fn trigger_run(
     Ok((StatusCode::CREATED, Json(run_record)))
 }
 
+async fn trigger_quick_run(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<QuickRunInput>,
+) -> Result<(StatusCode, Json<RunRecord>), (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+
+    if state.maintenance_mode.load(Ordering::SeqCst) {
+        return Err(err_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "현재 배포 유지보수 잠금 상태입니다. 잠시 후 다시 시도하세요.",
+        ));
+    }
+
+    if input.triggered_by.trim().is_empty() {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
+    }
+
+    if input.sample_count < 1 || input.sample_count > 96 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
+    }
+
+    if !matches!(
+        input.assay_type.as_str(),
+        "miniprep" | "pcr_purification" | "gel_purification" | "midiprep"
+    ) {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "지원하지 않는 실험 종류입니다."));
+    }
+
+    if active_run_count(&state).await > 0 {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "이미 실행 중인 오픈트론 작업이 있습니다.",
+        ));
+    }
+
+    let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
+        sqlx::query_as::<_, Protocol>(
+            "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE id = $1",
+        )
+        .bind(pid)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        sqlx::query_as::<_, Protocol>(
+            "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE assay_type = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
+        )
+        .bind(&input.assay_type)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    };
+
+    let (protocol_filename, protocol_bytes, protocol_id, protocol_name, commit_hash) = match protocol {
+        Some(p) => {
+            let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
+            let bytes = std::fs::read(&full_path).map_err(|e| {
+                err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("프로토콜 파일({})을 읽을 수 없습니다: {}", p.file_path, e),
+                )
+            })?;
+            let fname = Path::new(&p.file_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("protocol.py")
+                .to_string();
+            (fname, bytes, Some(p.id), p.name, p.commit_hash)
+        }
+        None => {
+            if !state.config.robot_url.contains("mock") && !state.config.robot_url.contains("127.0.0.1") && !state.config.robot_url.contains("localhost") {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("선택한 실험({})에 등록된 프로토콜 파일이 아직 없습니다. 탭 3에서 .py 파일을 등록해 주세요.", input.assay_type),
+                ));
+            }
+            let stub = format!(
+                "# Mock Quick Run stub (assay={})\nrequirements = {{'robotType': 'Flex', 'apiLevel': '2.22'}}\ndef run(protocol): pass\n",
+                input.assay_type
+            );
+            (
+                format!("mock_{}.py", input.assay_type),
+                stub.into_bytes(),
+                None,
+                format!("{} (테스트 모드)", input.assay_type),
+                state.config.git_commit_hash.clone(),
+            )
+        }
+    };
+
+    let remote_protocol_id = state
+        .robot
+        .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    let mut rt_params = json!({
+        "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
+        "sample_count": input.sample_count,
+    });
+    if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
+        rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
+    if let Some(outcome) = &input.mock_outcome {
+        rt_params["mock_outcome"] = json!(outcome);
+    }
+
+    let opentrons_run_id = state
+        .robot
+        .create_run(&remote_protocol_id, rt_params, json!({}))
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    if let Ok(offsets) = state.robot.get_labware_offsets().await {
+        let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
+    }
+
+    state
+        .robot
+        .issue_action(&opentrons_run_id, "play")
+        .await
+        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    let run_record = sqlx::query_as::<_, RunRecord>(
+        r#"
+        INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+                          commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
+        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, 'running', $7, $8)
+        RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+                  commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+                  error_summary, started_at, ended_at
+        "#,
+    )
+    .bind(protocol_id)
+    .bind(&input.assay_type)
+    .bind(&protocol_name)
+    .bind(input.sample_count)
+    .bind(&commit_hash)
+    .bind(&opentrons_run_id)
+    .bind(input.triggered_by.trim())
+    .bind(&input.checklist_snapshot)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO robot_logs (run_id, log_level, detail, raw_payload)
+        VALUES ($1, 'info', $2, $3)
+        "#,
+    )
+    .bind(run_record.id)
+    .bind(format!("Quick run started by {} ({}, {} samples)", run_record.triggered_by, protocol_name, input.sample_count))
+    .bind(json!({"protocol_id": remote_protocol_id, "assay_type": input.assay_type}))
+    .execute(&state.pool)
+    .await;
+
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "run_started".to_string(),
+        batch_id: None,
+        run_id: Some(run_record.id),
+        status: Some("running".to_string()),
+        message: Some(format!("즉시 실행 시작 ({} · {}개)", protocol_name, input.sample_count)),
+        timestamp: Utc::now(),
+    });
+
+    Ok((StatusCode::CREATED, Json(run_record)))
+}
+
+async fn list_recent_runs(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<RunRecord>>, (StatusCode, Json<Value>)> {
+    let runs = sqlx::query_as::<_, RunRecord>(
+        r#"
+        SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+               error_summary, started_at, ended_at
+        FROM runs
+        ORDER BY started_at DESC
+        LIMIT 30
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    Ok(Json(runs))
+}
+
 async fn issue_run_action(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1026,8 +1220,9 @@ async fn issue_run_action(
 
     let run = sqlx::query_as::<_, RunRecord>(
         r#"
-        SELECT id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
-               triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+        SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+               error_summary, started_at, ended_at
         FROM runs WHERE id = $1
         "#,
     )
@@ -1138,7 +1333,7 @@ async fn list_protocols(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<Protocol>>, (StatusCode, Json<Value>)> {
     let list = sqlx::query_as::<_, Protocol>(
-        "SELECT id, name, file_path, commit_hash, batch_mode, is_active, deployed_at FROM protocols ORDER BY deployed_at DESC LIMIT 50",
+        "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols ORDER BY assay_type ASC, deployed_at DESC LIMIT 50",
     )
     .fetch_all(&state.pool)
     .await
@@ -1153,8 +1348,17 @@ async fn register_protocol(
     Json(input): Json<RegisterProtocolInput>,
 ) -> Result<(StatusCode, Json<Protocol>), (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
-    if !matches!(input.batch_mode.as_str(), "MORNING_OV" | "AFTERNOON_FAST") {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "batch_mode는 MORNING_OV 또는 AFTERNOON_FAST여야 합니다."));
+    if !matches!(input.batch_mode.as_str(), "MORNING_OV" | "AFTERNOON_FAST" | "ANY") {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "batch_mode는 MORNING_OV, AFTERNOON_FAST 또는 ANY여야 합니다.",
+        ));
+    }
+    if !matches!(
+        input.assay_type.as_str(),
+        "miniprep" | "pcr_purification" | "gel_purification" | "midiprep"
+    ) {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "지원하지 않는 실험 종류입니다."));
     }
 
     let mut tx = state
@@ -1163,11 +1367,14 @@ async fn register_protocol(
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    sqlx::query("UPDATE protocols SET is_active = FALSE WHERE batch_mode = $1 AND is_active = TRUE")
-        .bind(&input.batch_mode)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if input.batch_mode != "ANY" {
+        sqlx::query("UPDATE protocols SET is_active = FALSE WHERE batch_mode = $1 AND assay_type = $2 AND is_active = TRUE")
+            .bind(&input.batch_mode)
+            .bind(&input.assay_type)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
 
     let commit_hash = input
         .commit_hash
@@ -1176,15 +1383,17 @@ async fn register_protocol(
 
     let row = sqlx::query_as::<_, Protocol>(
         r#"
-        INSERT INTO protocols (name, file_path, commit_hash, batch_mode, is_active)
-        VALUES ($1, $2, $3, $4, TRUE)
-        RETURNING id, name, file_path, commit_hash, batch_mode, is_active, deployed_at
+        INSERT INTO protocols (name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active)
+        VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+        RETURNING id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at
         "#,
     )
     .bind(input.name.trim())
     .bind(input.file_path.trim())
     .bind(commit_hash)
     .bind(&input.batch_mode)
+    .bind(&input.assay_type)
+    .bind(input.vendor_kit.trim())
     .fetch_one(&mut *tx)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;

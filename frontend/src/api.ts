@@ -1,10 +1,12 @@
 import type {
+  AssayType,
   Batch,
   BatchDetail,
   GapPolicy,
   HealthResponse,
   MetaResponse,
   Protocol,
+  ProtocolBatchMode,
   RobotLog,
   RunRecord,
   SampleRequest,
@@ -96,6 +98,7 @@ export const api = {
     payload: {
       triggered_by: string;
       checklist_snapshot: Record<string, boolean>;
+      protocol_id?: number;
       sample_count?: number;
       elution_volume_ul?: number;
       mock_outcome?: string;
@@ -107,6 +110,25 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) },
       adminPin,
     ),
+  triggerQuickRun: (
+    payload: {
+      assay_type: AssayType;
+      protocol_id?: number;
+      sample_count: number;
+      elution_volume_ul?: number;
+      batch_mode?: string;
+      triggered_by: string;
+      checklist_snapshot: Record<string, boolean>;
+      mock_outcome?: string;
+    },
+    adminPin: string,
+  ) =>
+    apiFetch<RunRecord>(
+      '/api/quick-runs',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
+  listRecentRuns: () => apiFetch<RunRecord[]>('/api/runs/recent'),
   issueRunAction: (runId: number, action: 'play' | 'pause' | 'stop', adminPin: string) =>
     apiFetch<{ ok: boolean }>(
       `/api/runs/${runId}/action`,
@@ -123,7 +145,13 @@ export const api = {
   },
   listProtocols: () => apiFetch<Protocol[]>('/api/protocols'),
   registerProtocol: (
-    payload: { name: string; file_path: string; batch_mode: string },
+    payload: {
+      name: string;
+      file_path: string;
+      batch_mode: ProtocolBatchMode;
+      assay_type: AssayType;
+      vendor_kit: string;
+    },
     adminPin: string,
   ) =>
     apiFetch<Protocol>(

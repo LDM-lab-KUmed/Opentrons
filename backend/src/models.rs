@@ -10,6 +10,8 @@ pub struct Protocol {
     pub file_path: String,
     pub commit_hash: String,
     pub batch_mode: String,
+    pub assay_type: String,
+    pub vendor_kit: String,
     pub is_active: bool,
     pub deployed_at: DateTime<Utc>,
 }
@@ -57,8 +59,12 @@ pub struct WellAssignmentWithRequester {
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct RunRecord {
     pub id: i64,
-    pub batch_id: i64,
+    pub batch_id: Option<i64>,
     pub protocol_id: Option<i64>,
+    pub run_mode: String,
+    pub assay_type: String,
+    pub protocol_name: String,
+    pub sample_count: i32,
     pub commit_hash: String,
     pub opentrons_run_id: String,
     pub status: String,
@@ -148,6 +154,22 @@ pub struct TriggerRunInput {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct QuickRunInput {
+    pub assay_type: String, // miniprep | pcr_purification | gel_purification | midiprep
+    #[serde(default)]
+    pub protocol_id: Option<i64>,
+    pub sample_count: i32,
+    #[serde(default)]
+    pub elution_volume_ul: Option<i32>,
+    #[serde(default)]
+    pub batch_mode: Option<String>,
+    pub triggered_by: String,
+    pub checklist_snapshot: Value,
+    #[serde(default)]
+    pub mock_outcome: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct RunActionInput {
     pub action: String, // play | pause | stop
 }
@@ -157,7 +179,15 @@ pub struct RegisterProtocolInput {
     pub name: String,
     pub file_path: String,
     pub batch_mode: String,
+    #[serde(default = "default_assay_type")]
+    pub assay_type: String,
+    #[serde(default)]
+    pub vendor_kit: String,
     pub commit_hash: Option<String>,
+}
+
+fn default_assay_type() -> String {
+    "miniprep".to_string()
 }
 
 #[derive(Debug, Deserialize)]

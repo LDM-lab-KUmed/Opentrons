@@ -1,4 +1,6 @@
 export type BatchMode = 'MORNING_OV' | 'AFTERNOON_FAST';
+export type ProtocolBatchMode = 'MORNING_OV' | 'AFTERNOON_FAST' | 'ANY';
+export type AssayType = 'miniprep' | 'pcr_purification' | 'gel_purification' | 'midiprep';
 export type GapPolicy = 'none' | 'one_well' | 'new_column' | 'one_column';
 
 export interface Batch {
@@ -40,8 +42,12 @@ export interface WellAssignment {
 
 export interface RunRecord {
   id: number;
-  batch_id: number;
+  batch_id: number | null;
   protocol_id: number | null;
+  run_mode: 'batch' | 'quick' | string;
+  assay_type: AssayType | string;
+  protocol_name: string;
+  sample_count: number;
   commit_hash: string;
   opentrons_run_id: string;
   status: string;
@@ -75,7 +81,9 @@ export interface Protocol {
   name: string;
   file_path: string;
   commit_hash: string;
-  batch_mode: BatchMode;
+  batch_mode: ProtocolBatchMode;
+  assay_type: AssayType;
+  vendor_kit: string;
   is_active: boolean;
   deployed_at: string;
 }

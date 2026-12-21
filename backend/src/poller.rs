@@ -101,8 +101,9 @@ pub fn spawn_background_poller(state: AppState) {
 
             let active_runs: Vec<RunRecord> = match sqlx::query_as::<_, RunRecord>(
                 r#"
-                SELECT id, batch_id, protocol_id, commit_hash, opentrons_run_id, status,
-                       triggered_by, checklist_snapshot, error_summary, started_at, ended_at
+                SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
+                       commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
+                       error_summary, started_at, ended_at
                 FROM runs
                 WHERE status IN ('idle', 'running', 'paused', 'awaiting-recovery', 'stop-requested')
                 ORDER BY started_at DESC
@@ -132,7 +133,6 @@ pub fn spawn_background_poller(state: AppState) {
                     .unwrap_or(&run.status)
                     .to_string();
 
-                // Collect commandErrors and persist any new ones
                 let mut latest_err_summary: Option<String> = run.error_summary.clone();
                 if let Ok(cmd_errors) = state.robot.get_command_errors(&run.opentrons_run_id).await {
                     for err_val in cmd_errors {
@@ -144,7 +144,6 @@ pub fn spawn_background_poller(state: AppState) {
                             .unwrap_or("Unknown robot error")
                             .to_string();
 
-                        // Deduplicate by raw_payload->>'id' if present
                         let exists: bool = if !err_id.is_empty() {
                             sqlx::query_scalar::<_, bool>(
                                 r#"
@@ -187,7 +186,7 @@ pub fn spawn_background_poller(state: AppState) {
 
                             let _ = state.events_tx.send(SseEvent {
                                 event_type: "robot_error".to_string(),
-                                batch_id: Some(run.batch_id),
+                                batch_id: run.batch_id,
                                 run_id: Some(run.id),
                                 status: Some(new_status.clone()),
                                 message: latest_err_summary.clone(),
@@ -222,19 +221,20 @@ pub fn spawn_background_poller(state: AppState) {
                     .execute(&state.pool)
                     .await;
 
-                    let batch_status = match new_status.as_str() {
-                        "succeeded" => Some("completed"),
-                        "failed" | "stopped" => Some("failed"),
-                        "running" | "paused" | "awaiting-recovery" => Some("running"),
-                        _ => None,
-                    };
-
-                    if let Some(bs) = batch_status {
-                        let _ = sqlx::query("UPDATE batches SET status = $1 WHERE id = $2")
-                            .bind(bs)
-                            .bind(run.batch_id)
-                            .execute(&state.pool)
-                            .await;
+                    if let Some(batch_id) = run.batch_id {
+                        let batch_status = match new_status.as_str() {
+                            "succeeded" => Some("completed"),
+                            "failed" | "stopped" => Some("failed"),
+                            "running" | "paused" | "awaiting-recovery" => Some("running"),
+                            _ => None,
+                        };
+                        if let Some(bs) = batch_status {
+                            let _ = sqlx::query("UPDATE batches SET status = $1 WHERE id = $2")
+                                .bind(bs)
+                                .bind(batch_id)
+                                .execute(&state.pool)
+                                .await;
+                        }
                     }
 
                     let _ = sqlx::query(
@@ -251,7 +251,7 @@ pub fn spawn_background_poller(state: AppState) {
 
                     let _ = state.events_tx.send(SseEvent {
                         event_type: "run_status".to_string(),
-                        batch_id: Some(run.batch_id),
+                        batch_id: run.batch_id,
                         run_id: Some(run.id),
                         status: Some(new_status.clone()),
                         message: latest_err_summary.clone(),
@@ -267,19 +267,18 @@ pub fn spawn_background_poller(state: AppState) {
                                 .as_deref()
                                 .unwrap_or("No errors");
                             let msg = format!(
-                                "[Opentrons Flex] Run #{} (Batch #{}) -> **{}** (Triggered by: {}) | {}",
-                                run.id, run.batch_id, new_status, run.triggered_by, summary
+                                "[Opentrons Flex] Run #{} ({} / {}) -> **{}** (Triggered by: {}) | {}",
+                                run.id, run.assay_type, run.protocol_name, new_status, run.triggered_by, summary
                             );
                             send_webhook(url, &msg).await;
                         }
                     }
                 } else {
-                    // Broadcast lightweight progress heartbeat if present
                     let progress: &Value = &remote["data"]["progress"];
                     if !progress.is_null() {
                         let _ = state.events_tx.send(SseEvent {
                             event_type: "run_progress".to_string(),
-                            batch_id: Some(run.batch_id),
+                            batch_id: run.batch_id,
                             run_id: Some(run.id),
                             status: Some(new_status),
                             message: Some(progress.to_string()),
