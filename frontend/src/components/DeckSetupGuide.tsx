@@ -47,12 +47,19 @@ export function resolveGuideKitKey(
   return 'maglisto';
 }
 
-function calcMl(ulPerSample: number, numCols: number, wellsCount = 1): string {
-  // Calculate for full 8-channel columns + 25% dead-volume margin (min 1.5 mL per well)
-  const samples = numCols * 8;
-  const totalUl = (ulPerSample * samples) / wellsCount;
-  const withMarginMl = Math.max(1.5, (totalUl * 1.25) / 1000);
+function calcMl(ulPerSample: number, sampleCount: number, wellsCount = 1): string {
+  // Hybrid 8ch+1ch uses exact sampleCount (no wasted empty-well reagents) + 25% dead-volume margin
+  const totalUl = (ulPerSample * Math.max(1, sampleCount)) / wellsCount;
+  const withMarginMl = Math.max(1.2, (totalUl * 1.25) / 1000);
   return `${withMarginMl.toFixed(1)} mL`;
+}
+
+export function describePipettePlan(sampleCount: number): string {
+  const fullCols = Math.floor(sampleCount / 8);
+  const rem = sampleCount % 8;
+  if (fullCols === 0) return `좌측 1채널 정밀 (${rem}팁/단계 · 낭비 0)`;
+  if (rem === 0) return `우측 8채널 병렬 (${fullCols}열 · 최고 속도)`;
+  return `하이브리드: 우측 8채널 ${fullCols}열 + 좌측 1채널 ${rem}개`;
 }
 
 const MAGLISTO_RESERVOIR: ReservoirWellInfo[] = [
@@ -162,11 +169,10 @@ export const DeckSetupGuide: React.FC<Props> = ({
     <div className="deck-guide-root">
       <div className="deck-guide-summary">
         <div>
-          <strong>{kitTitle}</strong> · 기준: <strong>{sampleCount}개 샘플</strong> (8채널{' '}
-          <strong>{numCols}열</strong> 사용) · 용출 <strong>{estElution} µL</strong> → 회수 약{' '}
-          <strong>{estRecovery} µL</strong>
+          <strong>{kitTitle}</strong> · 기준: <strong>{sampleCount}개 샘플</strong> · 용출{' '}
+          <strong>{estElution} µL</strong> → 회수 약 <strong>{estRecovery} µL</strong>
         </div>
-        <span className="pill locked">그리퍼 · 좌 1ch · 우 8ch 1000 µL</span>
+        <span className="pill locked">{describePipettePlan(sampleCount)}</span>
       </div>
 
       {/* Visual 4x4 Opentrons Flex Deck Diagram */}
@@ -196,7 +202,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
       {isMiniprep && (
         <>
           <div className="deck-section-title" style={{ marginTop: 18 }}>
-            2. B2 12-Well 시약 리저버 분주 가이드 ({sampleCount}샘플 / {numCols}열 기준 · 여유량 25% 포함)
+            2. B2 12-Well 시약 리저버 분주 가이드 ({sampleCount}샘플 기준 · 여유량 25% 포함)
           </div>
           <div className="reservoir-grid">
             {reservoir.map((r) => (
@@ -204,7 +210,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
                 <div className="res-well-head">
                   <span className="res-well-pos">{r.well}</span>
                   <span className="res-well-vol">
-                    {calcMl(r.ulPerSample, numCols, r.wellsCount ?? 1)}
+                    {calcMl(r.ulPerSample, sampleCount, r.wellsCount ?? 1)}
                     {(r.wellsCount ?? 1) > 1 ? ' / 칸' : ''}
                   </span>
                 </div>

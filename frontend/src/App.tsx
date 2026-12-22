@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from './api';
-import { DeckSetupGuide, GuideKitKey, resolveGuideKitKey } from './components/DeckSetupGuide';
+import {
+  DeckSetupGuide,
+  describePipettePlan,
+  GuideKitKey,
+  resolveGuideKitKey,
+} from './components/DeckSetupGuide';
 import { PlateMap96 } from './components/PlateMap96';
 import type {
   AssayType,
@@ -18,8 +23,8 @@ import type {
 type TopTab = 'reservation' | 'quickrun' | 'guide' | 'history';
 type ReservationSubTab = 'apply' | 'operate';
 
-const QUICK_COUNTS = [1, 2, 4, 8, 12, 16];
-const RUN_PRESETS = [4, 8, 16, 24, 32];
+const QUICK_COUNTS = [2, 4, 6, 8, 10, 12, 14, 16];
+const RUN_PRESETS = [2, 4, 6, 8, 10, 12, 14, 16, 24, 32];
 
 const ASSAY_META: Array<{
   key: AssayType;
@@ -206,16 +211,22 @@ export const App: React.FC = () => {
   // Quick Run tab state
   const [qrAssay, setQrAssay] = useState<AssayType>('miniprep');
   const [qrProtocolId, setQrProtocolId] = useState<number | undefined>(undefined);
-  const [qrSampleCount, setQrSampleCount] = useState<number>(8);
+  const [qrSampleCount, setQrSampleCount] = useState<number>(4);
   const [qrElutionUl, setQrElutionUl] = useState<number>(30);
   const [qrChecklist, setQrChecklist] = useState<Record<string, boolean>>({});
 
   // Deck & Protocol Guide tab + inline pre-run preview toggles
   const [guideKit, setGuideKit] = useState<GuideKitKey>('maglisto');
-  const [guideSamples, setGuideSamples] = useState<number>(8);
+  const [guideSamples, setGuideSamples] = useState<number>(4);
   const [guideElution, setGuideElution] = useState<number>(30);
   const [showBatchDeckGuide, setShowBatchDeckGuide] = useState<boolean>(true);
   const [showQuickDeckGuide, setShowQuickDeckGuide] = useState<boolean>(true);
+
+  // Live protocols/*.py file linkage & code viewer
+  const [protocolFiles, setProtocolFiles] = useState<
+    Array<{ file_path: string; size_bytes: number; exists: boolean }>
+  >([]);
+  const [viewingPy, setViewingPy] = useState<{ file_path: string; content: string } | null>(null);
 
   // History & Protocol Registration tab state
   const [allBatches, setAllBatches] = useState<Batch[]>([]);
@@ -236,20 +247,32 @@ export const App: React.FC = () => {
     sessionStorage.setItem('opentrons_admin_pin', val);
   };
 
+  const handleViewPyFile = async (filename: string) => {
+    setErrorMsg(null);
+    try {
+      const res = await api.getProtocolFileContent(filename);
+      setViewingPy(res);
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : '.py 파일 내용을 불러오지 못했습니다.');
+    }
+  };
+
   const refreshCore = useCallback(async () => {
     try {
-      const [h, m, today, protos, runs] = await Promise.all([
+      const [h, m, today, protos, runs, pFiles] = await Promise.all([
         api.getHealth(),
         api.getMeta(),
         api.getTodayBatches(),
         api.listProtocols(),
-        api.listRecentRuns(),
+        api.listRecentRuns().catch(() => [] as RunRecord[]),
+        api.listProtocolFiles().catch(() => []),
       ]);
       setHealth(h);
       setMeta(m);
       setTodayBatches(today);
       setProtocols(protos);
       setRecentRuns(runs);
+      setProtocolFiles(pFiles);
       setSelectedBatchId((prev) => prev ?? today[0]?.id ?? null);
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '서버에 연결할 수 없습니다.');
@@ -1310,8 +1333,8 @@ export const App: React.FC = () => {
                           >
                             +
                           </button>
-                          <span style={{ fontSize: 12.5, color: '#64748b' }}>
-                            (8채널 {Math.ceil(runSampleCount / 8)}열)
+                          <span style={{ fontSize: 12.5, color: '#0369a1', fontWeight: 700 }}>
+                            {describePipettePlan(runSampleCount)}
                           </span>
                         </div>
                       </div>
@@ -1534,8 +1557,8 @@ export const App: React.FC = () => {
                       >
                         +
                       </button>
-                      <span style={{ fontSize: 12.5, color: '#64748b' }}>
-                        (8채널 {Math.ceil(qrSampleCount / 8)}열 사용)
+                      <span style={{ fontSize: 12.5, color: '#0369a1', fontWeight: 700 }}>
+                        {describePipettePlan(qrSampleCount)}
                       </span>
                     </div>
                   </div>
@@ -1649,7 +1672,7 @@ export const App: React.FC = () => {
 
               <div className="btn-row">
                 <strong style={{ fontSize: 13 }}>샘플 수:</strong>
-                {[8, 16, 24, 32].map((n) => (
+                {RUN_PRESETS.map((n) => (
                   <button
                     key={n}
                     type="button"
@@ -1846,32 +1869,78 @@ export const App: React.FC = () => {
                     <tr>
                       <th>실험</th>
                       <th>이름</th>
-                      <th>파일명</th>
+                      <th>.py 파일 연동</th>
                       <th>모드</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {protocols.map((p) => (
-                      <tr key={p.id}>
-                        <td>
-                          <span className="pill">{assayLabelKo(p.assay_type)}</span>
-                        </td>
-                        <td>{p.name}</td>
-                        <td>
-                          <code>{p.file_path}</code>
-                        </td>
-                        <td>
-                          {p.batch_mode === 'ANY'
-                            ? '공용'
-                            : p.batch_mode === 'MORNING_OV'
-                              ? '오전'
-                              : '오후'}
-                        </td>
-                      </tr>
-                    ))}
+                    {protocols.map((p) => {
+                      const linked = protocolFiles.some((f) => f.file_path === p.file_path);
+                      return (
+                        <tr key={p.id}>
+                          <td>
+                            <span className="pill">{assayLabelKo(p.assay_type)}</span>
+                          </td>
+                          <td>{p.name}</td>
+                          <td>
+                            <code>{p.file_path}</code>{' '}
+                            <span className={`pill ${linked ? 'open' : 'err'}`}>
+                              {linked ? '✓ 연결됨' : '파일 없음'}
+                            </span>{' '}
+                            {linked && (
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                onClick={() => handleViewPyFile(p.file_path)}
+                              >
+                                코드 보기
+                              </button>
+                            )}
+                          </td>
+                          <td>
+                            {p.batch_mode === 'ANY'
+                              ? '공용'
+                              : p.batch_mode === 'MORNING_OV'
+                                ? '오전'
+                                : '오후'}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+
+              {viewingPy && (
+                <div style={{ marginTop: 14 }}>
+                  <div className="btn-row" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                    <strong>연동된 소스코드: protocols/{viewingPy.file_path}</strong>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setViewingPy(null)}
+                    >
+                      닫기
+                    </button>
+                  </div>
+                  <pre
+                    style={{
+                      background: '#0f172a',
+                      color: '#e2e8f0',
+                      padding: 14,
+                      borderRadius: 10,
+                      maxHeight: 340,
+                      overflow: 'auto',
+                      fontSize: 12,
+                      lineHeight: 1.5,
+                    }}
+                  >
+                    {viewingPy.content}
+                  </pre>
+                </div>
+              )}
             </div>
           </div>
 

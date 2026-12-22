@@ -51,6 +51,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/batches/:id/csv", get(download_batch_csv))
         .route("/api/logs", get(list_logs))
         .route("/api/protocols", get(list_protocols).post(register_protocol))
+        .route("/api/protocols/files", get(list_protocol_files))
+        .route("/api/protocols/files/:filename", get(get_protocol_file_content))
         .route("/api/deploy/status", get(deploy_status))
         .route("/api/deploy/maintenance", post(set_maintenance_mode))
         .with_state(state)
@@ -1403,6 +1405,55 @@ async fn register_protocol(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     Ok((StatusCode::CREATED, Json(row)))
+}
+
+async fn list_protocol_files(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<Value>>, (StatusCode, Json<Value>)> {
+    let dir = Path::new(&state.config.protocols_dir);
+    let mut files: Vec<Value> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("py") {
+                if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+                    files.push(json!({
+                        "file_path": name,
+                        "size_bytes": size,
+                        "exists": true
+                    }));
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| {
+        a["file_path"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["file_path"].as_str().unwrap_or(""))
+    });
+    Ok(Json(files))
+}
+
+async fn get_protocol_file_content(
+    State(state): State<AppState>,
+    AxumPath(filename): AxumPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if filename.contains("..") || filename.contains('/') || filename.contains('\\') || !filename.ends_with(".py") {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "올바른 .py 파일명이 아닙니다."));
+    }
+    let full_path = Path::new(&state.config.protocols_dir).join(&filename);
+    let content = std::fs::read_to_string(&full_path).map_err(|_| {
+        err_resp(
+            StatusCode::NOT_FOUND,
+            format!("protocols/{} 파일을 찾을 수 없습니다.", filename),
+        )
+    })?;
+    Ok(Json(json!({
+        "file_path": filename,
+        "content": content
+    })))
 }
 
 async fn deploy_status(State(state): State<AppState>) -> Json<Value> {

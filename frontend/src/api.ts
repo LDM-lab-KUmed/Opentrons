@@ -144,6 +144,14 @@ export const api = {
     return apiFetch<RobotLog[]>(`/api/logs${suffix}`);
   },
   listProtocols: () => apiFetch<Protocol[]>('/api/protocols'),
+  listProtocolFiles: () =>
+    apiFetch<Array<{ file_path: string; size_bytes: number; exists: boolean }>>(
+      '/api/protocols/files',
+    ),
+  getProtocolFileContent: (filename: string) =>
+    apiFetch<{ file_path: string; content: string }>(
+      `/api/protocols/files/${encodeURIComponent(filename)}`,
+    ),
   registerProtocol: (
     payload: {
       name: string;
