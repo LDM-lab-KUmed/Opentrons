@@ -55,10 +55,10 @@ const ASSAY_META: Array<{
 
 const CHECKLIST_ITEMS = [
   { key: 'plate_loaded', label: 'C2 96 딥웰 플레이트에 펠릿을 1열 A행부터 순서대로 넣었어요 (예: 10개 = 1열 A~H + 2열 A~B)' },
-  { key: 'tips_ok', label: '1000 µL 팁랙 A3·D2(+ Staging A4·B4) 뚜껑을 모두 벗기고 꽉 찬 랙인지 확인했어요' },
-  { key: 'modules_ok', label: 'A1 Heater-Shaker(+96 딥웰 어댑터), C1 자석 블록, C3 12-Well 시약 리저버가 제자리에 있어요' },
-  { key: 'trash_ok', label: 'A2·B1·B3는 비워두고, B2 폐액통·D3 쓰레기통을 비웠고, C4에 새 96웰 용출 플레이트를 올렸어요' },
-  { key: 'gripper_clear', label: '그리퍼 이동 경로에 장애물이 없고 장비 문을 닫았어요' },
+  { key: 'tips_ok', label: '1000 µL 팁랙 A1·A3·D2 뚜껑을 모두 벗기고 꽉 찬 새 랙인지 확인했어요' },
+  { key: 'modules_ok', label: 'D1 Heater-Shaker(96웰 플레이트 어댑터 장착·위 비움), C1 자석 블록, C3 시약 리저버가 제자리에 있어요' },
+  { key: 'trash_ok', label: '충돌 방지 슬롯(A2·B1·B3)을 완전히 비우고, B2 폐액통·D3 쓰레기통 비움, C4 새 용출 플레이트를 올렸어요' },
+  { key: 'gripper_clear', label: '그리퍼 이동 경로 및 D1 Heater-Shaker 래치 주변에 장애물이 없고 문을 닫았어요' },
 ];
 
 const GAP_LABELS: Record<GapPolicy, string> = {

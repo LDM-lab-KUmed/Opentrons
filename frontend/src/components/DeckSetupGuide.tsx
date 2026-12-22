@@ -94,24 +94,24 @@ const DABEAD_RESERVOIR: ReservoirWellInfo[] = [
 ];
 
 const MAGLISTO_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'PM1 현탁 (200 µL)', detail: 'C3:A1의 PM1(+RNase A + debris 비드)을 C2 샘플 웰에 8채널(풀 컬럼 8팁 / 부분 노즐 2·4·6팁)로 한 번에 분주하고 6회 믹싱해 펠릿을 현탁합니다.', timeHint: '약 1~2분' },
-  { step: 2, title: 'P2 용균 (200 µL · 저속 진탕)', detail: 'P2를 액체 위에서 분주(팁 1세트로 전 샘플)한 뒤 그리퍼로 A1 Heater-Shaker에 올려 1000 rpm으로 30초 부드럽게 흔듭니다 (gDNA 전단 방지).', timeHint: '약 1분' },
-  { step: 3, title: 'PC 중화 (200 µL · 저속 진탕)', detail: 'PC를 분주하고 A1에서 1000 rpm × 30초 중화 혼합 후 바로 C1 Magnetic Block으로 이동합니다.', timeHint: '약 1분' },
-  { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 2.5분 포집 후 상층액 550 µL를 5~8열로 옮기고, 1.5분 추가 포집 후 500 µL를 9~12열(클린 웰)로 옮깁니다.', timeHint: '약 5분' },
-  { step: 5, title: 'PB (600 µL) + NanoBeads (50 µL) 결합', detail: '클린 웰에 PB와 충분히 섞은 NanoBeads를 넣고 10회 피펫 믹싱 후 C1 자석 블록에서 2.5분 포집, 상층액 1100 µL 폐기합니다.', timeHint: '약 5분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (500 µL × 2 + 에어갭)', detail: '휘발·적하 방지를 위해 500 µL씩 2회 에어갭 분주 후 동일 팁으로 8회 믹싱, C1 1.5분 포집 및 폐기합니다. (이 동안 A1을 60°C 백그라운드 예열)', timeHint: '약 6분' },
-  { step: 7, title: 'WE 세척 (700 µL) + 잔량 제거 + 건조', detail: '자석 위에서 WE를 벽면 저속 분주(무믹싱) → 1.5분 대기 → 720 µL 폐기 → 30초 대기 후 초저속(25 µL/s) 25 µL 잔량 제거 → 3분 자연 건조합니다.', timeHint: '약 5.5분' },
-  { step: 8, title: '60°C 가열 용출 & 최종 회수 (C4 → C2 플레이트)', detail: 'DW(오전 30 µL / 오후 15 µL) 분주·믹싱 → A1에서 60°C 1분 진탕 → C1 1.5분 분리 → 그리퍼가 C4 용출 플레이트를 C2로 옮기고 초저속(25 µL/s)으로 회수합니다.', timeHint: '약 4분' },
+  { step: 1, title: 'PM1 현탁 (200 µL)', detail: 'C3:A1의 PM1(+RNase A + debris 비드)을 C2 샘플 웰에 8채널(풀 컬럼 8팁 / 부분 노즐 2·4·6팁)로 한 번에 분주하고 6회 믹싱해 펠릿을 현탁합니다.', timeHint: '약 1분' },
+  { step: 2, title: 'P2 용균 (200 µL · D1 진탕)', detail: '비접촉 상단 분주(팁 1세트로 전 샘플 오염 0%) 후 그리퍼로 D1 Heater-Shaker(96웰 어댑터)에 올려 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
+  { step: 3, title: 'PC 중화 (200 µL · D1 진탕)', detail: '비접촉 상단 분주 후 D1 Heater-Shaker에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
+  { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 2분 포집 후 새 팁으로 상층액 550 µL를 5~8열로 옮기고, 1.5분 추가 포집 후 새 팁으로 500 µL를 9~12열(클린 웰)로 옮깁니다.', timeHint: '약 4.5분' },
+  { step: 5, title: 'PB (600 µL) + NanoBeads (50 µL) 고속 진탕 결합', detail: '비접촉 분주 후 피펫 믹싱 대신 D1 Heater-Shaker(1200 rpm × 90초)로 전 샘플 동시 혼합 → C1 2분 포집 → 샘플별 전용 폐액 팁으로 1100 µL 폐기 후 파킹합니다.', timeHint: '약 4분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (비접촉 + D1 고속 진탕)', detail: '비접촉 공용 에탄올 팁(1·2차 파킹 재사용)으로 500 µL × 2회 에어갭 분주 → D1 1100 rpm × 45초 진탕 → C1 1.25분 포집 및 샘플별 전용 폐액 팁 제거. (2차 세척이 D1에서 떠난 직후 60°C 백그라운드 예열 시작)', timeHint: '약 4.5분' },
+  { step: 7, title: 'WE 세척 (700 µL) + 초저속 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 1분 대기 → 에탄올 묻지 않은 새 팁으로 720 µL 폐기 + 20초 대기 + 초저속(25 µL/s) 25 µL 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 4.5분' },
+  { step: 8, title: '60°C D1 가열 용출 & 새 팁 회수 (C4 → C2)', detail: '새 팁으로 DW/EA 분주·현탁 → 예열된 D1 Heater-Shaker에서 60°C · 1100 rpm × 1분 진탕 → C1 1.25분 분리 → 그리퍼가 C4 새 용출 플레이트를 C2로 옮기고 새 팁(초저속 25 µL/s)으로 깨끗하게 회수합니다.', timeHint: '약 3.5분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'Buffer P1 현탁 (200 µL)', detail: 'C2 샘플 웰 펠릿에 P1(+RNase A) 200 µL를 넣고 6회 피펫 믹싱해 완전히 현탁합니다.', timeHint: '약 1~2분' },
-  { step: 2, title: 'Buffer P2 용균 (200 µL · 저속 진탕)', detail: 'P2 분주 후 A1 Heater-Shaker에서 1000 rpm × 30초 부드럽게 혼합합니다.', timeHint: '약 1분' },
-  { step: 3, title: 'Buffer N3 중화 (300 µL · 저속 진탕)', detail: 'N3 분주 후 1000 rpm × 30초 혼합하고 C1으로 이동해 3분간 침전/정제합니다.', timeHint: '약 4분' },
-  { step: 4, title: '상층액 이송 (600 µL)', detail: '정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
-  { step: 5, title: 'Binding Buffer (400 µL) + DaBead (30 µL)', detail: '클린 웰에 Binding Buffer와 현탁된 DaBead를 넣고 10회 믹싱 → C1 2.5분 포집 → 상층액 폐기 (동시에 A1 56°C 백그라운드 예열).', timeHint: '약 4.5분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (400 µL × 2 + 에어갭)', detail: '에어갭 분할 분주·믹싱·포집·폐기 2회 수행 후 30초 대기 → 초저속 25 µL 잔량 제거 → 3분 자연 건조합니다.', timeHint: '약 8분' },
-  { step: 7, title: '56°C 가열 용출 & 최종 회수 (C4 → C2 플레이트)', detail: 'Elution/DW 분주·믹싱 → A1에서 56°C 2분 진탕 → C1 1.5분 분리 → 그리퍼가 C4 용출 플레이트를 C2로 옮기고 초저속(25 µL/s)으로 회수합니다.', timeHint: '약 5분' },
+  { step: 1, title: 'Buffer P1 현탁 (200 µL)', detail: 'C2 샘플 웰 펠릿에 P1(+RNase A) 200 µL를 8채널(풀 컬럼/부분 노즐)로 한 번에 넣고 6회 믹싱해 현탁합니다.', timeHint: '약 1분' },
+  { step: 2, title: 'Buffer P2 용균 (200 µL · D1 진탕)', detail: '비접촉 상단 분주 후 D1 Heater-Shaker(96웰 어댑터)에서 1000 rpm × 30초 부드럽게 혼합합니다.', timeHint: '약 45초' },
+  { step: 3, title: 'Buffer N3 중화 (300 µL · D1 진탕)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 C1으로 이동해 2.5분간 정제합니다.', timeHint: '약 3.5분' },
+  { step: 4, title: '상층액 이송 (600 µL)', detail: '새 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
+  { step: 5, title: 'Binding (400 µL) + DaBead (30 µL) 고속 진탕', detail: '비접촉 분주 후 D1 Heater-Shaker(1200 rpm × 60초)로 동시 혼합 → C1 2분 포집 → 샘플별 전용 폐액 팁으로 폐기 후 파킹합니다.', timeHint: '약 3.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (비접촉 + D1 진탕)', detail: '비접촉 에탄올 분주 + D1 1100 rpm × 40초 진탕 2회(2차 직후 D1 56°C 예열 시작) → 새 팁으로 초저속 25 µL 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 6.5분' },
+  { step: 7, title: '56°C D1 가열 용출 & 새 팁 회수 (C4 → C2)', detail: '새 팁으로 Elution/DW 분주 → 예열된 D1에서 56°C · 1100 rpm × 1.5분 진탕 → C1 1.25분 분리 → C4 용출 플레이트를 C2로 자동 이동해 새 팁으로 회수합니다.', timeHint: '약 4분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
@@ -123,27 +123,30 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const isMaglisto = kitKey === 'maglisto';
   const isDabead = kitKey === 'dabead';
   const isMiniprep = isMaglisto || isDabead;
+  const rem = sampleCount % 8;
+  const needsA4Spare = rem >= 5 || (sampleCount > 24 && rem > 0);
+  const needsB4Spare = isMaglisto && sampleCount > 24 && rem >= 5;
 
   const sampleWells = describeSampleWells(sampleCount);
   const slots: DeckSlotInfo[] = [
     // Row A
-    { slot: 'A1', title: 'Heater-Shaker GEN1', sub: '96 Deep-Well 어댑터 장착', kind: 'module', badge: '모듈' },
+    { slot: 'A1', title: '1000 µL 팁랙 #1', sub: sampleCount >= 8 ? '풀 컬럼용 · 뚜껑 제거' : '8개 미만은 미사용(여유분)', kind: 'tip1000', badge: '팁' },
     { slot: 'A2', title: '비워두기', sub: '부분 노즐 충돌 방지 (B2 위쪽)', kind: 'empty', badge: '비움' },
-    { slot: 'A3', title: '1000 µL 팁랙 #1', sub: '풀 컬럼용 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
-    { slot: 'A4', title: 'Staging 예비 1000 µL #1', sub: '그리퍼 자동 교체용 · 뚜껑 제거', kind: 'staging', badge: 'Staging' },
+    { slot: 'A3', title: '1000 µL 팁랙 #2', sub: sampleCount >= 16 ? '풀 컬럼용 · 뚜껑 제거' : '16개 이상 시 사용', kind: 'tip1000', badge: '팁' },
+    { slot: 'A4', title: needsA4Spare ? 'Staging 예비 1000 µL #1' : 'Staging 비워두기', sub: needsA4Spare ? '그리퍼 자동 교체용 · 뚜껑 제거' : '이 샘플 수에서는 예비랙 불필요', kind: needsA4Spare ? 'staging' : 'empty', badge: 'Staging' },
     // Row B
     { slot: 'B1', title: '비워두기', sub: '부분 노즐 충돌 방지 (C1 위쪽)', kind: 'empty', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '비워서 올리기 (Waste)', kind: 'waste', badge: '폐액' },
     { slot: 'B3', title: '비워두기', sub: '부분 노즐 충돌 방지 (C3 위쪽)', kind: 'empty', badge: '비움' },
-    { slot: 'B4', title: 'Staging 예비 1000 µL #2', sub: '그리퍼 자동 교체용 · 뚜껑 제거', kind: 'staging', badge: 'Staging' },
+    { slot: 'B4', title: needsB4Spare ? 'Staging 예비 1000 µL #2' : 'Staging 비워두기', sub: needsB4Spare ? '30개 자동 교체용 · 뚜껑 제거' : '빈 슬롯 유지', kind: needsB4Spare ? 'staging' : 'empty', badge: 'Staging' },
     // Row C
-    { slot: 'C1', title: 'Magnetic Block GEN1', sub: '비워두기 (자동 이동됨)', kind: 'module', badge: '자석' },
+    { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
     { slot: 'C2', title: '96 Deep-Well 샘플', sub: `${sampleWells} (${sampleCount}개)`, kind: 'plate', badge: '샘플' },
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A10)' : 'MagListo 시약 (A1~A12)', kind: 'reagent', badge: '시약' },
     { slot: 'C4', title: '96웰 용출 플레이트 (새것)', sub: `마지막에 C2로 자동 이동 → ${sampleWells}에 DNA`, kind: 'plate', badge: '결과물' },
     // Row D
-    { slot: 'D1', title: 'Temp Module GEN2', sub: '24구 알루미늄 블록 유지', kind: 'module', badge: '모듈' },
-    { slot: 'D2', title: '1000 µL 팁랙 #2', sub: sampleCount % 8 ? `부분 노즐 ${sampleCount % 8}팁 전용 · 뚜껑 제거` : '풀 컬럼 추가분 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
+    { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 플레이트 어댑터 장착 (비워두기)', kind: 'module', badge: '모듈' },
+    { slot: 'D2', title: '1000 µL 팁랙 #3', sub: sampleCount % 8 ? `부분 노즐 ${sampleCount % 8}팁 전용 · 뚜껑 제거` : sampleCount > 24 ? '32개 풀 컬럼 추가분 · 뚜껑 제거' : '여유분 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
     { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', badge: '폐기' },
     { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty' },
   ];
