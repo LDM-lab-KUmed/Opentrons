@@ -206,19 +206,26 @@ export const DeckSetupGuide: React.FC<Props> = ({
             2. C3 12-Well 시약 리저버 분주 가이드 ({sampleCount}샘플 기준 · 여유량 25% 포함)
           </div>
           <div className="reservoir-grid">
-            {reservoir.map((r) => (
-              <div key={r.well} className="res-well-card" style={{ borderTopColor: r.color }}>
-                <div className="res-well-head">
-                  <span className="res-well-pos">{r.well}</span>
-                  <span className="res-well-vol">
-                    {calcMl(r.ulPerSample, sampleCount, r.wellsCount ?? 1)}
-                    {(r.wellsCount ?? 1) > 1 ? ' / 칸' : ''}
-                  </span>
+            {reservoir.map((r) => {
+              const isElutionWell = r.well === 'A12' || (isDabead && r.well === 'A10');
+              const effUl = isElutionWell ? estElution : r.ulPerSample;
+              const effNote = isElutionWell
+                ? `선택 용출량 ${estElution} µL (회수 약 ${estRecovery} µL)`
+                : r.note;
+              return (
+                <div key={r.well} className="res-well-card" style={{ borderTopColor: r.color }}>
+                  <div className="res-well-head">
+                    <span className="res-well-pos">{r.well}</span>
+                    <span className="res-well-vol">
+                      {calcMl(effUl, sampleCount, r.wellsCount ?? 1)}
+                      {(r.wellsCount ?? 1) > 1 ? ' / 칸' : ''}
+                    </span>
+                  </div>
+                  <div className="res-well-name">{r.reagent}</div>
+                  {effNote && <div className="res-well-note">{effNote}</div>}
                 </div>
-                <div className="res-well-name">{r.reagent}</div>
-                {r.note && <div className="res-well-note">{r.note}</div>}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}

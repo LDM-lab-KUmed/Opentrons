@@ -971,17 +971,13 @@ async fn trigger_run(
         let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
     }
 
-    state
-        .robot
-        .issue_action(&opentrons_run_id, "play")
-        .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
-
+    // Do NOT auto-send "play": leave the run staged ("idle") on Flex so the operator
+    // can review deck/parameters on the touchscreen or Opentrons App before starting.
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                           commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
-        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, 'running', $8, $9)
+        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, 'idle', $8, $9)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                   commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
                   error_summary, started_at, ended_at
@@ -1000,11 +996,6 @@ async fn trigger_run(
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
-        .bind(batch_id)
-        .execute(&state.pool)
-        .await;
-
     let _ = sqlx::query(
         r#"
         INSERT INTO robot_logs (run_id, log_level, detail, raw_payload)
@@ -1012,17 +1003,23 @@ async fn trigger_run(
         "#,
     )
     .bind(run_record.id)
-    .bind(format!("Batch run started by {} ({}, {} samples)", run_record.triggered_by, protocol_name, effective_sample_count))
+    .bind(format!(
+        "Batch protocol staged (idle) by {} ({}, {} samples, elution={} uL)",
+        run_record.triggered_by,
+        protocol_name,
+        effective_sample_count,
+        input.elution_volume_ul.unwrap_or(0)
+    ))
     .bind(json!({"protocol_id": remote_protocol_id, "data_file_id": data_file_id}))
     .execute(&state.pool)
     .await;
 
     let _ = state.events_tx.send(SseEvent {
-        event_type: "run_started".to_string(),
+        event_type: "run_staged".to_string(),
         batch_id: Some(batch_id),
         run_id: Some(run_record.id),
-        status: Some("running".to_string()),
-        message: Some(format!("실행 시작 ({})", run_record.triggered_by)),
+        status: Some("idle".to_string()),
+        message: Some(format!("프로토콜 전송 완료 · 설정 확인 후 시작 대기 ({})", run_record.triggered_by)),
         timestamp: Utc::now(),
     });
 
@@ -1155,17 +1152,12 @@ async fn trigger_quick_run(
         let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
     }
 
-    state
-        .robot
-        .issue_action(&opentrons_run_id, "play")
-        .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
-
+    // Stage only ("idle"): operator reviews settings on Flex/App before pressing Play.
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                           commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
-        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, 'running', $7, $8)
+        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, 'idle', $7, $8)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                   commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
                   error_summary, started_at, ended_at
@@ -1190,17 +1182,23 @@ async fn trigger_quick_run(
         "#,
     )
     .bind(run_record.id)
-    .bind(format!("Quick run started by {} ({}, {} samples)", run_record.triggered_by, protocol_name, input.sample_count))
+    .bind(format!(
+        "Quick protocol staged (idle) by {} ({}, {} samples, elution={} uL)",
+        run_record.triggered_by,
+        protocol_name,
+        input.sample_count,
+        input.elution_volume_ul.unwrap_or(0)
+    ))
     .bind(json!({"protocol_id": remote_protocol_id, "assay_type": input.assay_type}))
     .execute(&state.pool)
     .await;
 
     let _ = state.events_tx.send(SseEvent {
-        event_type: "run_started".to_string(),
+        event_type: "run_staged".to_string(),
         batch_id: None,
         run_id: Some(run_record.id),
-        status: Some("running".to_string()),
-        message: Some(format!("즉시 실행 시작 ({} · {}개)", protocol_name, input.sample_count)),
+        status: Some("idle".to_string()),
+        message: Some(format!("프로토콜 전송 완료 · 설정 확인 대기 ({} · {}개)", protocol_name, input.sample_count)),
         timestamp: Utc::now(),
     });
 
@@ -1257,6 +1255,19 @@ async fn issue_run_action(
         .issue_action(&run.opentrons_run_id, &input.action)
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+
+    if input.action == "play" {
+        let _ = sqlx::query("UPDATE runs SET status = 'running' WHERE id = $1")
+            .bind(run.id)
+            .execute(&state.pool)
+            .await;
+        if let Some(bid) = run.batch_id {
+            let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
+                .bind(bid)
+                .execute(&state.pool)
+                .await;
+        }
+    }
 
     let _ = sqlx::query(
         "INSERT INTO robot_logs (run_id, log_level, detail, raw_payload) VALUES ($1, 'info', $2, $3)",

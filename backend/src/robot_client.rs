@@ -30,6 +30,7 @@ impl RobotClient {
         let resp = self
             .http
             .get(&url)
+            .timeout(Duration::from_secs(3))
             .header("Opentrons-Version", &self.opentrons_version)
             .send()
             .await

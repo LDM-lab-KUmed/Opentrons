@@ -207,7 +207,7 @@ export const App: React.FC = () => {
   const [checklist, setChecklist] = useState<Record<string, boolean>>({});
   const [batchProtocolId, setBatchProtocolId] = useState<number | undefined>(undefined);
   const [runSampleCount, setRunSampleCount] = useState<number>(8);
-  const [runElutionUl, setRunElutionUl] = useState<number>(0);
+  const [runElutionUl, setRunElutionUl] = useState<number>(30);
   const [mockOutcome, setMockOutcome] = useState<string>('succeed');
 
   // Quick Run tab state
@@ -554,17 +554,17 @@ export const App: React.FC = () => {
         adminPin,
       );
       const msg = isMockEnv
-        ? `가상 로봇(mock-robot)에서 예약 배치 실행을 시작했습니다 (${runSampleCount}개 샘플). 실물 Flex를 움직이려면 .env의 ROBOT_URL에 Flex IP를 설정하세요.`
-        : `실물 Opentrons Flex로 예약 배치 실행 명령을 전송했습니다! (${runSampleCount}개 샘플)`;
+        ? `가상 로봇(mock-robot)에 프로토콜을 전송했습니다 (${runSampleCount}개 · 용출 ${runElutionUl} µL · 실행 대기 중). 상단 [로봇 시작] 버튼으로 테스트할 수 있습니다.`
+        : `Opentrons Flex로 프로토콜 전송 완료! (${runSampleCount}개 · 용출 ${runElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
       await refreshCore();
       await refreshDetail(selectedBatchId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '실행 실패';
+      const msg = err instanceof Error ? err.message : '전송 실패';
       setErrorMsg(msg);
-      setRunFeedback({ kind: 'err', text: `실행 실패: ${msg}` });
+      setRunFeedback({ kind: 'err', text: `프로토콜 전송 실패: ${msg}` });
     } finally {
       setRunSubmitting(false);
     }
@@ -590,16 +590,16 @@ export const App: React.FC = () => {
         adminPin,
       );
       const msg = isMockEnv
-        ? `가상 로봇(mock-robot)에서 즉시 실행(${assayLabelKo(qrAssay)} · ${qrSampleCount}개)을 시작했습니다. 실물 Flex를 움직이려면 .env의 ROBOT_URL에 Flex IP를 설정하세요.`
-        : `실물 Opentrons Flex로 즉시 실행(${assayLabelKo(qrAssay)} · ${qrSampleCount}개) 명령을 전송했습니다!`;
+        ? `가상 로봇(mock-robot)에 ${assayLabelKo(qrAssay)} 프로토콜을 전송했습니다 (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · 실행 대기 중).`
+        : `Opentrons Flex로 ${assayLabelKo(qrAssay)} 프로토콜 전송 완료! (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
       await refreshCore();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '즉시 실행 실패';
+      const msg = err instanceof Error ? err.message : '전송 실패';
       setErrorMsg(msg);
-      setRunFeedback({ kind: 'err', text: `즉시 실행 실패: ${msg}` });
+      setRunFeedback({ kind: 'err', text: `프로토콜 전송 실패: ${msg}` });
     } finally {
       setRunSubmitting(false);
     }
@@ -698,13 +698,12 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div className="brand-group">
           <div className="brand-logo-wrap">
-            <img src="/ldm-logo.jpg" alt="LDM Biotech Lab Tiger-Cat Logo" className="brand-logo" />
+            <img src="/ldm-logo.jpg?v=2" alt="LDM LAB Logo" className="brand-logo" />
           </div>
           <div>
-            <div className="brand-eyebrow">KOREA UNIVERSITY · LDM BIOTECH LAB</div>
-            <h1>LDM Opentrons Flex 자동화</h1>
+            <h1>LDM LAB</h1>
             <div className="topbar-sub">
-              <span>Miniprep (MagListo · DaBead) · PCR · Gel · Midiprep 통합 관제</span>
+              <span>Opentrons Flex Automation</span>
             </div>
           </div>
         </div>
@@ -721,7 +720,7 @@ export const App: React.FC = () => {
           {activeRun && (
             <span className="status-chip warn">
               <span className="status-dot" />
-              {assayLabelKo(activeRun.assay_type)} {runStatusKo(activeRun.status)}
+              {assayLabelKo(activeRun.assay_type)} {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
             </span>
           )}
         </div>
@@ -733,60 +732,79 @@ export const App: React.FC = () => {
           className={`tab-btn ${tab === 'reservation' ? 'active' : ''}`}
           onClick={() => setTab('reservation')}
         >
-          1. 예약 배치 (오전 · 오후)
+          예약 배치
         </button>
         <button
           className={`tab-btn ${tab === 'quickrun' ? 'active' : ''}`}
           onClick={() => setTab('quickrun')}
         >
-          2. 즉시 실행 (바로 돌리기)
+          즉시 전송
         </button>
         <button
           className={`tab-btn ${tab === 'guide' ? 'active' : ''}`}
           onClick={() => setTab('guide')}
         >
-          3. 덱 배치 & 프로토콜 안내
+          덱 배치 & 가이드
         </button>
         <button
           className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
           onClick={() => setTab('history')}
         >
-          4. 기록 · CSV · 프로토콜 관리
+          기록 · 프로토콜
         </button>
       </nav>
 
       {errorMsg && <div className="banner error">{errorMsg}</div>}
       {notice && <div className="banner info">{notice}</div>}
 
-      {/* Global Active Robot Banner (visible across tabs whenever Flex is running/paused) */}
+      {/* Global Active Robot Banner (visible across tabs whenever Flex is staged/running/paused) */}
       {activeRun && (
         <div
           className={`banner ${
-            activeRun.status === 'awaiting-recovery' ? 'error' : 'warn'
+            activeRun.status === 'awaiting-recovery'
+              ? 'error'
+              : activeRun.status === 'idle'
+                ? 'info'
+                : 'warn'
           }`}
         >
           <div>
-            <strong>진행 중인 로봇 작업 (#{activeRun.id})</strong> ·{' '}
-            {activeRun.run_mode === 'quick' ? '즉시 실행' : '예약 배치'} ·{' '}
+            <strong>
+              {activeRun.status === 'idle'
+                ? `프로토콜 전송 완료 · 설정 확인 대기 (#${activeRun.id})`
+                : `진행 중인 로봇 작업 (#${activeRun.id})`}
+            </strong>{' '}
+            · {activeRun.run_mode === 'quick' ? '즉시 전송' : '예약 배치'} ·{' '}
             <strong>{activeRun.protocol_name || assayLabelKo(activeRun.assay_type)}</strong> (
             {activeRun.sample_count}개) ·{' '}
-            <span className={`pill ${activeRun.status}`}>{runStatusKo(activeRun.status)}</span> ·
-            담당자: {activeRun.triggered_by}
+            <span className={`pill ${activeRun.status}`}>
+              {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
+            </span>{' '}
+            · 담당자: {activeRun.triggered_by}
+            {activeRun.status === 'idle' && (
+              <div style={{ fontSize: 12.5, marginTop: 4, opacity: 0.9 }}>
+                Opentrons App 또는 Flex 터치스크린에서 셋팅을 확인한 뒤, 장비에서 시작하거나 오른쪽 <strong>[로봇 시작]</strong>을 누르세요.
+              </div>
+            )}
           </div>
           <div className="btn-row">
             <button
-              className="btn btn-warn"
+              className={activeRun.status === 'idle' ? 'btn btn-primary' : 'btn btn-warn'}
               onClick={() =>
                 handleRunAction(activeRun.id, activeRun.status === 'running' ? 'pause' : 'play')
               }
             >
-              {activeRun.status === 'running' ? '일시정지' : '다시 재개'}
+              {activeRun.status === 'idle'
+                ? '로봇 시작 (Play)'
+                : activeRun.status === 'running'
+                  ? '일시정지'
+                  : '다시 재개'}
             </button>
             <button
               className="btn btn-danger"
               onClick={() => handleRunAction(activeRun.id, 'stop')}
             >
-              비상 중단
+              {activeRun.status === 'idle' ? '전송 취소' : '비상 중단'}
             </button>
           </div>
         </div>
@@ -1365,19 +1383,29 @@ export const App: React.FC = () => {
                       </div>
 
                       <div className="form-row" style={{ marginBottom: 0 }}>
-                        <label>용출 버퍼 양</label>
-                        <select
-                          value={runElutionUl}
-                          onChange={(e) => setRunElutionUl(Number(e.target.value))}
-                        >
-                          <option value={0}>
-                            자동 ({detail.batch.mode === 'MORNING_OV' ? '오전 30 µL' : '오후 15 µL'})
-                          </option>
-                          <option value={30}>30 µL (오전 표준)</option>
-                          <option value={15}>15 µL (오후 저균체)</option>
-                          <option value={50}>50 µL</option>
-                          <option value={100}>100 µL</option>
-                        </select>
+                        <label>용출 버퍼 양 (DW / EA · µL)</label>
+                        <div className="quick-counts" style={{ marginBottom: 0 }}>
+                          {[15, 30, 50, 100].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              className={`chip-btn ${runElutionUl === v ? 'active' : ''}`}
+                              onClick={() => setRunElutionUl(v)}
+                            >
+                              {v} µL
+                            </button>
+                          ))}
+                          <input
+                            type="number"
+                            min={15}
+                            max={100}
+                            value={runElutionUl}
+                            onChange={(e) =>
+                              setRunElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
+                            }
+                            style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1457,8 +1485,8 @@ export const App: React.FC = () => {
                             onClick={handleTriggerBatchRun}
                           >
                             {runSubmitting
-                              ? '오픈트론에 명령 전송 중...'
-                              : `오픈트론 실행 시작 (${runSampleCount}개 샘플)`}
+                              ? '오픈트론으로 전송 중...'
+                              : `오픈트론으로 프로토콜 전송 (${runSampleCount}개 · 용출 ${runElutionUl} µL)`}
                           </button>
                           {reasons.length > 0 && (
                             <div style={{ marginTop: 8, fontSize: 12.5, color: '#b45309' }}>
@@ -1644,16 +1672,29 @@ export const App: React.FC = () => {
                   </div>
 
                   <div className="form-row" style={{ marginBottom: 0 }}>
-                    <label>용출 버퍼 양 (DW / EA)</label>
-                    <select
-                      value={qrElutionUl}
-                      onChange={(e) => setQrElutionUl(Number(e.target.value))}
-                    >
-                      <option value={30}>30 µL (표준)</option>
-                      <option value={15}>15 µL (저균체 고농축)</option>
-                      <option value={50}>50 µL (고수율)</option>
-                      <option value={100}>100 µL (매뉴얼 정량)</option>
-                    </select>
+                    <label>용출 버퍼 양 (DW / EA · µL)</label>
+                    <div className="quick-counts" style={{ marginBottom: 0 }}>
+                      {[15, 30, 50, 100].map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          className={`chip-btn ${qrElutionUl === v ? 'active' : ''}`}
+                          onClick={() => setQrElutionUl(v)}
+                        >
+                          {v} µL
+                        </button>
+                      ))}
+                      <input
+                        type="number"
+                        min={15}
+                        max={100}
+                        value={qrElutionUl}
+                        onChange={(e) =>
+                          setQrElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
+                        }
+                        style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1738,8 +1779,8 @@ export const App: React.FC = () => {
                         onClick={handleTriggerQuickRun}
                       >
                         {runSubmitting
-                          ? '오픈트론에 명령 전송 중...'
-                          : `지금 바로 ${assayLabelKo(qrAssay)} 실행 (${qrSampleCount}개 · ${qrElutionUl} µL)`}
+                          ? '오픈트론으로 전송 중...'
+                          : `오픈트론으로 ${assayLabelKo(qrAssay)} 전송 (${qrSampleCount}개 · 용출 ${qrElutionUl} µL)`}
                       </button>
                       {reasons.length > 0 && (
                         <div style={{ marginTop: 8, fontSize: 12.5, color: '#b45309' }}>
@@ -1818,15 +1859,17 @@ export const App: React.FC = () => {
                     {n}개
                   </button>
                 ))}
-                <select
-                  value={guideElution}
-                  onChange={(e) => setGuideElution(Number(e.target.value))}
-                  style={{ padding: '5px 8px', fontSize: 12.5 }}
-                >
-                  <option value={30}>용출 30 µL (오전)</option>
-                  <option value={15}>용출 15 µL (오후)</option>
-                  <option value={50}>용출 50 µL</option>
-                </select>
+                <strong style={{ fontSize: 13, marginLeft: 8 }}>용출:</strong>
+                {[15, 30, 50, 100].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    className={`chip-btn ${guideElution === v ? 'active' : ''}`}
+                    onClick={() => setGuideElution(v)}
+                  >
+                    {v} µL
+                  </button>
+                ))}
               </div>
             </div>
           </div>
