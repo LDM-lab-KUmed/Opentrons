@@ -171,6 +171,8 @@ export const App: React.FC = () => {
   const [detail, setDetail] = useState<BatchDetail | null>(null);
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [recentRuns, setRecentRuns] = useState<RunRecord[]>([]);
+  const [runSubmitting, setRunSubmitting] = useState(false);
+  const [runFeedback, setRunFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [adminPin, setAdminPin] = useState<string>(
     () => sessionStorage.getItem('opentrons_admin_pin') ?? '',
@@ -533,8 +535,10 @@ export const App: React.FC = () => {
   };
 
   const handleTriggerBatchRun = async () => {
-    if (!selectedBatchId) return;
+    if (!selectedBatchId || runSubmitting) return;
     setErrorMsg(null);
+    setRunFeedback(null);
+    setRunSubmitting(true);
     try {
       localStorage.setItem('opentrons_last_operator', operatorName.trim());
       await api.triggerRun(
@@ -549,16 +553,28 @@ export const App: React.FC = () => {
         },
         adminPin,
       );
-      setNotice(`예약 배치 오픈트론 실행을 시작했습니다! (${runSampleCount}개 샘플)`);
+      const msg = isMockEnv
+        ? `가상 로봇(mock-robot)에서 예약 배치 실행을 시작했습니다 (${runSampleCount}개 샘플). 실물 Flex를 움직이려면 .env의 ROBOT_URL에 Flex IP를 설정하세요.`
+        : `실물 Opentrons Flex로 예약 배치 실행 명령을 전송했습니다! (${runSampleCount}개 샘플)`;
+      setNotice(msg);
+      setRunFeedback({ kind: 'ok', text: msg });
       await refreshCore();
       await refreshDetail(selectedBatchId);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '실행 실패');
+      const msg = err instanceof Error ? err.message : '실행 실패';
+      setErrorMsg(msg);
+      setRunFeedback({ kind: 'err', text: `실행 실패: ${msg}` });
+    } finally {
+      setRunSubmitting(false);
     }
   };
 
   const handleTriggerQuickRun = async () => {
+    if (runSubmitting) return;
     setErrorMsg(null);
+    setRunFeedback(null);
+    setRunSubmitting(true);
     try {
       localStorage.setItem('opentrons_last_operator', operatorName.trim());
       await api.triggerQuickRun(
@@ -573,10 +589,19 @@ export const App: React.FC = () => {
         },
         adminPin,
       );
-      setNotice(`즉시 실행(${assayLabelKo(qrAssay)} · ${qrSampleCount}개)을 시작했습니다!`);
+      const msg = isMockEnv
+        ? `가상 로봇(mock-robot)에서 즉시 실행(${assayLabelKo(qrAssay)} · ${qrSampleCount}개)을 시작했습니다. 실물 Flex를 움직이려면 .env의 ROBOT_URL에 Flex IP를 설정하세요.`
+        : `실물 Opentrons Flex로 즉시 실행(${assayLabelKo(qrAssay)} · ${qrSampleCount}개) 명령을 전송했습니다!`;
+      setNotice(msg);
+      setRunFeedback({ kind: 'ok', text: msg });
       await refreshCore();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '즉시 실행 실패');
+      const msg = err instanceof Error ? err.message : '즉시 실행 실패';
+      setErrorMsg(msg);
+      setRunFeedback({ kind: 'err', text: `즉시 실행 실패: ${msg}` });
+    } finally {
+      setRunSubmitting(false);
     }
   };
 
@@ -1391,18 +1416,73 @@ export const App: React.FC = () => {
                       })}
                     </div>
 
-                    <button
-                      className="btn btn-primary"
-                      style={{ width: '100%', padding: '13px 18px', fontSize: 15 }}
-                      disabled={
-                        !allChecked ||
-                        !operatorName.trim() ||
-                        (detail.batch.status !== 'locked' && detail.batch.status !== 'failed')
-                      }
-                      onClick={handleTriggerBatchRun}
+                    <div
+                      style={{
+                        marginBottom: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        fontSize: 12.5,
+                        background: isMockEnv ? '#fff7ed' : '#ecfdf5',
+                        border: `1px solid ${isMockEnv ? '#fdba74' : '#6ee7b7'}`,
+                        color: isMockEnv ? '#9a3412' : '#065f46',
+                      }}
                     >
-                      오픈트론 실행 시작 ({runSampleCount}개 샘플)
-                    </button>
+                      {isMockEnv ? (
+                        <>
+                          <strong>연결 대상: 가상 테스트 로봇</strong> (<code>{meta?.robot_url ?? 'http://mock-robot:31950'}</code>) — 실물 Flex를 움직이려면 <code>.env</code>의 <code>ROBOT_URL</code>에 Flex IP를 입력하세요.
+                        </>
+                      ) : (
+                        <>
+                          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
+                          {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
+                        </>
+                      )}
+                    </div>
+
+                    {(() => {
+                      const reasons: string[] = [];
+                      if (detail.batch.status !== 'locked' && detail.batch.status !== 'failed') {
+                        reasons.push('먼저 1단계에서 [접수 마감 & 자리 배정]을 눌러주세요');
+                      }
+                      if (!operatorName.trim()) reasons.push('실행 담당자 이름을 입력해 주세요');
+                      const unchecked = CHECKLIST_ITEMS.filter((i) => !checklist[i.key]).length;
+                      if (unchecked > 0) reasons.push(`체크리스트 ${unchecked}개 미체크`);
+                      if (activeRun) reasons.push('이미 실행 중인 오픈트론 작업이 있습니다');
+                      return (
+                        <>
+                          <button
+                            className="btn btn-primary"
+                            style={{ width: '100%', padding: '13px 18px', fontSize: 15 }}
+                            disabled={runSubmitting || reasons.length > 0}
+                            onClick={handleTriggerBatchRun}
+                          >
+                            {runSubmitting
+                              ? '오픈트론에 명령 전송 중...'
+                              : `오픈트론 실행 시작 (${runSampleCount}개 샘플)`}
+                          </button>
+                          {reasons.length > 0 && (
+                            <div style={{ marginTop: 8, fontSize: 12.5, color: '#b45309' }}>
+                              실행 버튼이 비활성화된 이유: {reasons.join(' · ')}
+                            </div>
+                          )}
+                          {runFeedback && (
+                            <div
+                              style={{
+                                marginTop: 10,
+                                padding: '10px 12px',
+                                borderRadius: 8,
+                                fontSize: 13,
+                                background: runFeedback.kind === 'ok' ? '#ecfdf5' : '#fef2f2',
+                                border: `1px solid ${runFeedback.kind === 'ok' ? '#6ee7b7' : '#fca5a5'}`,
+                                color: runFeedback.kind === 'ok' ? '#065f46' : '#991b1b',
+                              }}
+                            >
+                              {runFeedback.text}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
@@ -1620,14 +1700,70 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <button
-                  className="btn btn-primary"
-                  style={{ width: '100%', padding: '14px 18px', fontSize: 15 }}
-                  disabled={!qrAllChecked || !operatorName.trim() || Boolean(activeRun)}
-                  onClick={handleTriggerQuickRun}
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    fontSize: 12.5,
+                    background: isMockEnv ? '#fff7ed' : '#ecfdf5',
+                    border: `1px solid ${isMockEnv ? '#fdba74' : '#6ee7b7'}`,
+                    color: isMockEnv ? '#9a3412' : '#065f46',
+                  }}
                 >
-                  지금 바로 {assayLabelKo(qrAssay)} 실행 ({qrSampleCount}개 · {qrElutionUl} µL)
-                </button>
+                  {isMockEnv ? (
+                    <>
+                      <strong>연결 대상: 가상 테스트 로봇</strong> (<code>{meta?.robot_url ?? 'http://mock-robot:31950'}</code>) — 실물 Flex를 움직이려면 <code>.env</code>의 <code>ROBOT_URL</code>에 Flex IP를 입력하세요.
+                    </>
+                  ) : (
+                    <>
+                      <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
+                      {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
+                    </>
+                  )}
+                </div>
+
+                {(() => {
+                  const reasons: string[] = [];
+                  if (!operatorName.trim()) reasons.push('실행 담당자 이름을 입력해 주세요');
+                  const unchecked = CHECKLIST_ITEMS.filter((i) => !qrChecklist[i.key]).length;
+                  if (unchecked > 0) reasons.push(`체크리스트 ${unchecked}개 미체크`);
+                  if (activeRun) reasons.push('이미 실행 중인 오픈트론 작업이 있습니다');
+                  return (
+                    <>
+                      <button
+                        className="btn btn-primary"
+                        style={{ width: '100%', padding: '14px 18px', fontSize: 15 }}
+                        disabled={runSubmitting || reasons.length > 0}
+                        onClick={handleTriggerQuickRun}
+                      >
+                        {runSubmitting
+                          ? '오픈트론에 명령 전송 중...'
+                          : `지금 바로 ${assayLabelKo(qrAssay)} 실행 (${qrSampleCount}개 · ${qrElutionUl} µL)`}
+                      </button>
+                      {reasons.length > 0 && (
+                        <div style={{ marginTop: 8, fontSize: 12.5, color: '#b45309' }}>
+                          실행 버튼이 비활성화된 이유: {reasons.join(' · ')}
+                        </div>
+                      )}
+                      {runFeedback && (
+                        <div
+                          style={{
+                            marginTop: 10,
+                            padding: '10px 12px',
+                            borderRadius: 8,
+                            fontSize: 13,
+                            background: runFeedback.kind === 'ok' ? '#ecfdf5' : '#fef2f2',
+                            border: `1px solid ${runFeedback.kind === 'ok' ? '#6ee7b7' : '#fca5a5'}`,
+                            color: runFeedback.kind === 'ok' ? '#065f46' : '#991b1b',
+                          }}
+                        >
+                          {runFeedback.text}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>

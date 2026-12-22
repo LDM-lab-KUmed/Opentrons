@@ -919,18 +919,26 @@ async fn trigger_run(
         }
     };
 
+    let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
+    let is_mock_robot = state.config.robot_url.contains("mock");
+
     let remote_protocol_id = state
         .robot
         .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    let csv_str = build_well_map_csv(&wells);
-    let data_file_id = state
-        .robot
-        .upload_data_file(&format!("batch_{}_wells.csv", batch_id), csv_str.into_bytes())
-        .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    let (rt_files, data_file_id) = if protocol_text.contains("well_map_csv") || is_mock_robot {
+        let csv_str = build_well_map_csv(&wells);
+        let fid = state
+            .robot
+            .upload_data_file(&format!("batch_{}_wells.csv", batch_id), csv_str.into_bytes())
+            .await
+            .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+        (json!({ "well_map_csv": fid }), Some(fid))
+    } else {
+        (json!({}), None)
+    };
 
     let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
     let effective_sample_count = input
@@ -944,12 +952,14 @@ async fn trigger_run(
     if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
     }
-    if let Some(outcome) = &input.mock_outcome {
-        rt_params["mock_outcome"] = json!(outcome);
+    if protocol_text.contains("wet_run_confirmed") {
+        rt_params["wet_run_confirmed"] = json!(true);
     }
-    let rt_files = json!({
-        "well_map_csv": data_file_id
-    });
+    if is_mock_robot {
+        if let Some(outcome) = &input.mock_outcome {
+            rt_params["mock_outcome"] = json!(outcome);
+        }
+    }
 
     let opentrons_run_id = state
         .robot
@@ -1110,6 +1120,9 @@ async fn trigger_quick_run(
         }
     };
 
+    let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
+    let is_mock_robot = state.config.robot_url.contains("mock");
+
     let remote_protocol_id = state
         .robot
         .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
@@ -1123,8 +1136,13 @@ async fn trigger_quick_run(
     if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
     }
-    if let Some(outcome) = &input.mock_outcome {
-        rt_params["mock_outcome"] = json!(outcome);
+    if protocol_text.contains("wet_run_confirmed") {
+        rt_params["wet_run_confirmed"] = json!(true);
+    }
+    if is_mock_robot {
+        if let Some(outcome) = &input.mock_outcome {
+            rt_params["mock_outcome"] = json!(outcome);
+        }
     }
 
     let opentrons_run_id = state
