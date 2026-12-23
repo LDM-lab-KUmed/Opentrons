@@ -75,7 +75,16 @@ pub async fn ensure_today_batches(pool: &PgPool, config: &AppConfig) -> Result<N
 }
 
 async fn send_webhook(webhook_url: &str, text: &str) {
-    let client = reqwest::Client::new();
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            tracing::warn!("failed to build webhook client: {}", err);
+            return;
+        }
+    };
     // Compatible with Slack (`text`) and Discord (`content`) webhooks
     let payload = json!({
         "text": text,
@@ -359,18 +368,35 @@ pub fn spawn_background_poller(state: AppState) {
                     .await;
 
                     if let Some(batch_id) = run.batch_id {
-                        let batch_status = match new_status.as_str() {
-                            "succeeded" => Some("completed"),
-                            "failed" | "stopped" => Some("failed"),
-                            "running" | "paused" | "awaiting-recovery" => Some("running"),
-                            _ => None,
-                        };
-                        if let Some(bs) = batch_status {
-                            let _ = sqlx::query("UPDATE batches SET status = $1 WHERE id = $2")
-                                .bind(bs)
+                        match new_status.as_str() {
+                            "succeeded" => {
+                                let _ = sqlx::query("UPDATE batches SET status = 'completed' WHERE id = $1")
+                                    .bind(batch_id)
+                                    .execute(&state.pool)
+                                    .await;
+                            }
+                            "failed" => {
+                                let _ = sqlx::query("UPDATE batches SET status = 'failed' WHERE id = $1")
+                                    .bind(batch_id)
+                                    .execute(&state.pool)
+                                    .await;
+                            }
+                            "stopped" => {
+                                // Only mark batch failed if it had already started running; cancelling an idle staged run keeps batch `locked`.
+                                let _ = sqlx::query(
+                                    "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
+                                )
                                 .bind(batch_id)
                                 .execute(&state.pool)
                                 .await;
+                            }
+                            "running" | "paused" | "awaiting-recovery" => {
+                                let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
+                                    .bind(batch_id)
+                                    .execute(&state.pool)
+                                    .await;
+                            }
+                            _ => {}
                         }
                     }
 
@@ -399,7 +425,7 @@ pub fn spawn_background_poller(state: AppState) {
                         new_status.as_str(),
                         "succeeded" | "failed" | "paused" | "awaiting-recovery"
                     ) {
-                        if let Some(url) = &state.config.webhook_url {
+                        if let Some(url) = state.config.webhook_url.clone() {
                             let summary = latest_err_summary
                                 .as_deref()
                                 .unwrap_or("No errors");
@@ -407,7 +433,9 @@ pub fn spawn_background_poller(state: AppState) {
                                 "[Opentrons Flex] Run #{} ({} / {}) -> **{}** (Triggered by: {}) | {}",
                                 run.id, run.assay_type, run.protocol_name, new_status, run.triggered_by, summary
                             );
-                            send_webhook(url, &msg).await;
+                            tokio::spawn(async move {
+                                send_webhook(&url, &msg).await;
+                            });
                         }
                     }
                 } else {

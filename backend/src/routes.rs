@@ -64,11 +64,22 @@ fn sha256_hex(input: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn is_admin(headers: &HeaderMap, state: &AppState) -> bool {
     headers
         .get("x-admin-pin")
         .and_then(|v| v.to_str().ok())
-        .map(|pin| pin == state.config.admin_pin)
+        .map(|pin| constant_time_eq(pin.as_bytes(), state.config.admin_pin.as_bytes()))
         .unwrap_or(false)
 }
 
@@ -422,7 +433,7 @@ async fn update_sample_request(
     let token_ok = input
         .edit_token
         .as_deref()
-        .map(|t| sha256_hex(t) == stored_hash)
+        .map(|t| constant_time_eq(sha256_hex(t).as_bytes(), stored_hash.as_bytes()))
         .unwrap_or(false);
 
     if !admin && !token_ok {
@@ -510,7 +521,7 @@ async fn delete_sample_request(
     let token_ok = query
         .edit_token
         .as_deref()
-        .map(|t| sha256_hex(t) == stored_hash)
+        .map(|t| constant_time_eq(sha256_hex(t).as_bytes(), stored_hash.as_bytes()))
         .unwrap_or(false);
 
     if !admin && !token_ok {
@@ -572,6 +583,15 @@ async fn update_gap_policy(
             "접수 중(open) 상태의 배치에서만 gap_policy를 변경할 수 있습니다.",
         )
     })?;
+
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "batch_locked".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some(updated.status.clone()),
+        message: Some(format!("빈칸 규칙 변경: {}", updated.gap_policy)),
+        timestamp: Utc::now(),
+    });
 
     Ok(Json(updated))
 }
@@ -999,6 +1019,40 @@ async fn trigger_run(
         }
     };
 
+    let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
+    let max_samples = if assay_type == "miniprep" { 32 } else { 96 };
+    let effective_sample_count = match input.sample_count {
+        Some(n) => {
+            if !(1..=max_samples).contains(&n) {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("{} 실행 샘플 수는 1~{} 사이여야 합니다 (입력값: {}).", assay_type, max_samples, n),
+                ));
+            }
+            n
+        }
+        None => {
+            if assigned_sample_count > max_samples {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "배정된 샘플({}개)이 {} 1회 최대 용량({}개)을 초과합니다. 실행 샘플 수를 1~{}개로 지정하거나 나누어 실행하세요.",
+                        assigned_sample_count, assay_type, max_samples, max_samples
+                    ),
+                ));
+            }
+            assigned_sample_count.max(1)
+        }
+    };
+    if let Some(elution_ul) = input.elution_volume_ul {
+        if !(0..=100).contains(&elution_ul) {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("용출 버퍼 양은 0~100 µL 사이여야 합니다 (입력값: {}).", elution_ul),
+            ));
+        }
+    }
+
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.config.robot_url.contains("mock");
 
@@ -1020,17 +1074,11 @@ async fn trigger_run(
         (json!({}), None)
     };
 
-    let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
-    let max_samples = if assay_type == "miniprep" { 32 } else { 96 };
-    let effective_sample_count = input
-        .sample_count
-        .filter(|n| (1..=max_samples).contains(n))
-        .unwrap_or_else(|| assigned_sample_count.clamp(1, max_samples));
     let mut rt_params = json!({
         "batch_mode": batch.mode,
         "sample_count": effective_sample_count,
     });
-    if let Some(elution_ul) = input.elution_volume_ul.filter(|v| (0..=100).contains(v)) {
+    if let Some(elution_ul) = input.elution_volume_ul {
         rt_params["elution_volume_ul"] = json!(elution_ul);
     }
     if protocol_text.contains("wet_run_confirmed") {
@@ -1145,6 +1193,14 @@ async fn trigger_quick_run(
             StatusCode::BAD_REQUEST,
             format!("샘플 수는 1~{} 사이여야 합니다.", max_samples),
         ));
+    }
+    if let Some(elution_ul) = input.elution_volume_ul {
+        if !(0..=100).contains(&elution_ul) {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("용출 버퍼 양은 0~100 µL 사이여야 합니다 (입력값: {}).", elution_ul),
+            ));
+        }
     }
 
     if active_run_count(&state).await > 0 {
@@ -1348,6 +1404,13 @@ async fn issue_run_action(
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "실행 기록을 찾을 수 없습니다."))?;
 
+    if matches!(run.status.as_str(), "succeeded" | "failed" | "stopped") {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            format!("이미 종료된 작업({})에는 제어 명령을 보낼 수 없습니다.", run.status),
+        ));
+    }
+
     state
         .robot
         .issue_action(&run.opentrons_run_id, &input.action)
@@ -1534,6 +1597,16 @@ async fn register_protocol(
             "file_path는 상위 경로(..)나 슬래시 없는 .py 파일명이어야 합니다.",
         ));
     }
+    let full_path = Path::new(&state.config.protocols_dir).join(input.file_path.trim());
+    if !full_path.is_file() {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "protocols/{} 파일이 서버에 존재하지 않습니다. 파일명을 확인하세요.",
+                input.file_path.trim()
+            ),
+        ));
+    }
     if !matches!(input.batch_mode.as_str(), "MORNING_OV" | "AFTERNOON_FAST" | "ANY") {
         return Err(err_resp(
             StatusCode::BAD_REQUEST,
@@ -1665,4 +1738,35 @@ async fn set_maintenance_mode(
     }
     state.maintenance_mode.store(input.enabled, Ordering::SeqCst);
     Ok(Json(json!({ "ok": true, "maintenance_mode": input.enabled })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_constant_time_eq() {
+        assert!(constant_time_eq(b"1234", b"1234"));
+        assert!(!constant_time_eq(b"1234", b"1235"));
+        assert!(!constant_time_eq(b"1234", b"12345"));
+        assert!(constant_time_eq(b"", b""));
+    }
+
+    #[test]
+    fn test_is_safe_protocol_filename() {
+        assert!(is_safe_protocol_filename("maglisto_k3601_flex_v27.py"));
+        assert!(!is_safe_protocol_filename("../secret.py"));
+        assert!(!is_safe_protocol_filename("sub/file.py"));
+        assert!(!is_safe_protocol_filename("sub\\file.py"));
+        assert!(!is_safe_protocol_filename("not_python.txt"));
+        assert!(!is_safe_protocol_filename("   "));
+    }
+
+    #[test]
+    fn test_csv_escape_formula_and_rfc4180() {
+        assert_eq!(csv_escape("normal_label"), "normal_label");
+        assert_eq!(csv_escape("=CMD|' /C calc'!A0"), "'=CMD|' /C calc'!A0");
+        assert_eq!(csv_escape("+SUM(A1:A2)"), "'+SUM(A1:A2)");
+        assert_eq!(csv_escape("a,b\"c\nd"), "\"a,b\"\"c d\"");
+    }
 }

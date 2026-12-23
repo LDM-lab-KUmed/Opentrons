@@ -81,6 +81,7 @@ impl RobotClient {
         let resp = self
             .http
             .post(&url)
+            .timeout(Duration::from_secs(60))
             .header("Opentrons-Version", &self.opentrons_version)
             .multipart(form)
             .send()
@@ -153,6 +154,7 @@ impl RobotClient {
         let resp = self
             .http
             .post(&url)
+            .timeout(Duration::from_secs(60))
             .header("Opentrons-Version", &self.opentrons_version)
             .multipart(form)
             .send()

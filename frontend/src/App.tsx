@@ -120,12 +120,16 @@ function requestStatusKo(status: string): string {
 
 function runStatusKo(status: string): string {
   switch (status) {
+    case 'idle':
+      return '실행 대기';
     case 'running':
       return '실행 중';
     case 'paused':
       return '일시정지';
     case 'awaiting-recovery':
       return '현장 확인 필요';
+    case 'stop-requested':
+      return '중단 처리 중';
     case 'succeeded':
       return '정상 완료';
     case 'failed':
@@ -299,14 +303,16 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const refreshDetail = useCallback(async (batchId: number | null) => {
+  const refreshDetail = useCallback(async (batchId: number | null, syncSampleCount = false) => {
     if (!batchId) return;
     try {
       const d = await api.getBatchDetail(batchId);
       setDetail(d);
-      const assigned = d.wells.filter((w) => w.slot_type === 'sample').length;
-      const fallbackCount = assigned > 0 ? assigned : Math.max(1, d.batch.total_samples);
-      setRunSampleCount(fallbackCount);
+      if (syncSampleCount) {
+        const assigned = d.wells.filter((w) => w.slot_type === 'sample').length;
+        const fallbackCount = assigned > 0 ? assigned : Math.max(1, d.batch.total_samples);
+        setRunSampleCount(Math.min(32, Math.max(1, fallbackCount)));
+      }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '배치 정보를 불러오지 못했습니다.');
     }
@@ -334,7 +340,7 @@ export const App: React.FC = () => {
   }, [refreshCore]);
 
   useEffect(() => {
-    refreshDetail(selectedBatchId);
+    refreshDetail(selectedBatchId, true);
   }, [selectedBatchId, refreshDetail]);
 
   useEffect(() => {
@@ -425,7 +431,7 @@ export const App: React.FC = () => {
   const activeRun = useMemo(
     () =>
       recentRuns.find((r) =>
-        ['running', 'paused', 'awaiting-recovery', 'idle'].includes(r.status),
+        ['running', 'paused', 'awaiting-recovery', 'idle', 'stop-requested'].includes(r.status),
       ) ?? null,
     [recentRuns],
   );
@@ -535,7 +541,7 @@ export const App: React.FC = () => {
       await api.lockBatch(selectedBatchId, adminPin);
       setNotice('접수가 마감되고 96웰 자리가 배치되었습니다!');
       await refreshCore();
-      await refreshDetail(selectedBatchId);
+      await refreshDetail(selectedBatchId, true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '마감 실패 (담당자 PIN을 확인하세요)');
     }
@@ -1258,7 +1264,9 @@ export const App: React.FC = () => {
                       min={1}
                       max={96}
                       value={quickAddCount}
-                      onChange={(e) => setQuickAddCount(Math.max(1, Number(e.target.value) || 1))}
+                      onChange={(e) =>
+                        setQuickAddCount(Math.max(1, Math.min(96, Number(e.target.value) || 1)))
+                      }
                       style={{ width: 72, padding: '6px 8px', textAlign: 'center' }}
                     />
                     <span style={{ fontSize: 12.5 }}>개</span>
@@ -1384,6 +1392,11 @@ export const App: React.FC = () => {
 
                       <div className="form-row">
                         <label>실행 샘플 수 · 1~32개 전체 선택 (배정됨: {detail.batch.total_samples}개)</label>
+                        {detail.batch.total_samples > 32 && (
+                          <div className="banner warn" style={{ marginBottom: 8, fontSize: 12.5 }}>
+                            배정된 샘플({detail.batch.total_samples}개)이 Miniprep 1회 최대 용량(32개)을 초과합니다. 32개 이하로 나누어 2회 실행해 주세요.
+                          </div>
+                        )}
                         <div className="sample-count-grid">
                           {ALL_SAMPLE_COUNTS.map((n) => (
                             <button
