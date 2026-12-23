@@ -47,11 +47,41 @@ export function resolveGuideKitKey(
   return 'maglisto';
 }
 
-function calcMl(ulPerSample: number, sampleCount: number, wellsCount = 1): string {
-  // 8ch ALL + PARTIAL_COLUMN uses exact sampleCount wells (no empty-well reagents) + 25% dead-volume margin
-  const totalUl = (ulPerSample * Math.max(1, sampleCount)) / wellsCount;
-  const withMarginMl = Math.max(1.2, (totalUl * 1.25) / 1000);
-  return `${withMarginMl.toFixed(1)} mL`;
+/**
+ * Mathematically verified fill volume for nest_12_reservoir_15ml:
+ * - Inner area A = 8.2 * 71.2 = 583.8 mm^2 (0.584 mL/mm), max 15.0 mL.
+ * - Aspiration height z = 0.8 mm -> +1.2 mL additive dead volume guarantees >= 2.05 mm depth even at last sample.
+ */
+function calc12WellMl(ulPerSample: number, samplesInWell: number): number {
+  const consumedMl = (ulPerSample * Math.max(1, samplesInWell)) / 1000;
+  return consumedMl * 1.05 + 1.2;
+}
+
+/**
+ * Mathematically verified fill volume for nest_1_reservoir_195ml (B3 80% EtOH):
+ * - Inner area A = 107.76 * 71.26 = 7679 mm^2 (7.68 mL/mm), max 195.0 mL.
+ * - Aspiration height z = 0.8 mm -> +15.0 mL additive dead volume guarantees >= 1.95 mm depth (prevents air aspiration).
+ */
+function calc195Ml(ulPerSample: number, sampleCount: number): number {
+  const consumedMl = (ulPerSample * Math.max(1, sampleCount)) / 1000;
+  return consumedMl * 1.1 + 15.0;
+}
+
+function formatReservoirFill(r: ReservoirWellInfo, effUl: number, sampleCount: number): string {
+  const n = Math.max(1, sampleCount);
+  if (r.well.startsWith('B3')) {
+    return `${calc195Ml(effUl, n).toFixed(1)} mL`;
+  }
+  if ((r.wellsCount ?? 1) === 2) {
+    // Protocol draws cols 0-1 (samples 1..16) from first well, cols 2-3 (samples 17..32) from second well
+    const n1 = Math.min(16, n);
+    const n2 = Math.max(0, n - 16);
+    if (n2 === 0) {
+      return `1번칸 ${calc12WellMl(effUl, n1).toFixed(1)} mL`;
+    }
+    return `1번칸 ${calc12WellMl(effUl, n1).toFixed(1)} · 2번칸 ${calc12WellMl(effUl, n2).toFixed(1)} mL`;
+  }
+  return `${calc12WellMl(effUl, n).toFixed(1)} mL`;
 }
 
 export function describePipettePlan(sampleCount: number): string {
@@ -147,7 +177,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     // Row B
     { slot: 'B1', title: '비워두기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '비워서 올리기 (Waste)', kind: 'waste', badge: '폐액' },
-    { slot: 'B3', title: '80% EtOH 전용통 (195 mL)', sub: `정량 100% · ${calcMl(isDabead ? 1600 : 2000, sampleCount)} 채우기`, kind: 'reagent', badge: 'EtOH' },
+    { slot: 'B3', title: '80% EtOH 전용통 (195 mL)', sub: `정량 100% · ${calc195Ml(isDabead ? 1600 : 2000, sampleCount).toFixed(1)} mL 채우기 (데드볼륨 15 mL 포함)`, kind: 'reagent', badge: 'EtOH' },
     { slot: 'B4', title: 'Staging 1000 µL #2', sub: 'D2 소진 시 그리퍼 자동 교체 · 뚜껑 제거', kind: 'staging', badge: 'Staging' },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
@@ -224,24 +254,28 @@ export const DeckSetupGuide: React.FC<Props> = ({
       {isMiniprep && (
         <>
           <div className="deck-section-title" style={{ marginTop: 18 }}>
-            2. C3 12-Well 시약 리저버 & B3 EtOH 분주 가이드 ({sampleCount}샘플 기준 · 여유량 25% 포함)
+            2. C3 12-Well 시약 리저버 & B3 EtOH 분주 가이드 ({sampleCount}샘플 기준 · 데드볼륨 수학 검증 반영)
           </div>
           <div className="reservoir-grid">
             {reservoir.map((r) => {
               const isElutionWell = r.well.endsWith('A12') || (isDabead && r.well.endsWith('A10'));
               const effUl = isElutionWell ? actualElutionAdd : r.ulPerSample;
+              const isTwoWell = (r.wellsCount ?? 1) === 2;
+              const splitHint =
+                isTwoWell && sampleCount <= 16
+                  ? `${r.note ? `${r.note} · ` : ''}16개 이하는 첫 번째 칸만 채우면 됩니다`
+                  : r.note;
               const effNote = isElutionWell
                 ? twoStagePolish
                   ? `1차 ${actualElutionAdd} µL 용출 → 2차 자석 정제 후 정확히 ${estRecovery} µL 회수`
                   : `선택 용출량 ${actualElutionAdd} µL (회수 약 ${estRecovery} µL)`
-                : r.note;
+                : splitHint;
               return (
                 <div key={r.well} className="res-well-card" style={{ borderTopColor: r.color }}>
                   <div className="res-well-head">
                     <span className="res-well-pos">{r.well}</span>
                     <span className="res-well-vol">
-                      {calcMl(effUl, sampleCount, r.wellsCount ?? 1)}
-                      {(r.wellsCount ?? 1) > 1 ? ' / 칸' : ''}
+                      {formatReservoirFill(r, effUl, sampleCount)}
                     </span>
                   </div>
                   <div className="res-well-name">{r.reagent}</div>
