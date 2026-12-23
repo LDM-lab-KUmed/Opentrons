@@ -883,6 +883,12 @@ async fn trigger_run(
 
     let (protocol_filename, protocol_bytes, protocol_id, protocol_name, assay_type, commit_hash) = match protocol {
         Some(p) => {
+            if !is_safe_protocol_filename(&p.file_path) {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("안전하지 않은 프로토콜 파일명입니다: {}", p.file_path),
+                ));
+            }
             let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
             let bytes = std::fs::read(&full_path).map_err(|e| {
                 err_resp(
@@ -941,15 +947,16 @@ async fn trigger_run(
     };
 
     let assigned_sample_count = wells.iter().filter(|w| w.slot_type == "sample").count() as i32;
+    let max_samples = if assay_type == "miniprep" { 32 } else { 96 };
     let effective_sample_count = input
         .sample_count
-        .filter(|&n| n >= 1 && n <= 96)
-        .unwrap_or(assigned_sample_count.max(1));
+        .filter(|n| (1..=max_samples).contains(n))
+        .unwrap_or_else(|| assigned_sample_count.clamp(1, max_samples));
     let mut rt_params = json!({
         "batch_mode": batch.mode,
         "sample_count": effective_sample_count,
     });
-    if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
+    if let Some(elution_ul) = input.elution_volume_ul.filter(|v| (0..=100).contains(v)) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
     }
     if protocol_text.contains("wet_run_confirmed") {
@@ -1044,15 +1051,19 @@ async fn trigger_quick_run(
         return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
     }
 
-    if input.sample_count < 1 || input.sample_count > 96 {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
-    }
-
     if !matches!(
         input.assay_type.as_str(),
         "miniprep" | "pcr_purification" | "gel_purification" | "midiprep"
     ) {
         return Err(err_resp(StatusCode::BAD_REQUEST, "지원하지 않는 실험 종류입니다."));
+    }
+
+    let max_samples = if input.assay_type == "miniprep" { 32 } else { 96 };
+    if !(1..=max_samples).contains(&input.sample_count) {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            format!("샘플 수는 1~{} 사이여야 합니다.", max_samples),
+        ));
     }
 
     if active_run_count(&state).await > 0 {
@@ -1082,6 +1093,12 @@ async fn trigger_quick_run(
 
     let (protocol_filename, protocol_bytes, protocol_id, protocol_name, commit_hash) = match protocol {
         Some(p) => {
+            if !is_safe_protocol_filename(&p.file_path) {
+                return Err(err_resp(
+                    StatusCode::BAD_REQUEST,
+                    format!("안전하지 않은 프로토콜 파일명입니다: {}", p.file_path),
+                ));
+            }
             let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
             let bytes = std::fs::read(&full_path).map_err(|e| {
                 err_resp(
@@ -1130,7 +1147,7 @@ async fn trigger_quick_run(
         "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
         "sample_count": input.sample_count,
     });
-    if let Some(elution_ul) = input.elution_volume_ul.filter(|&v| v >= 0 && v <= 100) {
+    if let Some(elution_ul) = input.elution_volume_ul.filter(|v| (0..=100).contains(v)) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
     }
     if protocol_text.contains("wet_run_confirmed") {
@@ -1256,18 +1273,48 @@ async fn issue_run_action(
         .await
         .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
 
-    if input.action == "play" {
-        let _ = sqlx::query("UPDATE runs SET status = 'running' WHERE id = $1")
-            .bind(run.id)
-            .execute(&state.pool)
-            .await;
-        if let Some(bid) = run.batch_id {
-            let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
-                .bind(bid)
+    match input.action.as_str() {
+        "play" => {
+            let _ = sqlx::query("UPDATE runs SET status = 'running' WHERE id = $1")
+                .bind(run.id)
+                .execute(&state.pool)
+                .await;
+            if let Some(bid) = run.batch_id {
+                let _ = sqlx::query("UPDATE batches SET status = 'running' WHERE id = $1")
+                    .bind(bid)
+                    .execute(&state.pool)
+                    .await;
+            }
+        }
+        "pause" => {
+            let _ = sqlx::query("UPDATE runs SET status = 'paused' WHERE id = $1")
+                .bind(run.id)
                 .execute(&state.pool)
                 .await;
         }
+        "stop" => {
+            let _ = sqlx::query("UPDATE runs SET status = 'stopped', ended_at = NOW() WHERE id = $1")
+                .bind(run.id)
+                .execute(&state.pool)
+                .await;
+            if let Some(bid) = run.batch_id {
+                let _ = sqlx::query(
+                    "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
+                )
+                .bind(bid)
+                .execute(&state.pool)
+                .await;
+            }
+        }
+        _ => {}
     }
+
+    let next_status = match input.action.as_str() {
+        "play" => "running",
+        "pause" => "paused",
+        "stop" => "stopped",
+        _ => run.status.as_str(),
+    };
 
     let _ = sqlx::query(
         "INSERT INTO robot_logs (run_id, log_level, detail, raw_payload) VALUES ($1, 'info', $2, $3)",
@@ -1278,7 +1325,25 @@ async fn issue_run_action(
     .execute(&state.pool)
     .await;
 
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "run_status".to_string(),
+        batch_id: run.batch_id,
+        run_id: Some(run.id),
+        status: Some(next_status.to_string()),
+        message: Some(format!("작업 제어 명령 실행: {}", input.action)),
+        timestamp: Utc::now(),
+    });
+
     Ok(Json(json!({ "ok": true, "run_id": run.id, "action": input.action })))
+}
+
+fn is_safe_protocol_filename(name: &str) -> bool {
+    let trimmed = name.trim();
+    !trimmed.is_empty()
+        && !trimmed.contains("..")
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && trimmed.ends_with(".py")
 }
 
 async fn download_batch_csv(
@@ -1379,6 +1444,15 @@ async fn register_protocol(
     Json(input): Json<RegisterProtocolInput>,
 ) -> Result<(StatusCode, Json<Protocol>), (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
+    if input.name.trim().is_empty() {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "프로토콜 이름을 입력하세요."));
+    }
+    if !is_safe_protocol_filename(&input.file_path) {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "file_path는 상위 경로(..)나 슬래시 없는 .py 파일명이어야 합니다.",
+        ));
+    }
     if !matches!(input.batch_mode.as_str(), "MORNING_OV" | "AFTERNOON_FAST" | "ANY") {
         return Err(err_resp(
             StatusCode::BAD_REQUEST,
@@ -1469,7 +1543,7 @@ async fn get_protocol_file_content(
     State(state): State<AppState>,
     AxumPath(filename): AxumPath<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if filename.contains("..") || filename.contains('/') || filename.contains('\\') || !filename.ends_with(".py") {
+    if !is_safe_protocol_filename(&filename) {
         return Err(err_resp(StatusCode::BAD_REQUEST, "올바른 .py 파일명이 아닙니다."));
     }
     let full_path = Path::new(&state.config.protocols_dir).join(&filename);

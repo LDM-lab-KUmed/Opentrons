@@ -109,7 +109,7 @@ impl RobotClient {
 
     async fn wait_for_protocol_analysis(&self, protocol_id: &str) -> Result<(), String> {
         let url = format!("{}/protocols/{}/analyses", self.base_url, protocol_id);
-        for _ in 0..30 {
+        for _ in 0..90 {
             let resp = self
                 .http
                 .get(&url)
@@ -139,9 +139,9 @@ impl RobotClient {
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
         }
-        Err("timed out waiting for protocol analysis".to_string())
+        Err("timed out waiting for protocol analysis (45s)".to_string())
     }
 
     pub async fn upload_data_file(&self, filename: &str, csv_bytes: Vec<u8>) -> Result<String, String> {

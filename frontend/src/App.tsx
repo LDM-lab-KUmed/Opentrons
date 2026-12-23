@@ -395,6 +395,7 @@ export const App: React.FC = () => {
         .catch(() => {});
       refreshHistory();
     };
+    es.addEventListener('run_staged', onEvent);
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onEvent);
     es.addEventListener('robot_error', onRobotError);
