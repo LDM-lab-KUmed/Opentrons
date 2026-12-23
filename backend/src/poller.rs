@@ -134,8 +134,14 @@ pub fn spawn_background_poller(state: AppState) {
                     .to_string();
 
                 let mut latest_err_summary: Option<String> = run.error_summary.clone();
+                let mut all_errors: Vec<Value> = Vec::new();
+                if let Some(run_errs) = remote["data"]["errors"].as_array() {
+                    all_errors.extend(run_errs.iter().cloned());
+                }
                 if let Ok(cmd_errors) = state.robot.get_command_errors(&run.opentrons_run_id).await {
-                    for err_val in cmd_errors {
+                    all_errors.extend(cmd_errors);
+                }
+                for err_val in all_errors {
                         let err_id = err_val["id"].as_str().unwrap_or("");
                         let err_code = err_val["errorCode"].as_str().map(|s| s.to_string());
                         let err_type = err_val["errorType"].as_str().map(|s| s.to_string());
@@ -193,7 +199,6 @@ pub fn spawn_background_poller(state: AppState) {
                                 timestamp: Utc::now(),
                             });
                         }
-                    }
                 }
 
                 if new_status != run.status || latest_err_summary != run.error_summary {

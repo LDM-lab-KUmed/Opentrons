@@ -7,6 +7,7 @@ import {
   resolveGuideKitKey,
 } from './components/DeckSetupGuide';
 import { PlateMap96 } from './components/PlateMap96';
+import { RobotErrorCenter, VisualErrorCard } from './components/RobotErrorGuide';
 import type {
   AssayType,
   Batch,
@@ -248,6 +249,8 @@ export const App: React.FC = () => {
   // History & Protocol Registration tab state
   const [allBatches, setAllBatches] = useState<Batch[]>([]);
   const [logs, setLogs] = useState<RobotLog[]>([]);
+  const [liveRobotError, setLiveRobotError] = useState<RobotLog | null>(null);
+  const [dismissedErrorId, setDismissedErrorId] = useState<number | null>(null);
   const [logErrorCode, setLogErrorCode] = useState('');
   const [logLevel, setLogLevel] = useState('');
   const [protoName, setProtoName] = useState('');
@@ -379,9 +382,22 @@ export const App: React.FC = () => {
       refreshCore();
       if (selectedBatchId) refreshDetail(selectedBatchId);
     };
+    const onRobotError = () => {
+      onEvent();
+      api
+        .listLogs({ level: 'error' })
+        .then((errLogs) => {
+          if (errLogs.length > 0) {
+            setLiveRobotError(errLogs[0]);
+            setDismissedErrorId(null);
+          }
+        })
+        .catch(() => {});
+      if (tab === 'history') refreshHistory();
+    };
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onEvent);
-    es.addEventListener('robot_error', onEvent);
+    es.addEventListener('robot_error', onRobotError);
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);
     return () => es.close();
@@ -822,6 +838,31 @@ export const App: React.FC = () => {
               {activeRun.status === 'idle' ? '전송 취소' : '비상 중단'}
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Global Visual Robot Error Alert (with SVG diagram + step-by-step Korean guide) */}
+      {liveRobotError && liveRobotError.id !== dismissedErrorId && (
+        <div style={{ marginBottom: 14 }}>
+          <VisualErrorCard
+            errorCode={liveRobotError.error_code}
+            errorType={liveRobotError.error_type}
+            detail={liveRobotError.detail}
+            timestamp={liveRobotError.created_at}
+            runId={liveRobotError.run_id}
+            rawPayload={liveRobotError.raw_payload}
+            onDismiss={() => setDismissedErrorId(liveRobotError.id)}
+          />
+        </div>
+      )}
+      {!liveRobotError && activeRun?.error_summary && (
+        <div style={{ marginBottom: 14 }}>
+          <VisualErrorCard
+            errorCode={activeRun.error_summary.match(/\[([^\]]+)\]/)?.[1] ?? null}
+            errorType={activeRun.status}
+            detail={activeRun.error_summary}
+            runId={activeRun.id}
+          />
         </div>
       )}
 
@@ -2228,7 +2269,13 @@ export const App: React.FC = () => {
 
           <div className="card">
             <div className="card-header">
-              <h2>로봇 상세 로그 · 에러 검색</h2>
+              <h2>장비 에러 진단 · 해결 가이드 & 상세 로그</h2>
+            </div>
+
+            <RobotErrorCenter logs={logs} />
+
+            <div className="deck-section-title" style={{ marginTop: 22 }}>
+              전체 원시 로그 검색 (실행 상태 변경 + 에러 전체)
             </div>
             <div className="btn-row" style={{ marginBottom: 14 }}>
               <input
