@@ -522,7 +522,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     pc = res["A3"]
     pb_wells = [res["A4"], res["A5"]]
     bead_well = res["A6"]
-    we_wells = [res["A7"], res["A8"]]
+    we_wells = [res["A7"], res["A8"], res["A9"], res["A10"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
     elution_buf = res["A12"]
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
@@ -612,7 +612,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         f"[MagListo v27 | 1.7mL Tubes + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A2, A3, B1 EMPTY; "
         "(3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A8, A12), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A10, A12), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
     )
 
     # ======================== STEP 1: PM1 MULTI-DISPENSE + RESUSPENSION IN A1 1.7mL TUBES -> C2 DEEP-WELL ========================
@@ -800,7 +800,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         if 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2) < need_we:
             _replenish_d2_1000()
         held_we = dispense_above_all(
-            lambda col_idx: we_wells[min(1, col_idx // 2)],
+            lambda col_idx: we_wells[col_idx],
             WE_UL,
             lambda t: t[3],
             x_offset=we_x,

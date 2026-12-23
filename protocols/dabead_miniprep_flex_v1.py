@@ -463,7 +463,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     buf_p1 = res["A1"]
     buf_p2 = res["A2"]
-    buf_n3 = res["A3"]
+    buf_n3_wells = [res["A3"], res["A7"]]  # A3: samples 1-16, A7: samples 17-32 -> max 6.2 mL/well
     bind_wells = [res["A4"], res["A5"]]
     bead_well = res["A6"]
     elution_buf = res["A10"]
@@ -534,7 +534,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         f"[BioFACT DaBead v1 | 1.7mL Tubes + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A2, A3, B1 EMPTY; "
         "(3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A6, A10), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A7, A10), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
     )
 
     # Step 1: P1 Multi-Dispense + Resuspension in A1 1.7mL tubes -> C2 Deep-Well
@@ -592,12 +592,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # Step 3: N3 Neutralization (D1 @ 1000 rpm -> C1)
     if p.use_heater_shaker and hs is not None:
-        dispense_above_all(lambda _: buf_n3, N3_UL, lambda t: t[1])
+        dispense_above_all(lambda col_idx: buf_n3_wells[min(1, col_idx // 2)], N3_UL, lambda t: t[1])
         shake_plate(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead N3 neutralization shake on D1 -> C1")
     else:
-        for mode, crude, _, _, _ in targets:
+        for mode, crude, _, _, col_idx in targets:
             pick_1000(mode)
-            p8.aspirate(N3_UL, buf_n3.bottom(RES_ASPIRATE_MM))
+            p8.aspirate(N3_UL, buf_n3_wells[min(1, col_idx // 2)].bottom(RES_ASPIRATE_MM))
             p8.dispense(N3_UL, crude.top(-3))
             mix_well_p8(crude, 5, 350, GENTLE_ASPIRATE_RATE, GENTLE_DISPENSE_RATE, z_mm=2.0)
             drop_8ch()

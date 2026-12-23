@@ -72,6 +72,18 @@ function formatReservoirFill(r: ReservoirWellInfo, effUl: number, sampleCount: n
   if (r.well.startsWith('B3')) {
     return `${calc195Ml(effUl, n).toFixed(1)} mL`;
   }
+  if ((r.wellsCount ?? 1) === 4) {
+    // 1 well per 8 samples (A7: 1-8, A8: 9-16, A9: 17-24, A10: 25-32) -> max 7.1 mL/well, zero overflow!
+    const labels = ['A7', 'A8', 'A9', 'A10'];
+    const parts: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const cnt = Math.min(8, Math.max(0, n - i * 8));
+      if (cnt > 0) {
+        parts.push(`${labels[i]} ${calc12WellMl(effUl, cnt).toFixed(1)}`);
+      }
+    }
+    return `${parts.join(' · ')} mL`;
+  }
   if ((r.wellsCount ?? 1) === 2) {
     // Protocol draws cols 0-1 (samples 1..16) from first well, cols 2-3 (samples 17..32) from second well
     const n1 = Math.min(16, n);
@@ -112,14 +124,14 @@ const MAGLISTO_RESERVOIR: ReservoirWellInfo[] = [
   { well: 'C3:A4–A5', reagent: 'PB (결합)', ulPerSample: 600, wellsCount: 2, color: '#f59e0b', note: '카오트로픽 염 · 장갑 착용' },
   { well: 'C3:A6', reagent: 'NanoBeads', ulPerSample: 50, color: '#78716c', note: '200 µL 정밀 팁 · 볼텍스 현탁' },
   { well: 'B3 (전용통)', reagent: '80% EtOH (195 mL통)', ulPerSample: 2000, color: '#10b981', note: '감량 없이 정량 2 mL/샘플 · 직전 분주' },
-  { well: 'C3:A7–A8', reagent: 'WE 세척액', ulPerSample: 700, wellsCount: 2, color: '#06b6d4' },
+  { well: 'C3:A7–A10', reagent: 'WE 세척액 (8개당 1칸)', ulPerSample: 700, wellsCount: 4, color: '#06b6d4', note: '넘침 방지 4칸 분할 (최대 7.1 mL/칸 · 필요한 칸만 채우기)' },
   { well: 'C3:A12', reagent: 'DW / EA (용출)', ulPerSample: 30, color: '#ec4899', note: '200 µL 정밀 팁 사용' },
 ];
 
 const DABEAD_RESERVOIR: ReservoirWellInfo[] = [
   { well: 'C3:A1', reagent: 'Buffer P1 (+RNase A)', ulPerSample: 200, color: '#38bdf8', note: '4°C 보관' },
   { well: 'C3:A2', reagent: 'Buffer P2 (Lysis)', ulPerSample: 200, color: '#818cf8', note: '침전 시 56°C 가온' },
-  { well: 'C3:A3', reagent: 'Buffer N3/P3', ulPerSample: 300, color: '#a78bfa' },
+  { well: 'C3:A3, A7', reagent: 'Buffer N3/P3 (16개당 1칸)', ulPerSample: 300, wellsCount: 2, color: '#a78bfa', note: '1~16번 A3, 17~32번 A7 (최대 6.2 mL/칸)' },
   { well: 'C3:A4–A5', reagent: 'Binding Buffer', ulPerSample: 400, wellsCount: 2, color: '#f59e0b' },
   { well: 'C3:A6', reagent: 'DaBead 비드', ulPerSample: 30, color: '#78716c', note: '200 µL 정밀 팁 · 볼텍스 현탁' },
   { well: 'B3 (전용통)', reagent: '80% EtOH (195 mL통)', ulPerSample: 1600, color: '#10b981', note: '감량 없이 정량 1.6 mL/샘플 · 직전 분주' },
@@ -182,7 +194,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 자동 이송`, kind: 'plate', badge: '작업용' },
-    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A6, A10)' : 'MagListo 시약 (A1~A8, A12)', kind: 'reagent', badge: '시약' },
+    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A1~A10, A12)', kind: 'reagent', badge: '시약' },
     { slot: 'C4', title: '빈 96웰 PCR 플레이트', sub: '15/30 µL 2차 자석 정제용 (최종 DNA는 A1 1.7 mL 튜브)', kind: 'plate', badge: '2차정제' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm · 위 비움)', kind: 'module', badge: '모듈' },
