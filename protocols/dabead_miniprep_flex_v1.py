@@ -50,11 +50,11 @@ N3_UL = 300
 CLEAR_TRANSFER_UL = 600
 BIND_BUFFER_UL = 400
 DABEAD_UL = 30
-BIND_DISCARD_UL = 980
+BIND_DISCARD_UL = 1030
 ETOH_SPLIT_UL = 400
 ETOH_AIR_GAP_UL = 20
 ETOH_DISCARD_UL = 820
-RESIDUAL_REMOVE_UL = 25
+RESIDUAL_REMOVE_UL = 80
 
 BULK_ASPIRATE_RATE = 220
 BULK_DISPENSE_RATE = 320
@@ -70,11 +70,11 @@ LOW_VOL_DISPENSE_RATE = 40
 RES_ASPIRATE_MM = 0.8
 TUBE_ASPIRATE_MM = 1.0
 TUBE_FINAL_ASPIRATE_MM = 0.5
-BULK_WASTE_HEIGHT_MM = 3.5
+BULK_WASTE_HEIGHT_MM = 1.8
 CLEAR_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
 POLISH_FINAL_HEIGHT_MM = 0.5
-ELUTION_NONCONTACT_MM = 4.0
+ELUTION_NONCONTACT_MM = 8.0
 
 LYSIS_SHAKE_SEC = 30
 BIND_SHAKE_RPM = 1000
@@ -666,12 +666,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     )
     mount_200_on_d2(False)
 
-    # Pre-reserve enough untouched columns on D2 for ALL + PARTIAL across Steps 5-7 so parked tips never move!
-    need_cols = (full_cols + 2) + (3 if rem_samples > 0 else 0)
-    free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
-    if free_d2_cols < need_cols:
-        _replenish_d2_1000()
-
     if p.use_heater_shaker and hs is not None:
         shake_plate(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DaBead DNA binding shake on D1 (1000 rpm) -> C1")
     else:
@@ -682,6 +676,15 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
 
     protocol.delay(minutes=BIND_MAG_MIN, msg="DaBead DNA binding collection on C1")
+
+    # Pre-reserve exact untouched columns on D2 AFTER Step 5 mixing so parked waste tips NEVER move (HS=True & HS=False)!
+    all_post_bind = (full_cols + 1) if full_cols > 0 else 0
+    partial_post_bind = 3 if rem_samples > 0 else 0
+    need_cols = all_post_bind + partial_post_bind
+    free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
+    if free_d2_cols < need_cols:
+        _replenish_d2_1000()
+
     parked_waste: dict[int, protocol_api.Well] = {}
     for i, (mode, _, clean, _, _) in enumerate(targets):
         pick_1000(mode)

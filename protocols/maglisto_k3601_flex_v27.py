@@ -65,13 +65,13 @@ FIRST_CLEAR_UL = 550
 SECOND_CLEAR_UL = 500
 PB_UL = 600
 NANO_BEAD_UL = 50
-BIND_DISCARD_UL = 1100
+BIND_DISCARD_UL = 1150
 ETOH_SPLIT_UL = 500
 ETOH_AIR_GAP_UL = 20
-ETOH_DISCARD_UL = 980
+ETOH_DISCARD_UL = 1000
 WE_UL = 700
 WE_DISCARD_UL = 720
-WE_RESIDUAL_UL = 25
+WE_RESIDUAL_UL = 80
 
 # Flow Rates (uL/s)
 BULK_ASPIRATE_RATE = 220
@@ -90,11 +90,11 @@ WE_WALL_DISPENSE_RATE = 65
 RES_ASPIRATE_MM = 0.8
 TUBE_ASPIRATE_MM = 1.0
 TUBE_FINAL_ASPIRATE_MM = 0.5
-BULK_WASTE_HEIGHT_MM = 3.5
+BULK_WASTE_HEIGHT_MM = 1.8
 CLEAR_ASPIRATE_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
 POLISH_FINAL_HEIGHT_MM = 0.5
-ELUTION_NONCONTACT_MM = 4.0
+ELUTION_NONCONTACT_MM = 8.0
 
 # Timings & D1 Heater-Shaker Speeds (capped at 1000 rpm for zero splash)
 LYSIS_SHAKE_SEC = 30
@@ -766,14 +766,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     )
     mount_200_on_d2(False)
 
-    # Pre-reserve exact untouched columns on D2 for Steps 5d-8 so parked waste tips never move!
-    all_post_pb = (full_cols + (1 if p.skip_we_wash else 2)) if full_cols > 0 else 0
-    partial_post_pb = (3 if p.skip_we_wash else 4) if rem_samples > 0 else 0
-    need_cols = all_post_pb + partial_post_pb
-    free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
-    if free_d2_cols < need_cols:
-        _replenish_d2_1000()
-
     if p.use_heater_shaker and hs is not None:
         shake_plate(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DNA + NanoBeads splash-free shake on D1 (1000 rpm) -> C1")
     else:
@@ -784,6 +776,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
 
     protocol.delay(minutes=BIND_MAG_MIN, msg="DNA binding bead collection on C1")
+
+    # Pre-reserve exact untouched columns on D2 AFTER Step 5 mixing so parked waste tips NEVER move (HS=True & HS=False)!
+    all_post_pb = (full_cols + (1 if p.skip_we_wash else 2)) if full_cols > 0 else 0
+    partial_post_pb = (3 if p.skip_we_wash else 4) if rem_samples > 0 else 0
+    need_cols = all_post_pb + partial_post_pb
+    free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
+    if free_d2_cols < need_cols:
+        _replenish_d2_1000()
 
     parked_waste: dict[int, protocol_api.Well] = {}
     for i, (mode, _, _, clean, _, _) in enumerate(targets):
