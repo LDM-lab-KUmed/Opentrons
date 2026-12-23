@@ -217,10 +217,25 @@ export const App: React.FC = () => {
   const [qrElutionUl, setQrElutionUl] = useState<number>(30);
   const [qrChecklist, setQrChecklist] = useState<Record<string, boolean>>({});
 
-  // Deck & Protocol Guide tab + inline pre-run preview toggles
+  // Deck & Protocol Guide tab + inline pre-run preview toggles (updated only when user clicks Apply button)
   const [guideKit, setGuideKit] = useState<GuideKitKey>('maglisto');
   const [guideSamples, setGuideSamples] = useState<number>(4);
   const [guideElution, setGuideElution] = useState<number>(30);
+  const [appliedGuide, setAppliedGuide] = useState<{
+    kitKey: GuideKitKey;
+    sampleCount: number;
+    elutionUl: number;
+  }>({ kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
+  const [appliedBatchGuide, setAppliedBatchGuide] = useState<{
+    kitKey: GuideKitKey;
+    sampleCount: number;
+    elutionUl: number;
+  }>({ kitKey: 'maglisto', sampleCount: 8, elutionUl: 30 });
+  const [appliedQrGuide, setAppliedQrGuide] = useState<{
+    kitKey: GuideKitKey;
+    sampleCount: number;
+    elutionUl: number;
+  }>({ kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
   const [showBatchDeckGuide, setShowBatchDeckGuide] = useState<boolean>(true);
   const [showQuickDeckGuide, setShowQuickDeckGuide] = useState<boolean>(true);
 
@@ -1285,19 +1300,9 @@ export const App: React.FC = () => {
                 </div>
                 {showBatchDeckGuide && (
                   <DeckSetupGuide
-                    kitKey={resolveGuideKitKey(
-                      'miniprep',
-                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.file_path,
-                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.name,
-                    )}
-                    sampleCount={runSampleCount}
-                    elutionVolumeUl={
-                      runElutionUl > 0
-                        ? runElutionUl
-                        : detail.batch.mode === 'MORNING_OV'
-                          ? 30
-                          : 15
-                    }
+                    kitKey={appliedBatchGuide.kitKey}
+                    sampleCount={appliedBatchGuide.sampleCount}
+                    elutionVolumeUl={appliedBatchGuide.elutionUl}
                   />
                 )}
               </div>
@@ -1407,6 +1412,44 @@ export const App: React.FC = () => {
                           />
                         </div>
                       </div>
+
+                      {(() => {
+                        const draftKit = resolveGuideKitKey(
+                          'miniprep',
+                          miniprepProtocols.find((p) => p.id === batchProtocolId)?.file_path,
+                          miniprepProtocols.find((p) => p.id === batchProtocolId)?.name,
+                        );
+                        const draftElu =
+                          runElutionUl > 0
+                            ? runElutionUl
+                            : detail.batch.mode === 'MORNING_OV'
+                              ? 30
+                              : 15;
+                        const isDirty =
+                          appliedBatchGuide.kitKey !== draftKit ||
+                          appliedBatchGuide.sampleCount !== runSampleCount ||
+                          appliedBatchGuide.elutionUl !== draftElu;
+                        return (
+                          <div className="btn-row" style={{ marginTop: 12 }}>
+                            <button
+                              type="button"
+                              className={`btn ${isDirty ? 'primary' : ''}`}
+                              onClick={() => {
+                                setAppliedBatchGuide({
+                                  kitKey: draftKit,
+                                  sampleCount: runSampleCount,
+                                  elutionUl: draftElu,
+                                });
+                                setShowBatchDeckGuide(true);
+                              }}
+                            >
+                              {isDirty
+                                ? `덱 구성 · 시약량 업데이트 (${runSampleCount}개 · ${draftElu} µL)`
+                                : `덱 구성 반영됨 (${appliedBatchGuide.sampleCount}개 · ${appliedBatchGuide.elutionUl} µL)`}
+                            </button>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="form-row">
@@ -1600,13 +1643,9 @@ export const App: React.FC = () => {
             </div>
             {showQuickDeckGuide && (
               <DeckSetupGuide
-                kitKey={resolveGuideKitKey(
-                  qrAssay,
-                  qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.file_path,
-                  qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.name,
-                )}
-                sampleCount={qrSampleCount}
-                elutionVolumeUl={qrElutionUl}
+                kitKey={appliedQrGuide.kitKey}
+                sampleCount={appliedQrGuide.sampleCount}
+                elutionVolumeUl={appliedQrGuide.elutionUl}
               />
             )}
           </div>
@@ -1696,6 +1735,38 @@ export const App: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  {(() => {
+                    const draftKit = resolveGuideKitKey(
+                      qrAssay,
+                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.file_path,
+                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.name,
+                    );
+                    const isDirty =
+                      appliedQrGuide.kitKey !== draftKit ||
+                      appliedQrGuide.sampleCount !== qrSampleCount ||
+                      appliedQrGuide.elutionUl !== qrElutionUl;
+                    return (
+                      <div className="btn-row" style={{ marginTop: 12 }}>
+                        <button
+                          type="button"
+                          className={`btn ${isDirty ? 'primary' : ''}`}
+                          onClick={() => {
+                            setAppliedQrGuide({
+                              kitKey: draftKit,
+                              sampleCount: qrSampleCount,
+                              elutionUl: qrElutionUl,
+                            });
+                            setShowQuickDeckGuide(true);
+                          }}
+                        >
+                          {isDirty
+                            ? `덱 구성 · 시약량 업데이트 (${qrSampleCount}개 · ${qrElutionUl} µL)`
+                            : `덱 구성 반영됨 (${appliedQrGuide.sampleCount}개 · ${appliedQrGuide.elutionUl} µL)`}
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="form-row">
@@ -1877,15 +1948,39 @@ export const App: React.FC = () => {
                       {v} µL
                     </button>
                   ))}
+                  {(() => {
+                    const isDirty =
+                      appliedGuide.kitKey !== guideKit ||
+                      appliedGuide.sampleCount !== guideSamples ||
+                      appliedGuide.elutionUl !== guideElution;
+                    return (
+                      <button
+                        type="button"
+                        className={`btn ${isDirty ? 'primary' : ''}`}
+                        style={{ marginLeft: 8 }}
+                        onClick={() =>
+                          setAppliedGuide({
+                            kitKey: guideKit,
+                            sampleCount: guideSamples,
+                            elutionUl: guideElution,
+                          })
+                        }
+                      >
+                        {isDirty
+                          ? `덱 구성 · 시약량 업데이트 (${guideSamples}개 · ${guideElution} µL)`
+                          : `반영됨 (${appliedGuide.sampleCount}개 · ${appliedGuide.elutionUl} µL)`}
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
           </div>
 
           <DeckSetupGuide
-            kitKey={guideKit}
-            sampleCount={guideSamples}
-            elutionVolumeUl={guideElution}
+            kitKey={appliedGuide.kitKey}
+            sampleCount={appliedGuide.sampleCount}
+            elutionVolumeUl={appliedGuide.elutionUl}
           />
         </div>
       )}
