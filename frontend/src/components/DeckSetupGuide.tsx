@@ -57,8 +57,10 @@ function calcMl(ulPerSample: number, sampleCount: number, wellsCount = 1): strin
 export function describePipettePlan(sampleCount: number): string {
   const fullCols = Math.floor(sampleCount / 8);
   const rem = sampleCount % 8;
+  if (fullCols === 0 && rem === 1) return '우측 8채널 단일 노즐 (1팁 · 팁 낭비 0)';
   if (fullCols === 0) return `우측 8채널 부분 노즐 (${rem}팁 1회 병렬 · 팁 낭비 0)`;
   if (rem === 0) return `우측 8채널 풀 컬럼 (${fullCols}열 · 최고 속도)`;
+  if (rem === 1) return `8채널 풀 컬럼 ${fullCols}열 + 단일 노즐 1팁`;
   return `8채널 풀 컬럼 ${fullCols}열 + 부분 노즐 ${rem}팁 병렬`;
 }
 
@@ -68,7 +70,8 @@ export function describeSampleWells(sampleCount: number): string {
   const rem = sampleCount % 8;
   const parts: string[] = [];
   if (fullCols > 0) parts.push(fullCols === 1 ? '1열 A~H' : `1~${fullCols}열 A~H`);
-  if (rem > 0) parts.push(`${fullCols + 1}열 A~${'ABCDEFGH'[rem - 1]}`);
+  if (rem === 1) parts.push(`${fullCols + 1}열 A`);
+  else if (rem > 1) parts.push(`${fullCols + 1}열 A~${'ABCDEFGH'[rem - 1]}`);
   return parts.join(' + ');
 }
 

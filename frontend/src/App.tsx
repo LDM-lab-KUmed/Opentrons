@@ -23,8 +23,8 @@ import type {
 type TopTab = 'reservation' | 'quickrun' | 'guide' | 'history';
 type ReservationSubTab = 'apply' | 'operate';
 
-const QUICK_COUNTS = [2, 4, 6, 8, 10, 12, 14, 16];
-const RUN_PRESETS = [2, 4, 6, 8, 10, 12, 14, 16, 24, 32];
+const QUICK_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16];
+const ALL_SAMPLE_COUNTS = Array.from({ length: 32 }, (_, i) => i + 1);
 
 const ASSAY_META: Array<{
   key: AssayType;
@@ -1336,16 +1336,16 @@ export const App: React.FC = () => {
                       </div>
 
                       <div className="form-row">
-                        <label>실행 샘플 수 (배정됨: {detail.batch.total_samples}개)</label>
-                        <div className="quick-counts">
-                          {RUN_PRESETS.map((n) => (
+                        <label>실행 샘플 수 · 1~32개 전체 선택 (배정됨: {detail.batch.total_samples}개)</label>
+                        <div className="sample-count-grid">
+                          {ALL_SAMPLE_COUNTS.map((n) => (
                             <button
                               key={n}
                               type="button"
                               className={`chip-btn ${runSampleCount === n ? 'active' : ''}`}
                               onClick={() => setRunSampleCount(n)}
                             >
-                              {n}개
+                              {n}
                             </button>
                           ))}
                         </div>
@@ -1360,11 +1360,11 @@ export const App: React.FC = () => {
                           <input
                             type="number"
                             min={1}
-                            max={96}
+                            max={32}
                             value={runSampleCount}
                             onChange={(e) =>
                               setRunSampleCount(
-                                Math.max(1, Math.min(96, Number(e.target.value) || 1)),
+                                Math.max(1, Math.min(32, Number(e.target.value) || 1)),
                               )
                             }
                             style={{ width: 84, textAlign: 'center', fontWeight: 800 }}
@@ -1372,7 +1372,7 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             className="counter-btn"
-                            onClick={() => setRunSampleCount((c) => Math.min(96, c + 1))}
+                            onClick={() => setRunSampleCount((c) => Math.min(32, c + 1))}
                           >
                             +
                           </button>
@@ -1627,16 +1627,16 @@ export const App: React.FC = () => {
               <div>
                 <div className="run-config-box">
                   <div className="form-row">
-                    <label>샘플 개수 (1~32개 · 96웰 세로 컬럼 기준)</label>
-                    <div className="quick-counts">
-                      {RUN_PRESETS.map((n) => (
+                    <label>샘플 개수 (1~32개 전체 선택 · 8개=1열 기준)</label>
+                    <div className="sample-count-grid">
+                      {ALL_SAMPLE_COUNTS.map((n) => (
                         <button
                           key={n}
                           type="button"
                           className={`chip-btn ${qrSampleCount === n ? 'active' : ''}`}
                           onClick={() => setQrSampleCount(n)}
                         >
-                          {n}개
+                          {n}
                         </button>
                       ))}
                     </div>
@@ -1651,17 +1651,17 @@ export const App: React.FC = () => {
                       <input
                         type="number"
                         min={1}
-                        max={96}
+                        max={32}
                         value={qrSampleCount}
                         onChange={(e) =>
-                          setQrSampleCount(Math.max(1, Math.min(96, Number(e.target.value) || 1)))
+                          setQrSampleCount(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
                         }
                         style={{ width: 84, textAlign: 'center', fontWeight: 800 }}
                       />
                       <button
                         type="button"
                         className="counter-btn"
-                        onClick={() => setQrSampleCount((c) => Math.min(96, c + 1))}
+                        onClick={() => setQrSampleCount((c) => Math.min(32, c + 1))}
                       >
                         +
                       </button>
@@ -1847,29 +1847,37 @@ export const App: React.FC = () => {
                 </div>
               </div>
 
-              <div className="btn-row">
-                <strong style={{ fontSize: 13 }}>샘플 수:</strong>
-                {RUN_PRESETS.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    className={`chip-btn ${guideSamples === n ? 'active' : ''}`}
-                    onClick={() => setGuideSamples(n)}
-                  >
-                    {n}개
-                  </button>
-                ))}
-                <strong style={{ fontSize: 13, marginLeft: 8 }}>용출:</strong>
-                {[15, 30, 50, 100].map((v) => (
-                  <button
-                    key={v}
-                    type="button"
-                    className={`chip-btn ${guideElution === v ? 'active' : ''}`}
-                    onClick={() => setGuideElution(v)}
-                  >
-                    {v} µL
-                  </button>
-                ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 13, display: 'block', marginBottom: 6 }}>
+                    샘플 수 (1~32개 전체 선택 · {guideSamples}개 선택됨)
+                  </strong>
+                  <div className="sample-count-grid" style={{ marginBottom: 0 }}>
+                    {ALL_SAMPLE_COUNTS.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`chip-btn ${guideSamples === n ? 'active' : ''}`}
+                        onClick={() => setGuideSamples(n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="btn-row">
+                  <strong style={{ fontSize: 13 }}>용출:</strong>
+                  {[15, 30, 50, 100].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      className={`chip-btn ${guideElution === v ? 'active' : ''}`}
+                      onClick={() => setGuideElution(v)}
+                    >
+                      {v} µL
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>

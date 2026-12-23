@@ -34,11 +34,11 @@ from opentrons.types import Point
 
 requirements = {"robotType": "Flex", "apiLevel": "2.22"}
 metadata = {
-    "protocolName": "BIONEER MagListo K-3601 Flex v27 | 1.7mL + 200uL Precision + D1 HS (2-32)",
+    "protocolName": "BIONEER MagListo K-3601 Flex v27 | 1.7mL + 200uL Precision + D1 HS (1-32)",
     "author": "LDM LAB",
     "description": (
-        "1.7mL pellet resuspension (Left 1ch) + fast 8ch ALL/PARTIAL_COLUMN (Right 8ch) with 200uL precision tips, "
-        "dedicated B3 80% EtOH reservoir, and D1 Heater-Shaker @ 1000 rpm."
+        "1.7mL pellet resuspension (Left 1ch) + fast 8ch ALL/PARTIAL_COLUMN/SINGLE (Right 8ch, 1-32 samples) "
+        "with 200uL precision tips, dedicated B3 80% EtOH reservoir, and D1 Heater-Shaker @ 1000 rpm."
     ),
 }
 
@@ -320,6 +320,11 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p8.drop_tip(trash)
         if mode == "ALL":
             p8.configure_nozzle_layout(style=protocol_api.ALL)
+        elif rem_samples == 1:
+            p8.configure_nozzle_layout(
+                style=protocol_api.SINGLE,
+                start="H1",
+            )
         else:
             end_nozzle, _ = PARTIAL_NOZZLE_MAP[rem_samples]
             p8.configure_nozzle_layout(
