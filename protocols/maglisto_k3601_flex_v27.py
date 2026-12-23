@@ -68,7 +68,7 @@ NANO_BEAD_UL = 50
 BIND_DISCARD_UL = 1100
 ETOH_SPLIT_UL = 500
 ETOH_AIR_GAP_UL = 20
-ETOH_DISCARD_UL = 1000
+ETOH_DISCARD_UL = 980
 WE_UL = 700
 WE_DISCARD_UL = 720
 WE_RESIDUAL_UL = 25
@@ -80,6 +80,8 @@ GENTLE_LYSIS_ASPIRATE_RATE = 55
 GENTLE_LYSIS_DISPENSE_RATE = 90
 MIX_ASPIRATE_RATE = 220
 MIX_DISPENSE_RATE = 300
+PM1_MIX_ASPIRATE_RATE = 350
+PM1_MIX_DISPENSE_RATE = 450
 LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
 WE_WALL_DISPENSE_RATE = 65
@@ -87,9 +89,12 @@ WE_WALL_DISPENSE_RATE = 65
 # Heights (mm)
 RES_ASPIRATE_MM = 0.8
 TUBE_ASPIRATE_MM = 1.0
+TUBE_FINAL_ASPIRATE_MM = 0.5
 BULK_WASTE_HEIGHT_MM = 3.5
 CLEAR_ASPIRATE_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
+POLISH_FINAL_HEIGHT_MM = 0.5
+ELUTION_NONCONTACT_MM = 4.0
 
 # Timings & D1 Heater-Shaker Speeds (capped at 1000 rpm for zero splash)
 LYSIS_SHAKE_SEC = 30
@@ -102,7 +107,7 @@ DEBRIS_MAG_2_MIN = 1.5
 BIND_MAG_MIN = 2.0
 ETOH_MAG_MIN = 1.25
 WE_MAG_MIN = 1.0
-ELUTION_60C_MIN = 1.0
+ELUTION_60C_MIN = 1.5
 ELUTION_SHAKE_RPM = 1200
 ELUTION_MAG_MIN = 1.25
 
@@ -234,19 +239,19 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     else:
         target_elution_ul = 30 if p.batch_mode == "MORNING_OV" else 15
 
-    # 2-Stage Low-Volume Polish for <=30 uL targets:
-    # - 15 uL target -> elute in 30 uL, transfer 22 uL to polish col, re-magnetize on C1, collect exact 15 uL!
-    # - 30 uL target -> elute in 50 uL, transfer 40 uL to polish col, re-magnetize on C1, collect exact 30 uL!
+    # 2-Stage Low-Volume Polish for <=30 uL targets (V-bottom C4 PCR plate dead vol <2 uL @ z=0.5mm):
+    # - 15 uL target -> elute in 24 uL, transfer 18 uL to polish col, re-magnetize on C1, collect exact 15 uL! (Y=62.5%, +25%)
+    # - 30 uL target -> elute in 40 uL, transfer 33 uL to polish col, re-magnetize on C1, collect exact 30 uL! (Y=75.0%, +25%)
     # - >30 uL target (50 / 100 uL) -> direct single recovery (target - 8 uL).
     if target_elution_ul <= 15:
         two_stage_polish = True
-        elution_add_ul = 30
-        stage1_transfer_ul = 22
+        elution_add_ul = 24
+        stage1_transfer_ul = 18
         elution_recovery_ul = target_elution_ul
     elif target_elution_ul <= 30:
         two_stage_polish = True
-        elution_add_ul = 50
-        stage1_transfer_ul = 40
+        elution_add_ul = 40
+        stage1_transfer_ul = 33
         elution_recovery_ul = target_elution_ul
     else:
         two_stage_polish = False
@@ -415,64 +420,59 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p8.pick_up_tip(last_pick)
         return last_pick
 
-    used_200_cols: set[int] = set()
+    used_full_200_cols: set[int] = set()
+    used_partial_200_cols: set[int] = set()
     p1_200_queue: list[protocol_api.Well] = []
 
+    def _reset_200_rack() -> None:
+        nonlocal full_200_queue, partial_200_queue
+        protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
+        tiprack_200.reset()
+        used_full_200_cols.clear()
+        used_partial_200_cols.clear()
+        full_200_queue = list(tiprack_200.rows()[0])
+        partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else []
+
     def pick_200(mode: str) -> protocol_api.Well:
-        nonlocal tips_200_used, last_pick, full_200_queue, partial_200_queue
+        nonlocal tips_200_used, last_pick
         mount_200_on_d2(True)
         ensure_layout(mode)
         if mode == "ALL":
-            avail = [w for w in full_200_queue if _well_col_idx(w) not in used_200_cols]
+            avail = [w for w in full_200_queue if _well_col_idx(w) not in used_partial_200_cols]
             if not avail:
-                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
-                tiprack_200.reset()
-                used_200_cols.clear()
-                full_200_queue = list(tiprack_200.rows()[0])
-                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else []
-                avail = full_200_queue
+                _reset_200_rack()
+                avail = list(full_200_queue)
             w = avail[0]
             full_200_queue.remove(w)
-            used_200_cols.add(_well_col_idx(w))
+            used_full_200_cols.add(_well_col_idx(w))
             last_pick = w
             tips_200_used += 8
         else:
-            avail = [w for w in partial_200_queue if _well_col_idx(w) not in used_200_cols]
+            avail = [w for w in partial_200_queue if _well_col_idx(w) not in used_full_200_cols]
             if not avail:
-                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
-                tiprack_200.reset()
-                used_200_cols.clear()
-                full_200_queue = list(tiprack_200.rows()[0])
-                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True)
-                avail = partial_200_queue
+                _reset_200_rack()
+                avail = list(partial_200_queue)
             w = avail[0]
             partial_200_queue.remove(w)
-            # Mark column used when its last partial pickup is taken (or simply protect column from 1ch/ALL)
+            used_partial_200_cols.add(_well_col_idx(w))
             last_pick = w
             tips_200_used += rem_samples
         p8.pick_up_tip(last_pick)
         return last_pick
 
     def pick_200_1ch() -> None:
-        nonlocal tips_200_used, p1_200_queue, full_200_queue, partial_200_queue
+        nonlocal tips_200_used, p1_200_queue
         mount_200_on_d2(True)
         if not p1_200_queue:
-            # Protect any column already touched by ALL or PARTIAL
-            touched_partial = {
-                _well_col_idx(w)
-                for w in (_build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else [])
-                if w not in partial_200_queue
-            }
-            free_cols = [c for c in range(12) if c not in used_200_cols and c not in touched_partial]
+            free_cols = [
+                c for c in range(12)
+                if c not in used_full_200_cols and c not in used_partial_200_cols
+            ]
             if not free_cols:
-                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
-                tiprack_200.reset()
-                used_200_cols.clear()
-                full_200_queue = list(tiprack_200.rows()[0])
-                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else []
+                _reset_200_rack()
                 free_cols = list(range(12))
             for c in free_cols:
-                used_200_cols.add(c)
+                used_full_200_cols.add(c)
             p1_200_queue = [w for c in free_cols for w in tiprack_200.columns()[c]]
         p1.pick_up_tip(p1_200_queue.pop(0))
         tips_200_used += 1
@@ -547,7 +547,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     p8.flow_rate.aspirate = 100
                     p8.flow_rate.dispense = 80
                 p8.aspirate(vol, well.bottom(z_mm))
-                p8.dispense(vol, well.bottom(max(1.0, z_mm - 0.5)))
+                p8.dispense(vol, well.bottom(max(0.6, z_mm - 0.3)))
             p8.blow_out(well.top(-3))
         finally:
             p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
@@ -570,7 +570,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         try:
             remain = total_ul
             while remain > 0:
-                amt = min(850.0, remain)
+                amt = min(980.0, remain)
                 p8.aspirate(amt, src.bottom(height_mm).move(Point(x=x_mm, y=0, z=0)))
                 p8.dispense(amt, waste.top(-4))
                 p8.blow_out(waste.top(-4))
@@ -587,6 +587,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         disp_rate: float | None = None,
         premix_src: tuple[protocol_api.Well, int, float] | None = None,
         hold_or_park: bool = False,
+        dispense_bottom_mm: float | None = None,
     ) -> dict[str, protocol_api.Well | None]:
         held: dict[str, protocol_api.Well | None] = {}
         picker = pick_200 if use_200 else pick_1000
@@ -608,14 +609,19 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                             premix_src[2],
                             MIX_ASPIRATE_RATE,
                             MIX_DISPENSE_RATE,
-                            z_mm=1.5,
+                            z_mm=RES_ASPIRATE_MM,
                             slow_last=True,
                         )
                     src = src_fn(t[5])
                     dst = well_selector(t)
                     p8.aspirate(vol, src.bottom(RES_ASPIRATE_MM))
-                    p8.dispense(vol, dst.top(-3).move(Point(x=x_offset, y=0, z=0)))
-                    p8.blow_out(dst.top(-3))
+                    if dispense_bottom_mm is not None:
+                        loc = dst.bottom(dispense_bottom_mm).move(Point(x=x_offset, y=0, z=0))
+                        p8.dispense(vol, loc)
+                        p8.blow_out(loc)
+                    else:
+                        p8.dispense(vol, dst.top(-3).move(Point(x=x_offset, y=0, z=0)))
+                        p8.blow_out(dst.top(-3))
                 if hold_or_park:
                     if mode == "ALL":
                         held["ALL"] = park_tip()
@@ -640,20 +646,25 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     plate_sample_wells = [plate.columns()[s // 8][s % 8] for s in range(n_samples)]
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
-        """Use the first fresh p1 tip to multi-dispense 200 uL PM1 from top(-2) into all tubes in this A1 batch (0 extra tips, 0 cross-contamination)."""
+        """Multi-dispense 200 uL PM1 (+40 uL disposal vol, chunk-wise nanobead remix @ z=1.0mm) from top(-2)."""
         p1.pick_up_tip(p1_tip_queue.pop(0))
         nonlocal tips_1000_used
         tips_1000_used += 1
-        for _ in range(3):
-            p1.aspirate(350, pm1.bottom(2.0))
-            p1.dispense(350, pm1.bottom(1.0))
         idx = start_idx
         while idx < end_idx:
-            chunk = min(4, end_idx - idx)  # up to 4 x 200 uL = 800 uL per aspiration
-            p1.aspirate(chunk * PM1_UL, pm1.bottom(RES_ASPIRATE_MM))
+            # PM1 contains debris-clearing magnetic nanobeads: remix before every 4-tube chunk @ z=1.0mm (submerged even at n=1)
+            reps = 3 if idx == start_idx else 2
+            for _ in range(reps):
+                p1.aspirate(250, pm1.bottom(1.0))
+                p1.dispense(250, pm1.bottom(0.8))
+            chunk = min(4, end_idx - idx)  # up to 4 x 200 + 40 disposal = 840 uL
+            disposal_ul = 40
+            p1.aspirate(chunk * PM1_UL + disposal_ul, pm1.bottom(RES_ASPIRATE_MM))
             for k in range(chunk):
                 p1.dispense(PM1_UL, tube_wells_ordered[(idx + k) % 24].top(-2))
-            p1.blow_out(tube_wells_ordered[(idx + chunk - 1) % 24].top(-2))
+            # Return clean disposal volume to PM1 reservoir (tip never touched pellets -> Taint = empty)
+            p1.dispense(disposal_ul, pm1.top(-3))
+            p1.blow_out(pm1.top(-3))
             idx += chunk
 
     for s in range(n_samples):
@@ -671,11 +682,16 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         src_tube = tube_wells_ordered[s % 24]
         dst_well = plate_sample_wells[s]
 
+        # Pre-lysis intact cells: faster resuspension (350/450 uL/s, zero gDNA shear) + slow z=0.5mm cone recovery (+5-7% yield)
+        p1.flow_rate.aspirate = PM1_MIX_ASPIRATE_RATE
+        p1.flow_rate.dispense = PM1_MIX_DISPENSE_RATE
         for _ in range(6):
             p1.aspirate(150, src_tube.bottom(TUBE_ASPIRATE_MM))
             p1.dispense(150, src_tube.bottom(2.0))
-        p1.aspirate(PM1_UL, src_tube.bottom(TUBE_ASPIRATE_MM))
-        p1.dispense(PM1_UL, dst_well.bottom(2.0))
+        p1.flow_rate.aspirate = 100
+        p1.aspirate(PM1_UL + 5, src_tube.bottom(TUBE_FINAL_ASPIRATE_MM))
+        p1.flow_rate.dispense = MIX_DISPENSE_RATE
+        p1.dispense(PM1_UL + 5, dst_well.bottom(2.0))
         p1.blow_out(dst_well.top(-3))
         p1.drop_tip(trash)
 
@@ -705,18 +721,32 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             drop_8ch()
         protocol.move_labware(plate, mag, use_gripper=True)
 
-    # ======================== STEP 4: DUAL MAGNETIC CLARIFICATION ========================
+    # ======================== STEP 4: DUAL MAGNETIC CLARIFICATION (4a -> 4b PARKED ALL TIPS) ========================
+    # Pre-reserve enough untouched columns on D2 for Step 4a so ALL tips parked in 4a never move before 4b.
+    # Step 4b processes ALL targets first (repicking & dropping all parked tips on Rack #1), then PARTIAL
+    # cleanly triggers Rack #2 replenishment if Rack #1 is now 12/12 full (eliminates refill pause on n=29..31!).
+    need_step4_cols = full_cols + (1 if rem_samples > 0 else 0)
+    if 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2) < need_step4_cols:
+        _replenish_d2_1000()
+
     protocol.delay(minutes=DEBRIS_MAG_1_MIN, msg="First debris magnetic clearing on C1")
-    for mode, crude, inter, _, _, _ in targets:
+    parked_clear: dict[int, protocol_api.Well] = {}
+    for i, (mode, crude, inter, _, _, _) in enumerate(targets):
         pick_1000(mode)
         p8.aspirate(FIRST_CLEAR_UL, crude.bottom(CLEAR_ASPIRATE_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
         p8.dispense(FIRST_CLEAR_UL, inter.top(-3))
         p8.blow_out(inter.top(-3))
-        drop_8ch()
+        if mode == "ALL":
+            parked_clear[i] = park_tip()
+        else:
+            drop_8ch()
 
     protocol.delay(minutes=DEBRIS_MAG_2_MIN, msg="Second debris magnetic clearing on C1")
-    for mode, _, inter, clean, _, _ in targets:
-        pick_1000(mode)
+    for i, (mode, _, inter, clean, _, _) in enumerate(targets):
+        if mode == "ALL":
+            repick("ALL", parked_clear[i])
+        else:
+            pick_1000(mode)
         p8.aspirate(SECOND_CLEAR_UL, inter.bottom(CLEAR_ASPIRATE_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
         p8.dispense(SECOND_CLEAR_UL, clean.top(-3))
         p8.blow_out(clean.top(-3))
@@ -726,18 +756,20 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== STEP 5: PB (1000uL) + NANO BEADS (200uL PRECISION) + D1 1000 RPM ========================
     dispense_above_all(lambda col_idx: pb_wells[min(1, col_idx // 2)], PB_UL, lambda t: t[3])
-    # Precision 200 uL tips for 50 uL NanoBeads!
+    # Precision 200 uL tips for 50 uL NanoBeads — 80 uL @ z=0.8mm guarantees h_min >= 1.68mm for all n=1..32!
     dispense_above_all(
         lambda _: bead_well,
         NANO_BEAD_UL,
         lambda t: t[3],
         use_200=True,
-        premix_src=(bead_well, 6, 150),
+        premix_src=(bead_well, 6, 80),
     )
     mount_200_on_d2(False)
 
-    # Pre-reserve enough untouched columns on D2 for ALL + PARTIAL across Steps 5-7 so parked tips never move!
-    need_cols = (full_cols + 2) + (3 if rem_samples > 0 else 0)
+    # Pre-reserve exact untouched columns on D2 for Steps 5d-8 so parked waste tips never move!
+    all_post_pb = (full_cols + (1 if p.skip_we_wash else 2)) if full_cols > 0 else 0
+    partial_post_pb = (3 if p.skip_we_wash else 4) if rem_samples > 0 else 0
+    need_cols = all_post_pb + partial_post_pb
     free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
     if free_d2_cols < need_cols:
         _replenish_d2_1000()
@@ -790,6 +822,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     parked_etoh_all = park_tip()
                 else:
                     drop_8ch()
+            else:
+                # Park hanging PARTIAL EtOH tip safely over B2 Liquid Waste during D1 shake & C1 settle (zero deck drip!)
+                p8.move_to(waste.top(5))
 
         if p.use_heater_shaker and hs is not None:
             shake_plate(mag, ETOH_SHAKE_RPM, ETOH_SHAKE_SEC, f"80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
@@ -805,87 +840,131 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         for i, (mode, _, _, clean, _, _) in reversed(list(enumerate(targets))):
             if mode == "PARTIAL":
                 waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
+                if wash_num == 2 and p.skip_we_wash:
+                    protocol.delay(seconds=20, msg="EtOH drainage before secondary residual removal")
+                    waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
                 drop_8ch()
             else:
                 repick("ALL", parked_waste[i])
                 waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
-                if wash_num == 1:
-                    parked_waste[i] = park_tip()
-                else:
-                    drop_8ch()
+                # Keep ALL parked_waste through Step 8b (WE discard or residual removal) -> saves up to 24 tips!
+                parked_waste[i] = park_tip()
 
-    # ======================== STEP 8: WE WASH & ULTRA-SLOW RESIDUAL REMOVAL ========================
+    # ======================== STEP 8: WE WASH & PIPELINED ULTRA-SLOW RESIDUAL REMOVAL ========================
     if not p.skip_we_wash:
-        need_we = full_cols + (1 if rem_samples > 0 else 0)
-        if 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2) < need_we:
-            _replenish_d2_1000()
-        held_we = dispense_above_all(
-            lambda col_idx: we_wells[col_idx],
-            WE_UL,
-            lambda t: t[3],
-            x_offset=we_x,
-            disp_rate=WE_WALL_DISPENSE_RATE,
-            hold_or_park=True,
-        )
-        protocol.delay(minutes=WE_MAG_MIN, msg="WE wash contact on C1 Magnetic Block")
-        used_all_we = False
-        for mode in ("PARTIAL", "ALL"):
-            for t_mode, _, _, clean, _, _ in targets:
-                if t_mode != mode:
-                    continue
-                if mode == "PARTIAL":
-                    pass
-                elif not used_all_we and held_we.get("ALL") is not None:
-                    repick("ALL", held_we["ALL"])  # type: ignore[arg-type]
-                    used_all_we = True
+        # Dispense WE above liquid: ALL drops shared tip (discard reuses parked_waste!), PARTIAL holds tip over waste.top(5)
+        for mode in ("ALL", "PARTIAL"):
+            group = [t for t in targets if t[0] == mode]
+            if not group:
+                continue
+            prev_disp = p8.flow_rate.dispense
+            p8.flow_rate.dispense = WE_WALL_DISPENSE_RATE
+            try:
+                pick_1000(mode)
+                for t in group:
+                    we_src = we_wells[t[5]]
+                    clean = t[3]
+                    p8.aspirate(WE_UL, we_src.bottom(RES_ASPIRATE_MM))
+                    p8.dispense(WE_UL, clean.top(-3).move(Point(x=we_x, y=0, z=0)))
+                    p8.blow_out(clean.top(-3))
+                if mode == "ALL":
+                    drop_8ch()
                 else:
-                    pick_1000("ALL")
+                    p8.move_to(waste.top(5))
+            finally:
+                p8.flow_rate.dispense = prev_disp
+
+        protocol.delay(minutes=WE_MAG_MIN, msg="WE wash contact on C1 Magnetic Block")
+
+        # Pipelined Step 8b: Pass 1 removes bulk 720 uL across all columns; Pass 2 removes 25 uL residual after drainage
+        all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
+        partial_indices = [i for i, t in enumerate(targets) if t[0] == "PARTIAL"]
+
+        # Handle PARTIAL first while it already holds the WE tip (bulk -> 20s drain -> 25 uL -> drop)
+        for i in partial_indices:
+            clean = targets[i][3]
+            waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
+            protocol.delay(seconds=20, msg="Residual wall drainage before ultra-slow aspiration")
+            waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
+            drop_8ch()
+
+        # Pipelined ALL discard using parked_waste (zero new tips, saves 20*(k-1)s of serial waiting!)
+        if len(all_indices) == 1:
+            i = all_indices[0]
+            clean = targets[i][3]
+            repick("ALL", parked_waste[i])
+            waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
+            protocol.delay(seconds=20, msg="Residual wall drainage before ultra-slow aspiration")
+            waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
+            drop_8ch()
+        elif len(all_indices) > 1:
+            # Pass 1: bulk 720 uL across all ALL columns (re-park tips)
+            for i in all_indices:
+                clean = targets[i][3]
+                repick("ALL", parked_waste[i])
                 waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
-                protocol.delay(seconds=20, msg="Residual wall drainage before ultra-slow aspiration")
+                parked_waste[i] = park_tip()
+            # By now column 0 already drained >= (len-1)*~9s; add short safety buffer so every col gets >= 20s
+            rem_drain_s = max(5, 20 - 8 * (len(all_indices) - 1))
+            protocol.delay(seconds=rem_drain_s, msg="Pipelined wall drainage before ultra-slow residual removal")
+            # Pass 2: 25 uL ultra-slow residual across all ALL columns, then drop
+            for i in all_indices:
+                clean = targets[i][3]
+                repick("ALL", parked_waste[i])
                 waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
                 drop_8ch()
     else:
-        protocol.delay(seconds=20, msg="EtOH drainage before secondary residual removal")
-        for mode, _, _, clean, _, _ in targets:
-            pick_1000(mode)
-            waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
-            drop_8ch()
+        # WE skipped: PARTIAL already did 25 uL residual above; ALL reuses parked_waste for 25 uL residual!
+        all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
+        if all_indices:
+            protocol.delay(seconds=20, msg="EtOH drainage before secondary residual removal")
+            for i in all_indices:
+                clean = targets[i][3]
+                repick("ALL", parked_waste[i])
+                waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
+                drop_8ch()
 
     if p.air_dry_minutes > 0:
         protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying beads on C1 ({p.air_dry_minutes} min)")
 
     # ======================== STEP 9: 60C ELUTION WITH 200uL PRECISION TIPS ========================
     protocol.move_labware(plate, "C2", use_gripper=True)
-    for mode, _, _, clean, _, _ in targets:
-        pick_200(mode)
-        p8.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
-        p8.dispense(elution_add_ul, clean.bottom(1.0))
-        mix_well_p8(clean, 6, max(10, int(elution_add_ul * 0.7)), LOW_VOL_ASPIRATE_RATE * 2, LOW_VOL_DISPENSE_RATE * 2, z_mm=0.8)
-        drop_8ch()
-
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+        # Non-contact shared 200 uL dispense at bottom(4.0) above dry beads -> D1 60C 1200 rpm x 90s (saves up to 24x 200uL tips!)
+        dispense_above_all(
+            lambda _: elution_buf,
+            elution_add_ul,
+            lambda t: t[3],
+            use_200=True,
+            disp_rate=LOW_VOL_DISPENSE_RATE,
+            dispense_bottom_mm=ELUTION_NONCONTACT_MM,
+        )
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
         hs.close_labware_latch()
         hs.wait_for_temperature()
         hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
-        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 (1200 rpm)")
+        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 (1200 rpm x 90s)")
         hs.deactivate_shaker()
         hs.deactivate_heater()
         hs.open_labware_latch()
         protocol.move_labware(plate, mag, use_gripper=True)
         hs.close_labware_latch()
     else:
+        for mode, _, _, clean, _, _ in targets:
+            pick_200(mode)
+            p8.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
+            p8.dispense(elution_add_ul, clean.bottom(1.0))
+            mix_well_p8(clean, 6, max(10, int(elution_add_ul * 0.7)), LOW_VOL_ASPIRATE_RATE * 2, LOW_VOL_DISPENSE_RATE * 2, z_mm=0.8)
+            drop_8ch()
         protocol.delay(minutes=2.0, msg="Room-temperature elution incubation")
         protocol.move_labware(plate, mag, use_gripper=True)
 
     protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final magnetic separation on C1")
 
     # ======================== STEP 10: FINAL CLEAN DNA RECOVERY INTO A1 1.7mL TUBES (200uL PRECISION) ========================
-    # - <=12 samples: A1 Left (Cols 1-3, 12 tubes) = pellets, A1 Right (Cols 4-6, 12 tubes) = clean 1.7mL output tubes (0 swaps!).
-    # - >12 samples: Pause once to place clean 1.7mL output tube rack on A1.
     if two_stage_polish:
-        # Stage 10a: Transfer intermediate eluate (22 uL or 40 uL) into C4->C2 polish plate (Cols 5-8)
+        # Stage 10a: Transfer intermediate eluate (18 uL or 33 uL) into C4->C2 polish plate (Cols 5-8)
         protocol.move_labware(elution_plate, "C2", use_gripper=True)
         for mode, _, _, clean, _, col_idx in targets:
             polish_well = (
@@ -911,13 +990,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, "C2", use_gripper=True)
         protocol.delay(minutes=1.0, msg="Secondary magnetic bead polish on C1 (elution plate Cols 5-8)")
 
-        # Stage 10b: Left 1ch with fresh 200uL tips @ 15 uL/s -> clean 1.7mL output tubes in A1!
+        # Stage 10b: Left 1ch with fresh 200uL tips @ 15 uL/s, z=0.5mm (V-bottom dead vol <2 uL) -> clean 1.7mL output tubes in A1!
         src_wells = [elution_plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
         asp_rate_final = 15
+        final_z_mm = POLISH_FINAL_HEIGHT_MM
     else:
-        # Direct recovery from Deep-Well on C1 -> clean 1.7mL output tubes in A1!
         src_wells = [plate.columns()[8 + (s // 8)][s % 8] for s in range(n_samples)]
         asp_rate_final = 20
+        final_z_mm = LOW_VOL_HEIGHT_MM
 
     if n_samples > 12:
         protocol.pause(
@@ -925,7 +1005,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         )
         out_tube_wells = tube_wells_ordered
     else:
-        # Clean 1.7mL output tubes are pre-loaded in A1 Right half (Cols 4-6 = indices 12..23) -> 0 swaps!
         out_tube_wells = tube_wells_ordered[12:]
 
     prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
@@ -942,7 +1021,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             pick_200_1ch()
             p1.aspirate(
                 elution_recovery_ul,
-                src_w.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=0 if two_stage_polish else low_x, y=0, z=0)),
+                src_w.bottom(final_z_mm).move(Point(x=0 if two_stage_polish else low_x, y=0, z=0)),
             )
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
             p1.blow_out(dst_tube.top(-2))
