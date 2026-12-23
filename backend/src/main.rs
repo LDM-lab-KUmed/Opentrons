@@ -58,6 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         robot,
         events_tx,
         maintenance_mode: Arc::new(AtomicBool::new(false)),
+        run_launch_lock: Arc::new(tokio::sync::Mutex::new(())),
     };
 
     spawn_background_poller(state.clone());

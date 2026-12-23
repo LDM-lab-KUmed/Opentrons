@@ -242,4 +242,92 @@ mod tests {
         assert_eq!(res.assigned_request_ids, vec![1]);
         assert_eq!(res.deferred_request_ids, vec![2]);
     }
+
+    #[test]
+    fn test_mathematical_invariants_exhaustive() {
+        use std::collections::HashSet;
+        let policies = ["none", "one_well", "new_column", "one_column"];
+        let shapes: &[&[i32]] = &[
+            &[1],
+            &[32],
+            &[96],
+            &[96, 1],
+            &[1, 1, 1, 1, 1, 1, 1, 1, 1],
+            &[3, 5, 7, 11, 13],
+            &[8, 8, 8, 8],
+            &[90, 10, 2],
+            &[95, 1],
+            &[48, 48],
+            &[0, 4, 0, 6],
+        ];
+        for policy in policies {
+            for shape in shapes {
+                let reqs: Vec<SampleRequest> = shape
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &c)| mock_req((i + 1) as i64, &format!("U{}", i + 1), c, ""))
+                    .collect();
+                let res = assign_wells(&reqs, policy, false);
+
+                // Invariant 1: Every assigned/deferred request is disjoint and covers all non-zero queued requests
+                let assigned_set: HashSet<i64> = res.assigned_request_ids.iter().copied().collect();
+                let deferred_set: HashSet<i64> = res.deferred_request_ids.iter().copied().collect();
+                assert!(assigned_set.is_disjoint(&deferred_set));
+                let nonzero_count = shape.iter().filter(|&&c| c > 0).count();
+                assert_eq!(assigned_set.len() + deferred_set.len(), nonzero_count);
+
+                // Invariant 2: No duplicate (plate_index, well_pos) and all coordinates valid A1..H12
+                let mut seen_wells: HashSet<(i32, String)> = HashSet::new();
+                for w in &res.wells {
+                    assert_eq!(w.plate_index, 1);
+                    let row = w.well_pos.chars().next().unwrap();
+                    let col: usize = w.well_pos[1..].parse().unwrap();
+                    assert!(ROWS.contains(&row));
+                    assert!((1..=12).contains(&col));
+                    assert!(seen_wells.insert((w.plate_index, w.well_pos.clone())));
+                }
+
+                // Invariant 3: Exact sample count conservation
+                let expected_samples: usize = reqs
+                    .iter()
+                    .filter(|r| assigned_set.contains(&r.id))
+                    .map(|r| r.sample_count as usize)
+                    .sum();
+                let actual_samples = res.wells.iter().filter(|w| w.slot_type == "sample").count();
+                assert_eq!(actual_samples, expected_samples);
+                assert!(res.wells.len() <= WELLS_PER_PLATE);
+
+                // Invariant 4: Exact policy-specific isolation between distinct requesters
+                for win in res.wells.windows(2) {
+                    if win[0].slot_type == "sample" && win[1].slot_type == "sample" && win[0].request_id != win[1].request_id {
+                        let col0: usize = win[0].well_pos[1..].parse().unwrap();
+                        let col1: usize = win[1].well_pos[1..].parse().unwrap();
+                        match policy {
+                            "one_well" | "one_column" => {
+                                panic!("Missing blank well between requesters under policy={}", policy);
+                            }
+                            "new_column" => {
+                                assert_ne!(col0, col1, "Two requesters shared a column under new_column");
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if policy == "one_column" {
+                    let mut prev_req_col: Option<(Option<i64>, usize)> = None;
+                    for w in &res.wells {
+                        if w.slot_type == "sample" {
+                            let col: usize = w.well_pos[1..].parse().unwrap();
+                            if let Some((pr, pc)) = prev_req_col {
+                                if pr != w.request_id {
+                                    assert!(col >= pc + 2, "one_column requires >=1 blank col between requesters");
+                                }
+                            }
+                            prev_req_col = Some((w.request_id, col));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

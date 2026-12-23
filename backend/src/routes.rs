@@ -432,8 +432,14 @@ async fn update_sample_request(
         ));
     }
 
+    if let Some(ref name) = input.requester_name {
+        if name.trim().is_empty() {
+            return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름은 비워둘 수 없습니다."));
+        }
+    }
+
     if let Some(count) = input.sample_count {
-        if count <= 0 || count > 96 {
+        if !(1..=96).contains(&count) {
             return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
         }
     }
@@ -460,6 +466,14 @@ async fn update_sample_request(
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let _ = recalc_total_samples(&state, batch_id).await;
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "request_created".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some(updated.status.clone()),
+        message: Some(format!("신청 수정: {} ({}개)", updated.requester_name, updated.sample_count)),
+        timestamp: Utc::now(),
+    });
     Ok(Json(updated))
 }
 
@@ -513,6 +527,14 @@ async fn delete_sample_request(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let _ = recalc_total_samples(&state, batch_id).await;
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "request_created".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some("cancelled".to_string()),
+        message: Some(format!("신청 취소 (#{})", req_id)),
+        timestamp: Utc::now(),
+    });
     Ok(Json(json!({ "ok": true, "cancelled_id": req_id })))
 }
 
@@ -699,10 +721,25 @@ async fn reopen_batch(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let status = status.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "배치를 찾을 수 없습니다."))?;
-    if status != "locked" {
+    if status != "locked" && status != "failed" {
         return Err(err_resp(
             StatusCode::CONFLICT,
-            "마감(locked) 상태의 배치만 재개할 수 있습니다.",
+            "마감(locked) 또는 실패(failed) 상태의 배치만 재개할 수 있습니다.",
+        ));
+    }
+
+    // Guard: never wipe well_assignments while a staged/running Flex job references this batch
+    let batch_active_runs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM runs WHERE batch_id = $1 AND status IN ('idle', 'running', 'paused', 'awaiting-recovery', 'stop-requested')",
+    )
+    .bind(batch_id)
+    .fetch_one(&mut *tx)
+    .await
+    .unwrap_or(0);
+    if batch_active_runs > 0 {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "실행 대기/진행 중인 로봇 작업을 먼저 중단한 뒤 마감을 해제하세요.",
         ));
     }
 
@@ -713,7 +750,7 @@ async fn reopen_batch(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     sqlx::query(
-        "UPDATE sample_requests SET status = 'queued', updated_at = NOW() WHERE batch_id = $1 AND status = 'assigned'",
+        "UPDATE sample_requests SET status = 'queued', updated_at = NOW() WHERE batch_id = $1 AND status IN ('assigned', 'deferred')",
     )
     .bind(batch_id)
     .execute(&mut *tx)
@@ -731,6 +768,14 @@ async fn reopen_batch(
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     let _ = recalc_total_samples(&state, batch_id).await;
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "batch_locked".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some("open".to_string()),
+        message: Some("배치 마감이 해제되었습니다.".to_string()),
+        timestamp: Utc::now(),
+    });
     get_batch_detail(State(state), AxumPath(batch_id)).await
 }
 
@@ -775,7 +820,29 @@ async fn update_request_status(
     .ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
 
     let _ = recalc_total_samples(&state, batch_id).await;
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "request_created".to_string(),
+        batch_id: Some(batch_id),
+        run_id: None,
+        status: Some(updated.status.clone()),
+        message: Some(format!("신청 상태 변경: {} -> {}", updated.requester_name, updated.status)),
+        timestamp: Utc::now(),
+    });
     Ok(Json(updated))
+}
+
+fn csv_escape(field: &str) -> String {
+    let cleaned = field.replace(['\r', '\n'], " ");
+    let safe = if cleaned.starts_with(['=', '+', '-', '@']) {
+        format!("'{}", cleaned)
+    } else {
+        cleaned
+    };
+    if safe.contains([',', '"']) {
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    } else {
+        safe
+    }
 }
 
 fn build_well_map_csv(wells: &[WellAssignmentWithRequester]) -> String {
@@ -787,8 +854,8 @@ fn build_well_map_csv(wells: &[WellAssignmentWithRequester]) -> String {
             w.plate_index,
             w.well_pos,
             w.slot_type,
-            requester.replace(',', " "),
-            w.sample_label.replace(',', " ")
+            csv_escape(requester),
+            csv_escape(&w.sample_label)
         ));
     }
     out
@@ -801,6 +868,13 @@ async fn trigger_run(
     Json(input): Json<TriggerRunInput>,
 ) -> Result<(StatusCode, Json<RunRecord>), (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
+
+    let _launch_guard = state.run_launch_lock.try_lock().map_err(|_| {
+        err_resp(
+            StatusCode::CONFLICT,
+            "다른 작업이 현재 로봇으로 프로토콜을 전송 중입니다. 잠시 후 다시 시도하세요.",
+        )
+    })?;
 
     if state.maintenance_mode.load(Ordering::SeqCst) {
         return Err(err_resp(
@@ -1039,6 +1113,13 @@ async fn trigger_quick_run(
     Json(input): Json<QuickRunInput>,
 ) -> Result<(StatusCode, Json<RunRecord>), (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
+
+    let _launch_guard = state.run_launch_lock.try_lock().map_err(|_| {
+        err_resp(
+            StatusCode::CONFLICT,
+            "다른 작업이 현재 로봇으로 프로토콜을 전송 중입니다. 잠시 후 다시 시도하세요.",
+        )
+    })?;
 
     if state.maintenance_mode.load(Ordering::SeqCst) {
         return Err(err_resp(

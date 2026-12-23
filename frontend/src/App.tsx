@@ -1297,7 +1297,7 @@ export const App: React.FC = () => {
                   ) : (
                     <button
                       className="btn"
-                      disabled={detail.batch.status !== 'locked'}
+                      disabled={detail.batch.status !== 'locked' && detail.batch.status !== 'failed'}
                       onClick={handleReopenBatch}
                     >
                       ← 샘플 수 다시 수정하기 (마감 해제)
