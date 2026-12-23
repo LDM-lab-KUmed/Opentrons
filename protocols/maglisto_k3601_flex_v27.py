@@ -103,7 +103,7 @@ BIND_MAG_MIN = 2.0
 ETOH_MAG_MIN = 1.25
 WE_MAG_MIN = 1.0
 ELUTION_60C_MIN = 1.0
-ELUTION_SHAKE_RPM = 1000
+ELUTION_SHAKE_RPM = 1200
 ELUTION_MAG_MIN = 1.25
 
 PARTIAL_NOZZLE_MAP: dict[int, tuple[str, str]] = {
@@ -529,12 +529,23 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
     we_x = _signed_x(WE_WALL_OFFSET_MM)
 
-    def mix_well_p8(well: protocol_api.Well, cycles: int, vol: float, asp_rate: float, disp_rate: float, z_mm: float = 1.5) -> None:
+    def mix_well_p8(
+        well: protocol_api.Well,
+        cycles: int,
+        vol: float,
+        asp_rate: float,
+        disp_rate: float,
+        z_mm: float = 1.5,
+        slow_last: bool = False,
+    ) -> None:
         prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
         p8.flow_rate.aspirate = asp_rate
         p8.flow_rate.dispense = disp_rate
         try:
-            for _ in range(cycles):
+            for c_idx in range(cycles):
+                if slow_last and c_idx == cycles - 1:
+                    p8.flow_rate.aspirate = 100
+                    p8.flow_rate.dispense = 80
                 p8.aspirate(vol, well.bottom(z_mm))
                 p8.dispense(vol, well.bottom(max(1.0, z_mm - 0.5)))
             p8.blow_out(well.top(-3))
@@ -588,9 +599,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p8.flow_rate.dispense = disp_rate
             try:
                 picker(mode)
-                if premix_src is not None:
-                    mix_well_p8(premix_src[0], premix_src[1], premix_src[2], MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=1.5)
-                for t in group:
+                for idx_in_group, t in enumerate(group):
+                    if premix_src is not None:
+                        reps = premix_src[1] if idx_in_group == 0 else 2
+                        mix_well_p8(
+                            premix_src[0],
+                            reps,
+                            premix_src[2],
+                            MIX_ASPIRATE_RATE,
+                            MIX_DISPENSE_RATE,
+                            z_mm=1.5,
+                            slow_last=True,
+                        )
                     src = src_fn(t[5])
                     dst = well_selector(t)
                     p8.aspirate(vol, src.bottom(RES_ASPIRATE_MM))
@@ -849,7 +869,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         hs.close_labware_latch()
         hs.wait_for_temperature()
         hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
-        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 (1000 rpm)")
+        protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 (1200 rpm)")
         hs.deactivate_shaker()
         hs.deactivate_heater()
         hs.open_labware_latch()

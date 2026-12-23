@@ -143,10 +143,10 @@ const MAGLISTO_STEPS: ProtocolStepInfo[] = [
   { step: 2, title: 'P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 그리퍼로 D1 Heater-Shaker(96웰 어댑터)에 올려 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
   { step: 3, title: 'PC 중화 (200 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
   { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 2분 포집 → 상층액 550 µL를 5~8열로, 1.5분 추가 포집 → 500 µL를 9~12열(클린 웰)로 새 팁으로 옮깁니다.', timeHint: '약 4.5분' },
-  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 분주한 뒤 D1에서 1000 rpm × 90초(튐 방지) 결합합니다.', timeHint: '약 4.5분' },
+  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1에서 1000 rpm × 90초 결합합니다.', timeHint: '약 4.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 45초 진탕 → C1 1.25분 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 4.5분' },
   { step: 7, title: 'WE 세척 (700 µL) + 초저속 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 1분 대기 → 720 µL 폐기 + 20초 대기 + 초저속(25 µL/s) 25 µL 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 4.5분' },
-  { step: 8, title: '60°C 용출 → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 1차 용출 → C4 96웰 플레이트에서 2차 자석 정제(1분) → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4분' },
+  { step: 8, title: '60°C 용출 (1200 rpm) → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 D1 60°C · 1200 rpm 1차 용출 → C4 96웰 플레이트에서 2차 자석 정제(1분) → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
@@ -154,9 +154,9 @@ const DABEAD_STEPS: ProtocolStepInfo[] = [
   { step: 2, title: 'Buffer P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 D1 Heater-Shaker에서 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
   { step: 3, title: 'Buffer N3 중화 (300 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1 1000 rpm × 30초 혼합하고 C1에서 2.5분간 정제합니다.', timeHint: '약 3.5분' },
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
-  { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 분주 후 D1 1000 rpm × 60초 결합 → C1 2분 포집 및 폐기합니다.', timeHint: '약 3.5분' },
+  { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1 1000 rpm × 60초 결합 → C1 2분 포집 및 폐기합니다.', timeHint: '약 3.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 400 µL × 2회 에어갭 분주 + D1 1000 rpm × 40초 진탕 2회(2차 직후 56°C 예열) → 초저속 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 6.5분' },
-  { step: 7, title: '56°C 용출 → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 1차 용출 → C4 96웰 플레이트 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4.5분' },
+  { step: 7, title: '56°C 용출 (1200 rpm) → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 D1 56°C · 1200 rpm 1차 용출 → C4 96웰 플레이트 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4.5분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
