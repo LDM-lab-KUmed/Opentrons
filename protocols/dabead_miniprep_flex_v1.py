@@ -192,10 +192,28 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         raise ValueError("DaBead Flex v1 supports up to 32 samples (4 columns).")
 
     if p.elution_volume_ul > 0:
-        elution_add_ul = max(15, p.elution_volume_ul)
+        target_elution_ul = max(15, p.elution_volume_ul)
     else:
-        elution_add_ul = 30 if p.batch_mode == "MORNING_OV" else 15
-    elution_recovery_ul = max(10, elution_add_ul - (8 if elution_add_ul >= 30 else 3))
+        target_elution_ul = 30 if p.batch_mode == "MORNING_OV" else 15
+
+    # 2-Stage Low-Volume Polish for <=30 uL targets:
+    # - 15 uL target -> elute in 30 uL, transfer 22 uL to polish col, re-magnetize on C1, collect exact 15 uL!
+    # - 30 uL target -> elute in 50 uL, transfer 40 uL to polish col, re-magnetize on C1, collect exact 30 uL!
+    if target_elution_ul <= 15:
+        two_stage_polish = True
+        elution_add_ul = 30
+        stage1_transfer_ul = 22
+        elution_recovery_ul = target_elution_ul
+    elif target_elution_ul <= 30:
+        two_stage_polish = True
+        elution_add_ul = 50
+        stage1_transfer_ul = 40
+        elution_recovery_ul = target_elution_ul
+    else:
+        two_stage_polish = False
+        elution_add_ul = target_elution_ul
+        stage1_transfer_ul = max(10, target_elution_ul - 8)
+        elution_recovery_ul = stage1_transfer_ul
 
     hs = None
     hs_adapter = None
@@ -343,13 +361,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return last_pick
 
     def pick_200(mode: str) -> protocol_api.Well:
-        nonlocal tips_200_used, last_pick
+        nonlocal tips_200_used, last_pick, full_200_queue, partial_200_queue
         mount_200_on_d2(True)
         ensure_layout(mode)
         if mode == "ALL":
+            if not full_200_queue:
+                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
+                tiprack_200.reset()
+                full_200_queue = list(tiprack_200.rows()[0])
             last_pick = full_200_queue.pop(0)
             tips_200_used += 8
         else:
+            if not partial_200_queue:
+                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
+                tiprack_200.reset()
+                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True)
             last_pick = partial_200_queue.pop(0)
             tips_200_used += rem_samples
         p8.pick_up_tip(last_pick)
@@ -653,20 +679,69 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # Step 9: Auto-move Elution Plate C4 -> C2 & 200uL Ultra-Low-Speed Sterile Recovery
     protocol.move_labware(elution_plate, "C2", use_gripper=True)
-    for mode, _, clean, out_well, _ in targets:
-        prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
-        p8.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE
-        p8.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
-        try:
-            pick_200(mode)
-            p8.aspirate(elution_recovery_ul, clean.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=0, y=0, z=0)))
-            p8.dispense(elution_recovery_ul, out_well.bottom(1.0))
-            p8.blow_out(out_well.top(-2))
-            drop_8ch()
-        finally:
-            p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
+
+    if two_stage_polish:
+        # Stage 9a: Transfer intermediate eluate (22 uL or 40 uL) into elution_plate Cols 5-8
+        for mode, _, clean, _, col_idx in targets:
+            polish_well = (
+                elution_plate.rows()[0][4 + col_idx]
+                if mode == "ALL"
+                else elution_plate.rows_by_name()[PARTIAL_NOZZLE_MAP[rem_samples][1]][4 + col_idx]
+            )
+            prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
+            p8.flow_rate.aspirate = 20
+            p8.flow_rate.dispense = 30
+            try:
+                pick_200(mode)
+                p8.aspirate(stage1_transfer_ul, clean.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=0, y=0, z=0)))
+                p8.dispense(stage1_transfer_ul, polish_well.bottom(1.0))
+                p8.blow_out(polish_well.top(-2))
+                drop_8ch()
+            finally:
+                p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
+
+        # Swap Deep-Well (C1) <-> Elution Plate (C2) via A2 so Elution Plate sits on C1 Magnetic Block
+        protocol.move_labware(plate, "A2", use_gripper=True)
+        protocol.move_labware(elution_plate, mag, use_gripper=True)
+        protocol.move_labware(plate, "C2", use_gripper=True)
+        protocol.delay(minutes=1.0, msg="Secondary magnetic bead polish on C1 (elution plate Cols 5-8)")
+
+        # Stage 9b: Ultra-slow (15 uL/s) exact final volume (15 uL or 30 uL) -> clean Cols 1-4 on C1!
+        for mode, _, _, out_well, col_idx in targets:
+            polish_well = (
+                elution_plate.rows()[0][4 + col_idx]
+                if mode == "ALL"
+                else elution_plate.rows_by_name()[PARTIAL_NOZZLE_MAP[rem_samples][1]][4 + col_idx]
+            )
+            prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
+            p8.flow_rate.aspirate = 15
+            p8.flow_rate.dispense = 25
+            try:
+                pick_200(mode)
+                p8.aspirate(elution_recovery_ul, polish_well.bottom(LOW_VOL_HEIGHT_MM))
+                p8.dispense(elution_recovery_ul, out_well.bottom(1.0))
+                p8.blow_out(out_well.top(-2))
+                drop_8ch()
+            finally:
+                p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
+        final_slot = "C1"
+    else:
+        for mode, _, clean, out_well, _ in targets:
+            prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
+            p8.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE
+            p8.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
+            try:
+                pick_200(mode)
+                p8.aspirate(elution_recovery_ul, clean.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=0, y=0, z=0)))
+                p8.dispense(elution_recovery_ul, out_well.bottom(1.0))
+                p8.blow_out(out_well.top(-2))
+                drop_8ch()
+            finally:
+                p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
+        final_slot = "C2"
 
     protocol.comment(
         f"DONE [BioFACT DaBead v1 | 1.7mL + 200uL Precision | {p.batch_mode} | {n_samples} samples ({mode_desc})]: "
-        f"Eluates in C2 ({elution_recovery_ul} uL). Total tips used: {tips_1000_used}x 1000uL + {tips_200_used}x 200uL = {tips_1000_used + tips_200_used}."
+        f"Clean DNA in {final_slot} Cols 1-{math.ceil(n_samples / 8)} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "
+        f"Total tips used: {tips_1000_used}x 1000uL + {tips_200_used}x 200uL = {tips_1000_used + tips_200_used}."
     )

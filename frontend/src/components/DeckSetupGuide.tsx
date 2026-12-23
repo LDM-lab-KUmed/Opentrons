@@ -161,15 +161,26 @@ export const DeckSetupGuide: React.FC<Props> = ({
           ? 'Gel Purification (프로토콜 준비 예정)'
           : 'Midiprep (프로토콜 준비 예정)';
 
-  const estElution = elutionVolumeUl > 0 ? elutionVolumeUl : 30;
-  const estRecovery = Math.max(10, estElution - (estElution >= 30 ? 8 : 3));
+  const estTarget = elutionVolumeUl > 0 ? elutionVolumeUl : 30;
+  const twoStagePolish = estTarget <= 30;
+  const actualElutionAdd = estTarget <= 15 ? 30 : estTarget <= 30 ? 50 : estTarget;
+  const estRecovery = twoStagePolish ? estTarget : Math.max(10, estTarget - 8);
 
   return (
     <div className="deck-guide-root">
       <div className="deck-guide-summary">
         <div>
-          <strong>{kitTitle}</strong> · 기준: <strong>{sampleCount}개 샘플</strong> · 용출{' '}
-          <strong>{estElution} µL</strong> → 회수 약 <strong>{estRecovery} µL</strong>
+          <strong>{kitTitle}</strong> · 기준: <strong>{sampleCount}개 샘플</strong> ·{' '}
+          {twoStagePolish ? (
+            <>
+              1차 용출 <strong>{actualElutionAdd} µL</strong> → 2차 자석 정제 → 최종 정확히{' '}
+              <strong>{estRecovery} µL</strong> (200 µL 정밀 팁)
+            </>
+          ) : (
+            <>
+              용출 <strong>{actualElutionAdd} µL</strong> → 회수 약 <strong>{estRecovery} µL</strong>
+            </>
+          )}
         </div>
         <span className="pill locked">{describePipettePlan(sampleCount)}</span>
       </div>
@@ -201,14 +212,16 @@ export const DeckSetupGuide: React.FC<Props> = ({
       {isMiniprep && (
         <>
           <div className="deck-section-title" style={{ marginTop: 18 }}>
-            2. C3 12-Well 시약 리저버 분주 가이드 ({sampleCount}샘플 기준 · 여유량 25% 포함)
+            2. C3 12-Well 시약 리저버 & B3 EtOH 분주 가이드 ({sampleCount}샘플 기준 · 여유량 25% 포함)
           </div>
           <div className="reservoir-grid">
             {reservoir.map((r) => {
               const isElutionWell = r.well.endsWith('A12') || (isDabead && r.well.endsWith('A10'));
-              const effUl = isElutionWell ? estElution : r.ulPerSample;
+              const effUl = isElutionWell ? actualElutionAdd : r.ulPerSample;
               const effNote = isElutionWell
-                ? `선택 용출량 ${estElution} µL (회수 약 ${estRecovery} µL)`
+                ? twoStagePolish
+                  ? `1차 ${actualElutionAdd} µL 용출 → 2차 자석 정제 후 정확히 ${estRecovery} µL 회수`
+                  : `선택 용출량 ${actualElutionAdd} µL (회수 약 ${estRecovery} µL)`
                 : r.note;
               return (
                 <div key={r.well} className="res-well-card" style={{ borderTopColor: r.color }}>
