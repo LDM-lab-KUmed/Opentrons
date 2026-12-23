@@ -393,7 +393,7 @@ export const App: React.FC = () => {
           }
         })
         .catch(() => {});
-      if (tab === 'history') refreshHistory();
+      refreshHistory();
     };
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onEvent);
@@ -401,7 +401,7 @@ export const App: React.FC = () => {
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);
     return () => es.close();
-  }, [refreshCore, refreshDetail, selectedBatchId]);
+  }, [refreshCore, refreshDetail, refreshHistory, selectedBatchId]);
 
   const allChecked = useMemo(
     () => CHECKLIST_ITEMS.every((item) => Boolean(checklist[item.key])),

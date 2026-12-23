@@ -159,12 +159,30 @@ pub fn spawn_background_poller(state: AppState) {
             for run in active_runs {
                 // Safeguard: auto-close ghost `idle` runs abandoned for >24 hours so poller never leaks HTTP traffic
                 if run.status == "idle" && (Utc::now() - run.started_at) > chrono::Duration::hours(24) {
+                    let msg = "24시간 이상 미실행으로 자동 종료됨";
                     let _ = sqlx::query(
-                        "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, '24시간 이상 미실행으로 자동 종료됨') WHERE id = $1",
+                        "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, $1) WHERE id = $2",
                     )
+                    .bind(msg)
                     .bind(run.id)
                     .execute(&state.pool)
                     .await;
+                    if let Some(batch_id) = run.batch_id {
+                        let _ = sqlx::query(
+                            "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
+                        )
+                        .bind(batch_id)
+                        .execute(&state.pool)
+                        .await;
+                    }
+                    let _ = state.events_tx.send(SseEvent {
+                        event_type: "run_status".to_string(),
+                        batch_id: run.batch_id,
+                        run_id: Some(run.id),
+                        status: Some("stopped".to_string()),
+                        message: Some(msg.to_string()),
+                        timestamp: Utc::now(),
+                    });
                     continue;
                 }
 
@@ -173,12 +191,30 @@ pub fn spawn_background_poller(state: AppState) {
                     Err(e) => {
                         // Safeguard: if Flex rebooted and no longer has this run (HTTP 404), mark stopped instead of polling forever
                         if e.contains("status 404") {
+                            let msg = "장비 재부팅 또는 실행 만료(404)로 자동 종료됨";
                             let _ = sqlx::query(
-                                "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, '장비 재부팅 또는 실행 만료(404)로 자동 종료됨') WHERE id = $1",
+                                "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, $1) WHERE id = $2",
                             )
+                            .bind(msg)
                             .bind(run.id)
                             .execute(&state.pool)
                             .await;
+                            if let Some(batch_id) = run.batch_id {
+                                let _ = sqlx::query(
+                                    "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
+                                )
+                                .bind(batch_id)
+                                .execute(&state.pool)
+                                .await;
+                            }
+                            let _ = state.events_tx.send(SseEvent {
+                                event_type: "run_status".to_string(),
+                                batch_id: run.batch_id,
+                                run_id: Some(run.id),
+                                status: Some("stopped".to_string()),
+                                message: Some(msg.to_string()),
+                                timestamp: Utc::now(),
+                            });
                         } else {
                             tracing::warn!("poll run {} failed: {}", run.opentrons_run_id, e);
                         }
@@ -196,8 +232,11 @@ pub fn spawn_background_poller(state: AppState) {
                 if let Some(run_errs) = remote["data"]["errors"].as_array() {
                     all_errors.extend(run_errs.iter().cloned());
                 }
-                if let Ok(cmd_errors) = state.robot.get_command_errors(&run.opentrons_run_id).await {
-                    all_errors.extend(cmd_errors);
+                // Skip extra commandErrors HTTP call while run is staged (`idle`) to cut idle Flex traffic in half
+                if new_status != "idle" {
+                    if let Ok(cmd_errors) = state.robot.get_command_errors(&run.opentrons_run_id).await {
+                        all_errors.extend(cmd_errors);
+                    }
                 }
 
                 if !all_errors.is_empty() {
