@@ -85,6 +85,38 @@ async fn send_webhook(webhook_url: &str, text: &str) {
     }
 }
 
+const MAX_ERRORS_PER_RUN: i64 = 30;
+const MAX_PAYLOAD_BYTES: usize = 8192;
+
+fn bound_error_payload(err_val: &Value, err_id: &str, err_code: &Option<String>, err_type: &Option<String>, detail: &str) -> Value {
+    let serialized = serde_json::to_string(err_val).unwrap_or_default();
+    if serialized.len() <= MAX_PAYLOAD_BYTES {
+        return err_val.clone();
+    }
+    let truncated_detail: String = detail.chars().take(1500).collect();
+    json!({
+        "id": err_id,
+        "errorCode": err_code,
+        "errorType": err_type,
+        "detail": truncated_detail,
+        "truncated": true,
+        "originalBytes": serialized.len(),
+    })
+}
+
+async fn prune_old_logs(pool: &PgPool) {
+    // Keep runs/batches/well_assignments forever; prune verbose robot_logs after TTL (90d info / 365d error)
+    let _ = sqlx::query(
+        r#"
+        DELETE FROM robot_logs
+        WHERE (log_level <> 'error' AND created_at < NOW() - INTERVAL '90 days')
+           OR (log_level = 'error'  AND created_at < NOW() - INTERVAL '365 days')
+        "#,
+    )
+    .execute(pool)
+    .await;
+}
+
 pub fn spawn_background_poller(state: AppState) {
     tokio::spawn(async move {
         let mut tick_count: u64 = 0;
@@ -97,6 +129,11 @@ pub fn spawn_background_poller(state: AppState) {
                 if let Err(e) = ensure_today_batches(&state.pool, &state.config).await {
                     tracing::warn!("ensure_today_batches error: {}", e);
                 }
+            }
+
+            // Once per day (~24h = 57,600 ticks @ 1.5s), prune expired robot_logs (90d info / 365d error)
+            if tick_count % 57_600 == 1 {
+                prune_old_logs(&state.pool).await;
             }
 
             let active_runs: Vec<RunRecord> = match sqlx::query_as::<_, RunRecord>(
@@ -120,10 +157,31 @@ pub fn spawn_background_poller(state: AppState) {
             };
 
             for run in active_runs {
+                // Safeguard: auto-close ghost `idle` runs abandoned for >24 hours so poller never leaks HTTP traffic
+                if run.status == "idle" && (Utc::now() - run.started_at) > chrono::Duration::hours(24) {
+                    let _ = sqlx::query(
+                        "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, '24시간 이상 미실행으로 자동 종료됨') WHERE id = $1",
+                    )
+                    .bind(run.id)
+                    .execute(&state.pool)
+                    .await;
+                    continue;
+                }
+
                 let remote = match state.robot.get_run(&run.opentrons_run_id).await {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!("poll run {} failed: {}", run.opentrons_run_id, e);
+                        // Safeguard: if Flex rebooted and no longer has this run (HTTP 404), mark stopped instead of polling forever
+                        if e.contains("status 404") {
+                            let _ = sqlx::query(
+                                "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, '장비 재부팅 또는 실행 만료(404)로 자동 종료됨') WHERE id = $1",
+                            )
+                            .bind(run.id)
+                            .execute(&state.pool)
+                            .await;
+                        } else {
+                            tracing::warn!("poll run {} failed: {}", run.opentrons_run_id, e);
+                        }
                         continue;
                     }
                 };
@@ -141,15 +199,29 @@ pub fn spawn_background_poller(state: AppState) {
                 if let Ok(cmd_errors) = state.robot.get_command_errors(&run.opentrons_run_id).await {
                     all_errors.extend(cmd_errors);
                 }
-                for err_val in all_errors {
+
+                if !all_errors.is_empty() {
+                    let mut stored_error_count: i64 = sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM robot_logs WHERE run_id = $1 AND log_level = 'error'",
+                    )
+                    .bind(run.id)
+                    .fetch_one(&state.pool)
+                    .await
+                    .unwrap_or(0);
+
+                    for err_val in all_errors {
+                        if stored_error_count >= MAX_ERRORS_PER_RUN {
+                            break;
+                        }
                         let err_id = err_val["id"].as_str().unwrap_or("");
                         let err_code = err_val["errorCode"].as_str().map(|s| s.to_string());
                         let err_type = err_val["errorType"].as_str().map(|s| s.to_string());
-                        let detail = err_val["detail"]
+                        let raw_detail = err_val["detail"]
                             .as_str()
-                            .unwrap_or("Unknown robot error")
-                            .to_string();
+                            .unwrap_or("Unknown robot error");
+                        let detail: String = raw_detail.chars().take(2000).collect();
 
+                        // 2-layer idempotent dedup: by UUID if present, else by (run_id, error_code, detail)
                         let exists: bool = if !err_id.is_empty() {
                             sqlx::query_scalar::<_, bool>(
                                 r#"
@@ -165,10 +237,28 @@ pub fn spawn_background_poller(state: AppState) {
                             .await
                             .unwrap_or(false)
                         } else {
-                            false
+                            sqlx::query_scalar::<_, bool>(
+                                r#"
+                                SELECT EXISTS(
+                                    SELECT 1 FROM robot_logs
+                                    WHERE run_id = $1
+                                      AND log_level = 'error'
+                                      AND COALESCE(error_code, '') = $2
+                                      AND detail = $3
+                                )
+                                "#,
+                            )
+                            .bind(run.id)
+                            .bind(err_code.as_deref().unwrap_or(""))
+                            .bind(&detail)
+                            .fetch_one(&state.pool)
+                            .await
+                            .unwrap_or(false)
                         };
 
                         if !exists {
+                            let bounded_payload =
+                                bound_error_payload(&err_val, err_id, &err_code, &err_type, &detail);
                             let _ = sqlx::query(
                                 r#"
                                 INSERT INTO robot_logs (run_id, log_level, error_code, error_type, detail, raw_payload)
@@ -179,9 +269,10 @@ pub fn spawn_background_poller(state: AppState) {
                             .bind(&err_code)
                             .bind(&err_type)
                             .bind(&detail)
-                            .bind(&err_val)
+                            .bind(&bounded_payload)
                             .execute(&state.pool)
                             .await;
+                            stored_error_count += 1;
 
                             latest_err_summary = Some(format!(
                                 "[{}] {}: {}",
@@ -199,6 +290,7 @@ pub fn spawn_background_poller(state: AppState) {
                                 timestamp: Utc::now(),
                             });
                         }
+                    }
                 }
 
                 if new_status != run.status || latest_err_summary != run.error_summary {
