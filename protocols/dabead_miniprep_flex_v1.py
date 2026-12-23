@@ -181,7 +181,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             "SAFETY LOCK: Verify BioFACT DaBead buffer volumes and deck layout "
             "(A1 1.7mL Pellet Tubes, D1 Heater-Shaker + 96-well adapter, C1 MagBlock, "
             "C2 Empty DeepWell, C3 12-Well Reagents, B2 Waste, B3 80% EtOH, "
-            "A3/D2 1000uL Tips, A4 200uL Tips, C4 Elution Plate; A2/B1 EMPTY) "
+            "D2/B4 1000uL Tips, A4 200uL Tips, C4 Polish PCR Plate; A2/A3/B1 EMPTY) "
             "before setting wet_run_confirmed=True."
         )
 
@@ -403,7 +403,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return last_pick
 
     def pick_200_1ch() -> None:
-        nonlocal tips_200_used, p1_200_queue
+        nonlocal tips_200_used, p1_200_queue, full_200_queue, partial_200_queue
         mount_200_on_d2(True)
         if not p1_200_queue:
             touched_partial = {
@@ -416,7 +416,11 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
                 tiprack_200.reset()
                 used_200_cols.clear()
+                full_200_queue = list(tiprack_200.rows()[0])
+                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else []
                 free_cols = list(range(12))
+            for c in free_cols:
+                used_200_cols.add(c)
             p1_200_queue = [w for c in free_cols for w in tiprack_200.columns()[c]]
         p1.pick_up_tip(p1_200_queue.pop(0))
         tips_200_used += 1
@@ -528,27 +532,43 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
     protocol.pause(
         f"[BioFACT DaBead v1 | 1.7mL Tubes + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
-        "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, 1-24); (2) A2 & B1 EMPTY; "
-        "(3) A3/D2 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A6, A10), C4 Elution Plate, D1 HS (1000 rpm), D3 Trash."
+        "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A2, A3, B1 EMPTY; "
+        "(3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A6, A10), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
     )
 
-    # Step 1: P1 Resuspension in A1 1.7mL tubes -> C2 Deep-Well
+    # Step 1: P1 Multi-Dispense + Resuspension in A1 1.7mL tubes -> C2 Deep-Well
     tube_wells_ordered = [w for col in tube_rack.columns() for w in col]
     plate_sample_wells = [plate.columns()[s // 8][s % 8] for s in range(n_samples)]
 
+    def _batch_dispense_p1(start_idx: int, end_idx: int) -> None:
+        p1.pick_up_tip(p1_tip_queue.pop(0))
+        nonlocal tips_1000_used
+        tips_1000_used += 1
+        idx = start_idx
+        while idx < end_idx:
+            chunk = min(4, end_idx - idx)  # up to 4 x 200 uL = 800 uL per aspiration
+            p1.aspirate(chunk * P1_UL, buf_p1.bottom(RES_ASPIRATE_MM))
+            for k in range(chunk):
+                p1.dispense(P1_UL, tube_wells_ordered[(idx + k) % 24].top(-2))
+            p1.blow_out(tube_wells_ordered[(idx + chunk - 1) % 24].top(-2))
+            idx += chunk
+
     for s in range(n_samples):
-        if s == 24:
+        if s == 0:
+            _batch_dispense_p1(0, min(24, n_samples))
+        elif s == 24:
             protocol.pause(
                 f"1~24번 1.7mL 튜브 현탁 완료! A1에 25~{n_samples}번 펠릿 튜브랙을 올리고 Resume을 눌러주세요."
             )
+            _batch_dispense_p1(24, n_samples)
+        else:
+            p1.pick_up_tip(p1_tip_queue.pop(0))
+            tips_1000_used += 1
+
         src_tube = tube_wells_ordered[s % 24]
         dst_well = plate_sample_wells[s]
 
-        p1.pick_up_tip(p1_tip_queue.pop(0))
-        tips_1000_used += 1
-        p1.aspirate(P1_UL, buf_p1.bottom(RES_ASPIRATE_MM))
-        p1.dispense(P1_UL, src_tube.bottom(2.0))
         for _ in range(6):
             p1.aspirate(150, src_tube.bottom(TUBE_ASPIRATE_MM))
             p1.dispense(150, src_tube.bottom(2.0))
