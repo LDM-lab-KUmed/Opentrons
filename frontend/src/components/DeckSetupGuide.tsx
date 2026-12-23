@@ -101,7 +101,7 @@ const MAGLISTO_STEPS: ProtocolStepInfo[] = [
   { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 분주한 뒤 D1에서 1000 rpm × 90초(튐 방지) 결합합니다.', timeHint: '약 4.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 45초 진탕 → C1 1.25분 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 4.5분' },
   { step: 7, title: 'WE 세척 (700 µL) + 초저속 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 1분 대기 → 720 µL 폐기 + 20초 대기 + 초저속(25 µL/s) 25 µL 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 4.5분' },
-  { step: 8, title: '60°C 용출 & 최종 DNA 회수 (200 µL 정밀 팁)', detail: 'A4→D2 자동 교체된 200 µL 정밀 팁으로 DW/EA(15/30/50/100 µL) 분주 → D1 60°C · 1000 rpm × 1분 → C4 용출 플레이트를 C2로 이동해 새 200 µL 팁으로 회수합니다.', timeHint: '약 3.5분' },
+  { step: 8, title: '60°C 용출 → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 1차 용출 → C4 96웰 플레이트에서 2차 자석 정제(1분) → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
@@ -111,7 +111,7 @@ const DABEAD_STEPS: ProtocolStepInfo[] = [
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
   { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 분주 후 D1 1000 rpm × 60초 결합 → C1 2분 포집 및 폐기합니다.', timeHint: '약 3.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 400 µL × 2회 에어갭 분주 + D1 1000 rpm × 40초 진탕 2회(2차 직후 56°C 예열) → 초저속 잔량 제거 → 2.5분 건조합니다.', timeHint: '약 6.5분' },
-  { step: 7, title: '56°C 용출 & 최종 DNA 회수 (200 µL 정밀 팁)', detail: '200 µL 정밀 팁으로 Elution/DW(15/30/50/100 µL) 분주 → D1 56°C · 1000 rpm × 1.5분 → C4 용출 플레이트를 C2로 이동해 새 200 µL 팁으로 회수합니다.', timeHint: '약 4분' },
+  { step: 7, title: '56°C 용출 → 2차 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 30/50 µL로 1차 용출 → C4 96웰 플레이트 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(15 µL/s 초저속)으로 A1 새 1.7 mL 튜브에 정확히 회수합니다.', timeHint: '약 4.5분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
@@ -128,10 +128,19 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const tubeCountInA1 = Math.min(24, sampleCount);
   const slots: DeckSlotInfo[] = [
     // Row A
-    { slot: 'A1', title: '24구 1.7 mL 튜브랙', sub: `다운된 펠릿 1~${tubeCountInA1}번 (뚜껑 개방)${sampleCount > 24 ? ' · 24번 후 1회 교체' : ''}`, kind: 'plate', badge: '펠릿' },
+    {
+      slot: 'A1',
+      title: '24구 1.7 mL 튜브랙',
+      sub:
+        sampleCount <= 12
+          ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열: 새 회수 1.7 mL 튜브 ${sampleCount}개 (뚜껑 개방)`
+          : `1~${tubeCountInA1}번 펠릿 (최종 회수 직전 새 1.7 mL 튜브랙으로 1회 교체)`,
+      kind: 'plate',
+      badge: '입·출력',
+    },
     { slot: 'A2', title: '비워두기', sub: 'B2 폐액 충돌 방지 + 그리퍼 버퍼', kind: 'empty', badge: '비움' },
     { slot: 'A3', title: '비워두기', sub: 'B3 80% EtOH 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
-    { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '비드·용출·회수용 (D2 자동 교체) · 뚜껑 제거', kind: 'tip200', badge: '정밀' },
+    { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '비드·용출·1.7 mL 최종 회수 (D2 자동 교체)', kind: 'tip200', badge: '정밀' },
     // Row B
     { slot: 'B1', title: '비워두기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '비워서 올리기 (Waste)', kind: 'waste', badge: '폐액' },
@@ -141,7 +150,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 자동 이송`, kind: 'plate', badge: '작업용' },
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A6, A10)' : 'MagListo 시약 (A1~A8, A12)', kind: 'reagent', badge: '시약' },
-    { slot: 'C4', title: '96웰 용출 플레이트 (새것)', sub: `마지막에 C2로 자동 이동 → ${sampleWells}에 DNA`, kind: 'plate', badge: '결과물' },
+    { slot: 'C4', title: '빈 96웰 PCR 플레이트', sub: '15/30 µL 2차 자석 정제용 (최종 DNA는 A1 1.7 mL 튜브)', kind: 'plate', badge: '2차정제' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm · 위 비움)', kind: 'module', badge: '모듈' },
     { slot: 'D2', title: '1000 µL 팁랙 #1', sub: '1채널 + 8채널 풀/부분 공용 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },

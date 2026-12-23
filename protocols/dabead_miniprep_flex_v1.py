@@ -360,26 +360,61 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p8.pick_up_tip(last_pick)
         return last_pick
 
+    used_200_cols: set[int] = set()
+    p1_200_queue: list[protocol_api.Well] = []
+
     def pick_200(mode: str) -> protocol_api.Well:
         nonlocal tips_200_used, last_pick, full_200_queue, partial_200_queue
         mount_200_on_d2(True)
         ensure_layout(mode)
         if mode == "ALL":
-            if not full_200_queue:
+            avail = [w for w in full_200_queue if _well_col_idx(w) not in used_200_cols]
+            if not avail:
                 protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
                 tiprack_200.reset()
+                used_200_cols.clear()
                 full_200_queue = list(tiprack_200.rows()[0])
-            last_pick = full_200_queue.pop(0)
+                partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else []
+                avail = full_200_queue
+            w = avail[0]
+            full_200_queue.remove(w)
+            used_200_cols.add(_well_col_idx(w))
+            last_pick = w
             tips_200_used += 8
         else:
-            if not partial_200_queue:
+            avail = [w for w in partial_200_queue if _well_col_idx(w) not in used_200_cols]
+            if not avail:
                 protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
                 tiprack_200.reset()
+                used_200_cols.clear()
+                full_200_queue = list(tiprack_200.rows()[0])
                 partial_200_queue = _build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True)
-            last_pick = partial_200_queue.pop(0)
+                avail = partial_200_queue
+            w = avail[0]
+            partial_200_queue.remove(w)
+            last_pick = w
             tips_200_used += rem_samples
         p8.pick_up_tip(last_pick)
         return last_pick
+
+    def pick_200_1ch() -> None:
+        nonlocal tips_200_used, p1_200_queue
+        mount_200_on_d2(True)
+        if not p1_200_queue:
+            touched_partial = {
+                _well_col_idx(w)
+                for w in (_build_partial_tip_queue(tiprack_200, rem_samples, reverse_cols=True) if rem_samples > 0 else [])
+                if w not in partial_200_queue
+            }
+            free_cols = [c for c in range(12) if c not in used_200_cols and c not in touched_partial]
+            if not free_cols:
+                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at D2 with a FULL 200 uL rack, then Resume.")
+                tiprack_200.reset()
+                used_200_cols.clear()
+                free_cols = list(range(12))
+            p1_200_queue = [w for c in free_cols for w in tiprack_200.columns()[c]]
+        p1.pick_up_tip(p1_200_queue.pop(0))
+        tips_200_used += 1
 
     def park_tip() -> protocol_api.Well:
         assert last_pick is not None
@@ -677,11 +712,11 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final DaBead magnetic separation")
 
-    # Step 9: Auto-move Elution Plate C4 -> C2 & 200uL Ultra-Low-Speed Sterile Recovery
-    protocol.move_labware(elution_plate, "C2", use_gripper=True)
-
+    # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (200uL Precision)
+    # - <=12 samples: A1 Left (Cols 1-3) = pellets, A1 Right (Cols 4-6) = clean 1.7mL output tubes (0 swaps!).
+    # - >12 samples: Pause once to place clean 1.7mL output tube rack on A1.
     if two_stage_polish:
-        # Stage 9a: Transfer intermediate eluate (22 uL or 40 uL) into elution_plate Cols 5-8
+        protocol.move_labware(elution_plate, "C2", use_gripper=True)
         for mode, _, clean, _, col_idx in targets:
             polish_well = (
                 elution_plate.rows()[0][4 + col_idx]
@@ -700,48 +735,47 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             finally:
                 p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
 
-        # Swap Deep-Well (C1) <-> Elution Plate (C2) via A2 so Elution Plate sits on C1 Magnetic Block
         protocol.move_labware(plate, "A2", use_gripper=True)
         protocol.move_labware(elution_plate, mag, use_gripper=True)
         protocol.move_labware(plate, "C2", use_gripper=True)
         protocol.delay(minutes=1.0, msg="Secondary magnetic bead polish on C1 (elution plate Cols 5-8)")
 
-        # Stage 9b: Ultra-slow (15 uL/s) exact final volume (15 uL or 30 uL) -> clean Cols 1-4 on C1!
-        for mode, _, _, out_well, col_idx in targets:
-            polish_well = (
-                elution_plate.rows()[0][4 + col_idx]
-                if mode == "ALL"
-                else elution_plate.rows_by_name()[PARTIAL_NOZZLE_MAP[rem_samples][1]][4 + col_idx]
-            )
-            prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
-            p8.flow_rate.aspirate = 15
-            p8.flow_rate.dispense = 25
-            try:
-                pick_200(mode)
-                p8.aspirate(elution_recovery_ul, polish_well.bottom(LOW_VOL_HEIGHT_MM))
-                p8.dispense(elution_recovery_ul, out_well.bottom(1.0))
-                p8.blow_out(out_well.top(-2))
-                drop_8ch()
-            finally:
-                p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
-        final_slot = "C1"
+        src_wells = [elution_plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
+        asp_rate_final = 15
     else:
-        for mode, _, clean, out_well, _ in targets:
-            prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
-            p8.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE
-            p8.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
-            try:
-                pick_200(mode)
-                p8.aspirate(elution_recovery_ul, clean.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=0, y=0, z=0)))
-                p8.dispense(elution_recovery_ul, out_well.bottom(1.0))
-                p8.blow_out(out_well.top(-2))
-                drop_8ch()
-            finally:
-                p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
-        final_slot = "C2"
+        src_wells = [plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
+        asp_rate_final = 20
 
+    if n_samples > 12:
+        protocol.pause(
+            f"최종 DNA 회수 직전! A1 펠릿 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
+        )
+        out_tube_wells = tube_wells_ordered
+    else:
+        out_tube_wells = tube_wells_ordered[12:]
+
+    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    p1.flow_rate.aspirate = asp_rate_final
+    p1.flow_rate.dispense = 25
+    try:
+        for s in range(n_samples):
+            if n_samples > 24 and s == 24:
+                protocol.pause(
+                    f"1~24번 1.7mL 최종 DNA 회수 완료! A1에 25~{n_samples}번 새 1.7mL 튜브랙을 올리고 Resume을 눌러주세요."
+                )
+            src_w = src_wells[s]
+            dst_tube = out_tube_wells[s % 24]
+            pick_200_1ch()
+            p1.aspirate(elution_recovery_ul, src_w.bottom(LOW_VOL_HEIGHT_MM))
+            p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
+            p1.blow_out(dst_tube.top(-2))
+            p1.drop_tip(trash)
+    finally:
+        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1
+
+    tube_loc = "A1 Cols 4-6 (right half)" if n_samples <= 12 else "A1 clean 1.7mL tubes"
     protocol.comment(
-        f"DONE [BioFACT DaBead v1 | 1.7mL + 200uL Precision | {p.batch_mode} | {n_samples} samples ({mode_desc})]: "
-        f"Clean DNA in {final_slot} Cols 1-{math.ceil(n_samples / 8)} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "
+        f"DONE [BioFACT DaBead v1 | 1.7mL -> 1.7mL | 200uL Precision | {n_samples} samples ({mode_desc})]: "
+        f"Clean DNA in {tube_loc} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "
         f"Total tips used: {tips_1000_used}x 1000uL + {tips_200_used}x 200uL = {tips_1000_used + tips_200_used}."
     )

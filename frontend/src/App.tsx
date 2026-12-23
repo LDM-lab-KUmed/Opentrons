@@ -54,10 +54,10 @@ const ASSAY_META: Array<{
 ];
 
 const CHECKLIST_ITEMS = [
-  { key: 'plate_loaded', label: 'A1 24구 1.7 mL 튜브랙에 상등액 버린 펠릿 튜브(뚜껑 개방)를 꽂고, C2에 빈 96 딥웰 플레이트를 올렸어요' },
+  { key: 'plate_loaded', label: 'A1 24구 튜브랙에 펠릿(12개 이하: 1~3열 펠릿 + 4~6열 새 1.7 mL 회수 튜브, 뚜껑 개방)과 C2 빈 딥웰을 올렸어요' },
   { key: 'tips_ok', label: '팁랙 뚜껑을 모두 벗겼어요 (D2 1000 µL #1, B4 예비 1000 µL #2, A4 200 µL 정밀 팁)' },
   { key: 'modules_ok', label: 'D1 Heater-Shaker(96웰 어댑터·위 비움), C1 자석 블록, C3 시약 리저버, B3 80% EtOH 전용통을 확인했어요' },
-  { key: 'trash_ok', label: 'A2·A3·B1은 완전히 비워두고, B2 폐액통·D3 쓰레기통을 비웠고, C4에 새 96웰 용출 플레이트를 올렸어요' },
+  { key: 'trash_ok', label: 'A2·A3·B1은 비워두고, B2 폐액통·D3 쓰레기통 비움, C4에 빈 96웰 PCR 플레이트(15/30 µL 2차 정제용)를 올렸어요' },
   { key: 'gripper_clear', label: '그리퍼 이동 경로 및 D1 Heater-Shaker 래치 주변에 장애물이 없고 문을 닫았어요' },
 ];
 
