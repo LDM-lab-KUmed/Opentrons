@@ -488,9 +488,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             if not free_cols:
                 _reset_200_rack()
                 free_cols = list(range(12))
-            for c in free_cols:
-                used_full_200_cols.add(c)
-            p1_200_queue = [w for c in free_cols for w in tiprack_200.columns()[c]]
+            c = free_cols[0]
+            used_full_200_cols.add(c)
+            p1_200_queue = list(tiprack_200.columns()[c])
         p1.pick_up_tip(p1_200_queue.pop(0))
         tips_200_used += 1
 
@@ -538,13 +538,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             full_cols,
         ))
 
-    # C3 12-Well Reservoir — starts cleanly at A1 (PM1 is in A1:D6..A6 tubes; 80% EtOH is in B3 195 mL reservoir!)
+    # C3 12-Well Reservoir — contiguous A1-A9 (PM1 & NanoBeads are in A1 1.7mL tubes; 80% EtOH is in B3 195 mL!)
     p2 = res["A1"]
     pc = res["A2"]
     pb_wells = [res["A3"], res["A4"]]
-    bead_well = res["A5"]
-    we_wells = [res["A6"], res["A7"], res["A8"], res["A9"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
-    elution_buf = res["A10"]
+    we_wells = [res["A5"], res["A6"], res["A7"], res["A8"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
+    elution_buf = res["A9"]
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
@@ -657,19 +656,20 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
     protocol.pause(
-        f"[MagListo v27 | 1.7mL Tubes + A1:D6 PM1 + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
-        "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5, PM1 in Col 6 (D6->A6, 6 samples/tube), <=10: Cols 4-6(A4-B6) clean output tubes; "
+        f"[MagListo v27 | 1.7mL Tubes + A1 PM1(D6-B6) & NanoBeads(A6) + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
+        "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in D6->B6 (6/tube), NanoBeads in A6 (+D5 if >24), <=8: Cols 4-5 clean output tubes; "
         "(2) A2, A3, B1, C4 EMPTY; (3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A10), D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A9), D1 HS (1000 rpm), D3 Trash."
     )
 
-    # ======================== STEP 1: PM1 (A1:D6..A6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
+    # ======================== STEP 1: PM1 (A1:D6..B6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
     tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, ..., A6..D6
-    pm1_tubes = [tube_rack["D6"], tube_rack["C6"], tube_rack["B6"], tube_rack["A6"]]  # Up to 4x 1.7mL PM1 tubes (6 samples/tube)
+    pm1_tubes = [tube_rack["D6"], tube_rack["C6"], tube_rack["B6"]]       # Up to 3x 1.7mL PM1 tubes (6 samples/tube = 18/rack)
+    bead_tubes = [tube_rack["A6"], tube_rack["D5"]]                       # A6: NanoBeads #1 (1-24 or 1-16), D5: #2 (17-32 if n>24)
     plate_sample_wells = [plate.columns()[s // 8][s % 8] for s in range(n_samples)]
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
-        """Multi-dispense 200 uL PM1 from A1 Col 6 1.7mL conical tubes (+40 uL disposal vol, chunk-wise nanobead remix)."""
+        """Multi-dispense 200 uL PM1 from A1 D6..B6 1.7mL conical tubes (+40 uL disposal vol, vigorous jet-mix)."""
         p1.pick_up_tip(p1_tip_queue.pop(0))
         nonlocal tips_1000_used
         tips_1000_used += 1
@@ -691,7 +691,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             disposal_ul = 40
             p1.aspirate(chunk * PM1_UL + disposal_ul, pm1_src.bottom(TUBE_ASPIRATE_MM))
             for k in range(chunk):
-                p1.dispense(PM1_UL, tube_wells_ordered[(idx + k) % 20].top(-2))
+                p1.dispense(PM1_UL, tube_wells_ordered[(idx + k) % 18].top(-2))
             # Return clean disposal volume to PM1 tube (tip never touched pellets -> Taint = empty)
             p1.dispense(disposal_ul, pm1_src.top(-3))
             p1.blow_out(pm1_src.top(-3))
@@ -699,17 +699,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     for s in range(n_samples):
         if s == 0:
-            _batch_dispense_pm1(0, min(20, n_samples))
-        elif s == 20:
+            _batch_dispense_pm1(0, min(18, n_samples))
+        elif s == 18:
+            bead_hint = "A6+D5" if n_samples > 24 else "A6"
             protocol.pause(
-                f"1~20번 1.7mL 튜브 현탁 완료! A1에 21~{n_samples}번 펠릿(1~3열) + 추가 PM1 튜브(6열 D6~C6)를 올리고 Resume을 눌러주세요."
+                f"1~18번 1.7mL 튜브 현탁 완료! A1에 19~{n_samples}번 펠릿(1~4열) + 추가 PM1(D6~B6) + NanoBeads({bead_hint})를 올리고 Resume을 눌러주세요."
             )
-            _batch_dispense_pm1(20, n_samples)
+            _batch_dispense_pm1(18, n_samples)
         else:
             p1.pick_up_tip(p1_tip_queue.pop(0))
             tips_1000_used += 1
 
-        src_tube = tube_wells_ordered[s % 20]
+        src_tube = tube_wells_ordered[s % 18]
         dst_well = plate_sample_wells[s]
 
         # Pre-lysis intact cells: faster resuspension (350/450 uL/s, zero gDNA shear) + slow z=0.5mm cone recovery (+5-7% yield)
@@ -789,16 +790,43 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     protocol.move_labware(plate, "C2", use_gripper=True)
 
-    # ======================== STEP 5: PB (1000uL) + NANO BEADS (200uL PRECISION) + D1 1000 RPM ========================
+    # ======================== STEP 5: PB (1000uL) + NANO BEADS (A1:A6 1.7mL TUBE, p1 SINGLE 200uL TIP!) + D1 1000 RPM ========================
     dispense_above_all(lambda col_idx: pb_wells[min(1, col_idx // 2)], PB_UL, lambda t: t[3])
-    # Precision 200 uL tips for 50 uL NanoBeads — 80 uL @ z=0.8mm guarantees h_min >= 1.68mm for all n=1..32!
-    dispense_above_all(
-        lambda _: bead_well,
-        NANO_BEAD_UL,
-        lambda t: t[3],
-        use_200=True,
-        premix_src=(bead_well, 10, 80),
-    )
+
+    # Precision 200 uL single tip (p1) draws NanoBeads from A1:A6 (+ D5 if n>24) 1.7mL conical tube:
+    # - Vigorous jet-mixing (350/500 uL/s, 10x 150uL first draw / 4x subsequent, slow last cycle)
+    # - Multi-dispense 3x 50 uL + 20 uL disposal (170 uL <= 200 uL), non-contact at top(-3) -> saves 3-7x 200uL tips & ~1 mL beads!
+    clean_sample_wells = [plate.columns()[2 * col_stride + (s // 8)][s % 8] for s in range(n_samples)]
+    per_bead_tube = 24 if n_samples <= 24 else 16
+    prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    try:
+        pick_200_1ch()
+        s_idx = 0
+        while s_idx < n_samples:
+            b_src = bead_tubes[s_idx // per_bead_tube]
+            rem_in_bt = per_bead_tube - (s_idx % per_bead_tube)
+            reps = 10 if (s_idx % per_bead_tube) == 0 else 4
+            p1.flow_rate.aspirate = NANOBEAD_MIX_ASPIRATE_RATE
+            p1.flow_rate.dispense = NANOBEAD_MIX_DISPENSE_RATE
+            for r_i in range(reps):
+                if r_i == reps - 1:
+                    p1.flow_rate.aspirate = 60
+                    p1.flow_rate.dispense = 60
+                p1.aspirate(150, b_src.bottom(RES_ASPIRATE_MM))
+                p1.dispense(150, b_src.bottom(0.6))
+            chunk = min(3, rem_in_bt, n_samples - s_idx)  # up to 3 x 50 + 20 disposal = 170 uL <= 200 uL
+            disposal_ul = 20
+            p1.flow_rate.aspirate = 100
+            p1.flow_rate.dispense = 150
+            p1.aspirate(chunk * NANO_BEAD_UL + disposal_ul, b_src.bottom(RES_ASPIRATE_MM))
+            for k in range(chunk):
+                p1.dispense(NANO_BEAD_UL, clean_sample_wells[s_idx + k].top(-3))
+            p1.dispense(disposal_ul, b_src.top(-3))
+            p1.blow_out(b_src.top(-3))
+            s_idx += chunk
+        p1.drop_tip(trash)
+    finally:
+        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead
     mount_200_on_d2(False)
 
     if p.use_heater_shaker and hs is not None:
@@ -1033,14 +1061,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         asp_rate_final = 8
         final_z_mm = LOW_VOL_HEIGHT_MM
 
-    if n_samples > 10:
+    if n_samples > 8:
         protocol.pause(
-            f"최종 DNA 회수 직전! A1 펠릿+PM1 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
+            f"최종 DNA 회수 직전! A1 펠릿+시약 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
         )
         out_tube_wells = tube_wells_ordered
     else:
-        # n <= 10: A4..D4 (4), A5..D5 (4), A6..B6 (2) = 10 clean output slots (disjoint from C6/D6 PM1 tubes!)
-        out_tube_wells = tube_wells_ordered[12:22]
+        # n <= 8: A4..D4 (4), A5..D5 (4) = 8 clean output slots (disjoint from Col 6 reagent tubes A6/B6/C6/D6!)
+        out_tube_wells = tube_wells_ordered[12:20]
 
     prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     p1.flow_rate.aspirate = asp_rate_final
