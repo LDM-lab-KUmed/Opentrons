@@ -78,7 +78,7 @@ pub struct RunRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct RobotLog {
     pub id: i64,
-    pub run_id: i64,
+    pub run_id: Option<i64>,
     pub log_level: String,
     pub error_code: Option<String>,
     pub error_type: Option<String>,

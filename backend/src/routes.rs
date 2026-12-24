@@ -24,7 +24,7 @@ use crate::models::{
     UpdateGapPolicyInput, UpdateRequestStatusInput, UpdateSampleRequestInput,
     WellAssignmentWithRequester,
 };
-use crate::poller::{ensure_today_batches, AppState};
+use crate::poller::{ensure_today_batches, record_system_error, sync_run_errors_from_robot, AppState};
 use crate::well_mapper::assign_wells;
 
 pub fn build_router(state: AppState) -> Router {
@@ -121,7 +121,7 @@ async fn recalc_total_samples(state: &AppState, batch_id: i64) -> Result<i32, sq
 
 async fn active_run_count(state: &AppState) -> i64 {
     sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM runs WHERE status IN ('idle', 'running', 'paused', 'awaiting-recovery', 'stop-requested')",
+        "SELECT COUNT(*) FROM runs WHERE status NOT IN ('succeeded', 'failed', 'stopped')",
     )
     .fetch_one(&state.pool)
     .await
@@ -799,7 +799,7 @@ async fn reopen_batch(
 
     // Guard: never wipe well_assignments while a staged/running Flex job references this batch
     let batch_active_runs: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM runs WHERE batch_id = $1 AND status IN ('idle', 'running', 'paused', 'awaiting-recovery', 'stop-requested')",
+        "SELECT COUNT(*) FROM runs WHERE batch_id = $1 AND status NOT IN ('succeeded', 'failed', 'stopped')",
     )
     .bind(batch_id)
     .fetch_one(&mut *tx)
@@ -1136,19 +1136,48 @@ async fn trigger_run(
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.config.robot_url.contains("mock");
 
-    let remote_protocol_id = state
+    let remote_protocol_id = match state
         .robot
         .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    {
+        Ok(id) => id,
+        Err(e) => {
+            let code = if e.contains("analysis") { "4000" } else { "5000" };
+            record_system_error(
+                &state.pool,
+                None,
+                code,
+                "ProtocolUploadOrAnalysisFailed",
+                &e,
+                json!({"stage": "trigger_run.upload", "batch_id": batch_id, "protocol": protocol_filename, "triggered_by": input.triggered_by}),
+            )
+            .await;
+            return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+        }
+    };
 
     let (rt_files, data_file_id) = if protocol_text.contains("well_map_csv") || is_mock_robot {
         let csv_str = build_well_map_csv(&wells);
-        let fid = state
+        let fid = match state
             .robot
             .upload_data_file(&format!("batch_{}_wells.csv", batch_id), csv_str.into_bytes())
             .await
-            .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+        {
+            Ok(id) => id,
+            Err(e) => {
+                record_system_error(
+                    &state.pool,
+                    None,
+                    "5000",
+                    "DataFileUploadFailed",
+                    &e,
+                    json!({"stage": "trigger_run.data_file", "batch_id": batch_id}),
+                )
+                .await;
+                return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+            }
+        };
         (json!({ "well_map_csv": fid }), Some(fid))
     } else {
         (json!({}), None)
@@ -1170,11 +1199,25 @@ async fn trigger_run(
         }
     }
 
-    let opentrons_run_id = state
+    let opentrons_run_id = match state
         .robot
         .create_run(&remote_protocol_id, rt_params, rt_files)
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    {
+        Ok(id) => id,
+        Err(e) => {
+            record_system_error(
+                &state.pool,
+                None,
+                "4000",
+                "CreateRunFailed",
+                &e,
+                json!({"stage": "trigger_run.create_run", "batch_id": batch_id, "protocol": protocol_filename}),
+            )
+            .await;
+            return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+        }
+    };
 
     if let Ok(offsets) = state.robot.get_labware_offsets().await {
         let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
@@ -1330,11 +1373,26 @@ async fn trigger_quick_run(
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.config.robot_url.contains("mock");
 
-    let remote_protocol_id = state
+    let remote_protocol_id = match state
         .robot
         .upload_protocol_and_labware(&protocol_filename, protocol_bytes, &state.config.labware_dir)
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    {
+        Ok(id) => id,
+        Err(e) => {
+            let code = if e.contains("analysis") { "4000" } else { "5000" };
+            record_system_error(
+                &state.pool,
+                None,
+                code,
+                "ProtocolUploadOrAnalysisFailed",
+                &e,
+                json!({"stage": "quick_run.upload", "assay_type": input.assay_type, "sample_count": input.sample_count, "protocol": protocol_filename, "triggered_by": input.triggered_by}),
+            )
+            .await;
+            return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+        }
+    };
 
     let mut rt_params = json!({
         "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
@@ -1352,11 +1410,25 @@ async fn trigger_quick_run(
         }
     }
 
-    let opentrons_run_id = state
+    let opentrons_run_id = match state
         .robot
         .create_run(&remote_protocol_id, rt_params, json!({}))
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    {
+        Ok(id) => id,
+        Err(e) => {
+            record_system_error(
+                &state.pool,
+                None,
+                "4000",
+                "CreateRunFailed",
+                &e,
+                json!({"stage": "quick_run.create_run", "assay_type": input.assay_type, "sample_count": input.sample_count, "protocol": protocol_filename}),
+            )
+            .await;
+            return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+        }
+    };
 
     if let Ok(offsets) = state.robot.get_labware_offsets().await {
         let _ = state.robot.attach_labware_offsets(&opentrons_run_id, &offsets).await;
@@ -1467,11 +1539,27 @@ async fn issue_run_action(
         ));
     }
 
-    state
+    // Before stopping, flush all latest Flex run & command errors into PostgreSQL so zero errors are lost on E-Stop!
+    if input.action == "stop" {
+        let _ = sync_run_errors_from_robot(&state, &run).await;
+    }
+
+    if let Err(e) = state
         .robot
         .issue_action(&run.opentrons_run_id, &input.action)
         .await
-        .map_err(|e| err_resp(StatusCode::BAD_GATEWAY, e))?;
+    {
+        record_system_error(
+            &state.pool,
+            Some(run.id),
+            "5000",
+            "RunActionFailed",
+            &e,
+            json!({"action": input.action, "opentrons_run_id": run.opentrons_run_id}),
+        )
+        .await;
+        return Err(err_resp(StatusCode::BAD_GATEWAY, e));
+    }
 
     match input.action.as_str() {
         "play" => {
@@ -1493,6 +1581,8 @@ async fn issue_run_action(
                 .await;
         }
         "stop" => {
+            // Re-sync one more time right after stop in case Flex emitted a final error on stop
+            let _ = sync_run_errors_from_robot(&state, &run).await;
             let _ = sqlx::query("UPDATE runs SET status = 'stopped', ended_at = NOW() WHERE id = $1")
                 .bind(run.id)
                 .execute(&state.pool)

@@ -2301,7 +2301,7 @@ export const App: React.FC = () => {
             </div>
             <div className="btn-row" style={{ marginBottom: 14 }}>
               <input
-                placeholder="에러 코드 검색 (예: 3001)"
+                placeholder="에러 코드 검색 (예: 3003, 2017)"
                 value={logErrorCode}
                 onChange={(e) => setLogErrorCode(e.target.value)}
               />
@@ -2336,7 +2336,7 @@ export const App: React.FC = () => {
                     logs.map((l) => (
                       <tr key={l.id}>
                         <td>{formatKstTime(l.created_at)}</td>
-                        <td>#{l.run_id}</td>
+                        <td>{l.run_id != null ? `#${l.run_id}` : '사전/시스템'}</td>
                         <td>
                           <span className={`pill ${l.log_level}`}>
                             {l.log_level === 'error' ? '에러' : '기록'}

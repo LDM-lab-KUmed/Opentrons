@@ -67,7 +67,7 @@ export interface BatchDetail {
 
 export interface RobotLog {
   id: number;
-  run_id: number;
+  run_id: number | null;
   log_level: string;
   error_code: string | null;
   error_type: string | null;
