@@ -538,14 +538,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             full_cols,
         ))
 
-    # C3 12-Well Reservoir (80% EtOH is in dedicated B3 195 mL reservoir!)
-    pm1 = res["A1"]
-    p2 = res["A2"]
-    pc = res["A3"]
-    pb_wells = [res["A4"], res["A5"]]
-    bead_well = res["A6"]
-    we_wells = [res["A7"], res["A8"], res["A9"], res["A10"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
-    elution_buf = res["A12"]
+    # C3 12-Well Reservoir — starts cleanly at A1 (PM1 is in A1:D6..A6 tubes; 80% EtOH is in B3 195 mL reservoir!)
+    p2 = res["A1"]
+    pc = res["A2"]
+    pb_wells = [res["A3"], res["A4"]]
+    bead_well = res["A5"]
+    we_wells = [res["A6"], res["A7"], res["A8"], res["A9"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
+    elution_buf = res["A10"]
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
@@ -661,7 +660,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         f"[MagListo v27 | 1.7mL Tubes + A1:D6 PM1 + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5, PM1 in Col 6 (D6->A6, 6 samples/tube), <=10: Cols 4-6(A4-B6) clean output tubes; "
         "(2) A2, A3, B1, C4 EMPTY; (3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A2-A10, A12; A1 EMPTY), D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A10), D1 HS (1000 rpm), D3 Trash."
     )
 
     # ======================== STEP 1: PM1 (A1:D6..A6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
