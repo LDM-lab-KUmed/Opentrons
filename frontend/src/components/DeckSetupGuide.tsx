@@ -169,9 +169,10 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
           <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#16a34a" strokeWidth="1.8" />
           {[0, 1, 2, 3, 4, 5].map((c) =>
             [0, 1, 2, 3].map((r) => {
-              const isPm1Dot = isMaglisto && c === 5 && r >= 2;
-              const fill = isPm1Dot ? '#f97316' : c < 3 ? '#22c55e' : '#38bdf8';
-              return <circle key={`${r}-${c}`} cx={9 + c * 9.2} cy={8 + r * 7.2} r="2.6" fill={fill} opacity={0.9} />;
+              const isBeadDot = isMaglisto && c === 5 && r === 0;
+              const isPm1Dot = isMaglisto && c === 5 && r >= 1;
+              const fill = isBeadDot ? '#9333ea' : isPm1Dot ? '#f97316' : c < 2 ? '#22c55e' : c >= 3 && c < 5 ? '#38bdf8' : '#cbd5e1';
+              return <circle key={`${r}-${c}`} cx={9 + c * 9.2} cy={8 + r * 7.2} r="2.6" fill={fill} opacity={0.92} />;
             }),
           )}
         </svg>
@@ -189,7 +190,7 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
               height="28"
               rx="1"
               fill={
-                i === 0 ? '#818cf8' : i === 1 ? '#a78bfa' : i < 4 ? '#f59e0b' : i === 4 ? '#78716c' : i < 9 ? '#06b6d4' : i === 9 ? '#ec4899' : '#e2e8f0'
+                i === 0 ? '#818cf8' : i === 1 ? '#a78bfa' : i < 4 ? '#f59e0b' : i < 8 ? '#06b6d4' : i === 8 ? '#ec4899' : '#e2e8f0'
               }
             />
           ))}
@@ -464,7 +465,10 @@ export const DeckSetupGuide: React.FC<Props> = ({
             <div className="tuberack-legend">
               <span className="tr-chip pellet">● 펠릿 튜브 (상층액 버린 균체)</span>
               {isMaglisto && (
-                <span className="tr-chip pm1">● PM1 (D6→B6) & NanoBeads (A6{nSamples > 24 ? '·D5' : ''}) — C3에 넣지 마세요!</span>
+                <>
+                  <span className="tr-chip pm1">● PM1 1.7 mL 튜브 (6열 D6→B6)</span>
+                  <span className="tr-chip bead">● NanoBeads 1.7 mL 튜브 (A6{nSamples > 24 ? '·D5' : ''} · C3 제외!)</span>
+                </>
               )}
               {nSamples <= singleRackMax ? (
                 <span className="tr-chip elute">● 새 빈 1.7 mL 튜브 (최종 DNA 회수용 · 동시 장착)</span>
@@ -494,18 +498,20 @@ export const DeckSetupGuide: React.FC<Props> = ({
                     const isElute =
                       pm1Ml == null && beadMl == null && nSamples <= singleRackMax && cIdx >= 3 && slotIdx - 12 < nSamples;
                     const kindClass =
-                      pm1Ml != null || beadMl != null
-                        ? 'pm1'
-                        : isPellet
-                          ? 'pellet'
-                          : isElute
-                            ? 'elute'
-                            : 'empty';
+                      beadMl != null
+                        ? 'bead'
+                        : pm1Ml != null
+                          ? 'pm1'
+                          : isPellet
+                            ? 'pellet'
+                            : isElute
+                              ? 'elute'
+                              : 'empty';
                     const label =
-                      pm1Ml != null
-                        ? `PM1 ${pm1Ml.toFixed(1)}mL`
-                        : beadMl != null
-                          ? `Bead ${beadMl.toFixed(1)}mL`
+                      beadMl != null
+                        ? `Bead ${beadMl.toFixed(1)}mL`
+                        : pm1Ml != null
+                          ? `PM1 ${pm1Ml.toFixed(1)}mL`
                           : isPellet
                             ? `펠릿 #${slotIdx + 1}`
                             : isElute

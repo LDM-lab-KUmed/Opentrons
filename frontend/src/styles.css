@@ -1393,6 +1393,12 @@ tbody tr:hover {
   border: 1px solid #fdba74;
 }
 
+.tr-chip.bead {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border: 1px solid #c084fc;
+}
+
 .tr-chip.elute {
   background: #e0f2fe;
   color: #0369a1;
@@ -1446,6 +1452,12 @@ tbody tr:hover {
   background: #ffedd5;
   border-color: #f97316;
   color: #9a3412;
+}
+
+.tr-well.bead {
+  background: #f3e8ff;
+  border-color: #9333ea;
+  color: #581c87;
 }
 
 .tr-well.elute {

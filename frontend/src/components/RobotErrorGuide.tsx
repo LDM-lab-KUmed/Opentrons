@@ -68,7 +68,7 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
       'C3 12-Well 리저버 또는 B3 80% EtOH 통의 시약량이 데드볼륨보다 적거나, 2칸/4칸 분할 시약을 잘못된 칸에 넣었을 때 발생합니다.',
     stepsKo: [
       '웹 대시보드의 [덱 구성 · 시약량 가이드] 표와 실제 C3(A1~A12) / B3 에탄올통 충전량을 비교합니다.',
-      'MagListo WE(A7~A10, 8개당 1칸), PB(A4~A5, 16개당 1칸), B3 EtOH(데드볼륨 15 mL 포함)가 맞는지 확인합니다.',
+      'MagListo C3: PB(A3~A4, 16개당 1칸)·WE(A5~A8, 8개당 1칸), A1 튜브랙: PM1(D6~B6)·NanoBeads(A6), B3 EtOH(데드볼륨 15 mL 포함)가 맞는지 확인합니다.',
       '부족한 시약을 보충한 뒤 Flex 터치스크린/앱에서 Resume을 누르세요.',
     ],
     preventTipKo: '웹 가이드의 mL 수치는 데드볼륨까지 수학 검증된 최소량이므로 그대로 채워주세요.',
