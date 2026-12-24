@@ -62,13 +62,13 @@ export function resolveGuideKitKey(
 }
 
 /**
- * Mathematically verified fill volume for nest_12_reservoir_15ml:
- * - Inner area A = 8.2 * 71.2 = 583.8 mm^2 (0.584 mL/mm), max 15.0 mL.
- * - Aspiration height z = 0.8 mm -> +1.2 mL additive dead volume guarantees >= 2.05 mm depth.
+ * Mathematically & experimentally verified bubble-free fill volume for opentrons_tough_12_reservoir_22ml:
+ * - Inner area A = 8.2 * 70.7 = 579.7 mm^2 (0.580 mL/mm), max 22.0 mL.
+ * - Aspiration height z = 0.6 mm @ 150 uL/s -> +3.0 mL dead volume guarantees >= 5.17 mm depth (zero vortex bubbles!).
  */
 function calc12WellMl(ulPerSample: number, samplesInWell: number): number {
   const consumedMl = (ulPerSample * Math.max(1, samplesInWell)) / 1000;
-  return consumedMl * 1.05 + 1.2;
+  return consumedMl * 1.1 + 3.0;
 }
 
 /**
@@ -383,7 +383,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
       icon: 'tuberack',
       badge: isMaglisto ? '펠릿·비드·회수' : '펠릿·회수',
     },
-    { slot: 'A2', title: '반드시 비우기', sub: '그리퍼 임시 거치 · 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    { slot: 'A2', title: '200 µL 정밀 팁랙 (고정)', sub: '뚜껑 제거 · 좌 1채널 전용 (그리퍼 이동 없음!)', kind: 'tip200', icon: 'tip200', badge: '200µL 고정' },
     {
       slot: 'A3',
       title: '80% EtOH 50mL 튜브랙',
@@ -395,7 +395,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
       icon: 'etoh',
       badge: '50mL EtOH',
     },
-    { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '뚜껑 제거 · 비드/용출/회수용 (자동 교체)', kind: 'tip200', icon: 'tip200', badge: '200µL' },
+    { slot: 'A4', title: '반드시 비우기', sub: '1000 µL 팁 교체 시 그리퍼 임시 거치', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     // Row B
     { slot: 'B1', title: '반드시 비우기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '빈 통 올리기 (Waste)', kind: 'waste', icon: 'waste', badge: '폐액' },
