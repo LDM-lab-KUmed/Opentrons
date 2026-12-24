@@ -87,7 +87,7 @@ ETOH_SHAKE_RPM = 1000
 ETOH_SHAKE_SEC = 30
 DEBRIS_SETTLE_MIN = 2.0
 BIND_MAG_MIN = 1.5
-ETOH_MAG_MIN = 1.0
+ETOH_MAG_MIN = 0.75
 ELUTION_HEAT_MIN = 1.5
 ELUTION_SHAKE_RPM = 1200
 ELUTION_MAG_MIN = 1.5
@@ -500,6 +500,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     src = src_fn(t[4])
                     dst = well_selector(t)
                     p8.aspirate(vol, src.bottom(RES_ASPIRATE_MM))
+                    protocol.delay(seconds=0.5)
                     if dispense_bottom_mm is not None:
                         loc = dst.bottom(dispense_bottom_mm)
                         p8.dispense(vol, loc)
@@ -633,6 +634,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.flow_rate.aspirate = 100
             p1.flow_rate.dispense = 150
             p1.aspirate(chunk * DABEAD_UL + disposal_ul, bead_well.bottom(RES_ASPIRATE_MM))
+            protocol.delay(seconds=0.5)
             for k in range(chunk):
                 p1.dispense(DABEAD_UL, clean_sample_wells[s_idx + k].top(-3))
             p1.dispense(disposal_ul, bead_well.top(-3))
@@ -688,11 +690,20 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     pick_1000_1ch()
     try:
         for wash_num in (1, 2):
-            protocol.move_labware(plate, "C2", use_gripper=True)
+            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                hs.open_labware_latch()
+                protocol.move_labware(plate, hs_adapter, use_gripper=True)
+                hs.close_labware_latch()
+            else:
+                protocol.move_labware(plate, "C2", use_gripper=True)
             tube_key = "A1" if (wash_num == 1 or n_samples <= 22) else "A2"
             etoh_tube = etoh_rack[tube_key]
             p1.flow_rate.aspirate = BULK_ASPIRATE_RATE
             p1.flow_rate.dispense = BULK_DISPENSE_RATE
+            if wash_num == 1:
+                z_pw = _etoh_50ml_z_mm(tube_key, 0.0)
+                p1.aspirate(500, etoh_tube.bottom(z_pw))
+                p1.dispense(500, etoh_tube.bottom(z_pw))
             for dst_w in clean_sample_wells:
                 z_asp = _etoh_50ml_z_mm(tube_key, ETOH_DISPENSE_UL)
                 p1.aspirate(ETOH_DISPENSE_UL, etoh_tube.bottom(z_asp))
@@ -704,8 +715,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             else:
                 p1.drop_tip(trash)
 
-            if p.use_heater_shaker and hs is not None:
-                shake_plate(mag, ETOH_SHAKE_RPM, ETOH_SHAKE_SEC, f"DaBead 80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
+            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                hs.set_and_wait_for_shake_speed(ETOH_SHAKE_RPM)
+                protocol.delay(seconds=ETOH_SHAKE_SEC, msg=f"DaBead 80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
+                hs.deactivate_shaker()
+                hs.open_labware_latch()
+                protocol.move_labware(plate, mag, use_gripper=True)
+                hs.close_labware_latch()
             else:
                 protocol.move_labware(plate, mag, use_gripper=True)
 
@@ -749,24 +765,32 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying DaBeads ({p.air_dry_minutes} min)")
 
     # Step 8: 56C Elution with Permanent A2 200uL Precision Tips (p1, ZERO Gripper swaps!)
-    protocol.move_labware(plate, "C2", use_gripper=True)
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+        hs.open_labware_latch()
+        protocol.move_labware(plate, hs_adapter, use_gripper=True)
+        hs.close_labware_latch()
         prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 60
         p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
         p1.flow_rate.blow_out = 30
         try:
             pick_200_1ch()
-            for dst_w in clean_sample_wells:
-                p1.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
-                p1.dispense(elution_add_ul, dst_w.bottom(ELUTION_NONCONTACT_MM))
+            disposal_ul = 16
+            max_per_draw = max(1, (200 - disposal_ul) // elution_add_ul) if elution_add_ul <= 90 else 1
+            idx = 0
+            while idx < n_samples:
+                chunk = min(max_per_draw, n_samples - idx)
+                extra = disposal_ul if chunk > 1 else 0
+                p1.aspirate(chunk * elution_add_ul + extra, elution_buf.bottom(RES_ASPIRATE_MM))
+                for k in range(chunk):
+                    p1.dispense(elution_add_ul, clean_sample_wells[idx + k].bottom(ELUTION_NONCONTACT_MM))
+                if extra > 0:
+                    p1.dispense(extra, elution_buf.top(-3))
                 p1.blow_out()
+                idx += chunk
             p1.drop_tip(trash)
         finally:
             p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
-        hs.open_labware_latch()
-        protocol.move_labware(plate, hs_adapter, use_gripper=True)
-        hs.close_labware_latch()
         hs.wait_for_temperature()
         hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
         protocol.delay(minutes=ELUTION_HEAT_MIN, msg="DaBead 56C elution shake on D1 (1200 rpm x 90s)")
@@ -776,6 +800,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
         hs.close_labware_latch()
     else:
+        protocol.move_labware(plate, "C2", use_gripper=True)
         prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.blow_out = 30
         try:
@@ -852,6 +877,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.aspirate(elution_recovery_ul, src_w.bottom(final_z_mm))
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
             p1.blow_out()
+            p1.touch_tip(dst_tube, radius=0.75, v_offset=-3.0, speed=20.0)
             p1.drop_tip(trash)
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1

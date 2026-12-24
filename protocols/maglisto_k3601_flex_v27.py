@@ -111,7 +111,7 @@ ETOH_SHAKE_SEC = 30
 DEBRIS_MAG_1_MIN = 1.5
 DEBRIS_MAG_2_MIN = 1.0
 BIND_MAG_MIN = 1.5
-ETOH_MAG_MIN = 1.0
+ETOH_MAG_MIN = 0.75
 WE_MAG_MIN = 0.5
 ELUTION_60C_MIN = 1.5
 ELUTION_SHAKE_RPM = 1200
@@ -576,6 +576,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     src = src_fn(t[5])
                     dst = well_selector(t)
                     p8.aspirate(vol, src.bottom(RES_ASPIRATE_MM))
+                    protocol.delay(seconds=0.5)
                     if dispense_bottom_mm is not None:
                         loc = dst.bottom(dispense_bottom_mm).move(Point(x=x_offset, y=0, z=0))
                         p8.dispense(vol, loc)
@@ -761,6 +762,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.flow_rate.aspirate = 100
             p1.flow_rate.dispense = 150
             p1.aspirate(chunk * NANO_BEAD_UL + disposal_ul, b_src.bottom(RES_ASPIRATE_MM))
+            protocol.delay(seconds=0.5)
             for k in range(chunk):
                 p1.dispense(NANO_BEAD_UL, clean_sample_wells[s_idx + k].top(-3))
             p1.dispense(disposal_ul, b_src.top(-3))
@@ -805,10 +807,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         else:
             drop_8ch()
 
-    # ======================== STEP 6 & 7: FULL-VOLUME 80% EtOH WASH x2 (A3 50mL CONICAL TUBES via p1) ========================
+    # ======================== STEP 6 & 7: FULL-VOLUME 80% EtOH WASH x2 (A3 50mL CONICAL TUBES via p1 -> DIRECT D1!) ========================
     # Dynamic liquid-level tracking inside 50 mL Falcon conical tube (depth=113 mm, A=607.4 mm^2, h_cone=18 mm):
     # - Starts at conservative 45 mL (user fills 45-50 mL). Keeps tip 15-25 mm submerged & pipette barrel >45 mm dry!
-    # - n <= 18: 1 tube (A3:A1, <=36 mL drawn); n > 18: 2 tubes (A3:A1 Wash #1, A3:A2 Wash #2, <=32 mL each).
+    # - Pre-wets tip once (500 uL) to saturate air cushion with EtOH vapor (zero dripping!) + moves C1 -> D1 directly (saves 2 Gripper moves!).
     etoh_tube_vol_ml: dict[str, float] = {"A1": 45.0, "A2": 45.0}
 
     def _etoh_50ml_z_mm(tube_key: str, draw_ul: float) -> float:
@@ -820,12 +822,23 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     prev_p1_etoh = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     pick_1000_1ch()
     try:
+        p1.flow_rate.aspirate = BULK_ASPIRATE_RATE
+        p1.flow_rate.dispense = BULK_DISPENSE_RATE
+        # Pre-wet 1000 uL tip with 80% EtOH once to eliminate dripping during travel
+        z_pw = _etoh_50ml_z_mm("A1", 0.0)
+        p1.aspirate(500, etoh_rack["A1"].bottom(z_pw))
+        p1.dispense(500, etoh_rack["A1"].bottom(z_pw))
+
         for wash_num in (1, 2):
-            protocol.move_labware(plate, "C2", use_gripper=True)
+            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                hs.open_labware_latch()
+                protocol.move_labware(plate, hs_adapter, use_gripper=True)
+                hs.close_labware_latch()
+            else:
+                protocol.move_labware(plate, "C2", use_gripper=True)
+
             tube_key = "A1" if (wash_num == 1 or n_samples <= 18) else "A2"
             etoh_tube = etoh_rack[tube_key]
-            p1.flow_rate.aspirate = BULK_ASPIRATE_RATE
-            p1.flow_rate.dispense = BULK_DISPENSE_RATE
             for dst_w in clean_sample_wells:
                 z_asp = _etoh_50ml_z_mm(tube_key, ETOH_DISPENSE_UL)
                 p1.aspirate(ETOH_DISPENSE_UL, etoh_tube.bottom(z_asp))
@@ -837,8 +850,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             else:
                 p1.drop_tip(trash)
 
-            if p.use_heater_shaker and hs is not None:
-                shake_plate(mag, ETOH_SHAKE_RPM, ETOH_SHAKE_SEC, f"80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
+            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                hs.set_and_wait_for_shake_speed(ETOH_SHAKE_RPM)
+                protocol.delay(seconds=ETOH_SHAKE_SEC, msg=f"80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
+                hs.deactivate_shaker()
+                hs.open_labware_latch()
+                protocol.move_labware(plate, mag, use_gripper=True)
+                hs.close_labware_latch()
             else:
                 protocol.move_labware(plate, mag, use_gripper=True)
 
@@ -950,26 +968,37 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if p.air_dry_minutes > 0:
         protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying beads on C1 ({p.air_dry_minutes} min)")
 
-    # ======================== STEP 9: 60C ELUTION WITH PERMANENT A2 200uL PRECISION TIPS (p1, ZERO SWAPS!) ========================
-    protocol.move_labware(plate, "C2", use_gripper=True)
+    # ======================== STEP 9: 60C ELUTION WITH PERMANENT A2 200uL PRECISION TIPS (DIRECT D1 + MULTI-DISPENSE!) ========================
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-        # Non-contact shared 200 uL tip (p1 from permanent A2) at bottom(8.0) (+4.65mm clearance!)
+        # Move dry plate directly C1 -> D1 (saves 1 Gripper move + pre-warms plate on 60C HS!)
+        hs.open_labware_latch()
+        protocol.move_labware(plate, hs_adapter, use_gripper=True)
+        hs.close_labware_latch()
+        # Non-contact shared 200 uL multi-dispense (+16 uL disposal vol when chunk > 1) at bottom(8.0) (+4.65mm clearance!)
         prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 60
         p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
         p1.flow_rate.blow_out = 30
         try:
             pick_200_1ch()
-            for dst_w in clean_sample_wells:
-                p1.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
-                p1.dispense(elution_add_ul, dst_w.bottom(ELUTION_NONCONTACT_MM))
-                p1.blow_out()
+            max_per_draw = max(1, (200 - 16) // elution_add_ul) if elution_add_ul <= 90 else 1
+            idx = 0
+            while idx < n_samples:
+                chunk = min(max_per_draw, n_samples - idx)
+                disposal_ul = 16 if chunk > 1 else 0
+                p1.aspirate(chunk * elution_add_ul + disposal_ul, elution_buf.bottom(RES_ASPIRATE_MM))
+                protocol.delay(seconds=0.5)
+                for k in range(chunk):
+                    p1.dispense(elution_add_ul, clean_sample_wells[idx + k].bottom(ELUTION_NONCONTACT_MM))
+                    if chunk == 1:
+                        p1.blow_out()
+                if disposal_ul > 0:
+                    p1.dispense(disposal_ul, elution_buf.top(-3))
+                    p1.blow_out()
+                idx += chunk
             p1.drop_tip(trash)
         finally:
             p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
-        hs.open_labware_latch()
-        protocol.move_labware(plate, hs_adapter, use_gripper=True)
-        hs.close_labware_latch()
         hs.wait_for_temperature()
         hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
         protocol.delay(minutes=ELUTION_60C_MIN, msg="60C heated elution shaking on D1 (1200 rpm x 90s)")
@@ -979,6 +1008,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
         hs.close_labware_latch()
     else:
+        protocol.move_labware(plate, "C2", use_gripper=True)
         prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.blow_out = 30
         try:
@@ -1061,6 +1091,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             )
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
             p1.blow_out()
+            p1.touch_tip(dst_tube, radius=0.75, v_offset=-3.0, speed=20.0)
             p1.drop_tip(trash)
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
