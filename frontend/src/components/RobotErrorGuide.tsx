@@ -27,7 +27,7 @@ export interface ErrorGuideEntry {
 export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   {
     key: 'overpressure',
-    codes: ['3001', 'PipetteOverpressure'],
+    codes: ['3006', '2018', 'PipetteOverpressure', 'Overpressure', 'TipHitWellBottom'],
     severity: 'critical',
     severityLabel: '긴급 · 피펫 압력 이상',
     titleKo: '피펫 팁이 막혔거나 튜브/웰 바닥에 닿았습니다',
@@ -43,55 +43,93 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   },
   {
     key: 'tip_pickup',
-    codes: ['3002', 'TipPickupError', 'TipNotAttached', 'TipAttachedError', 'NoTipDetected'],
+    codes: [
+      '3003',
+      '3004',
+      '3005',
+      '3012',
+      '2012',
+      '3018',
+      'TipPickupFailed',
+      'TipPickupError',
+      'TipPhysicallyMissing',
+      'TipPhysicallyAttached',
+      'TipNotAttached',
+      'TipAttachedError',
+      'NoTipDetected',
+      'TipDropFailed',
+      'UnexpectedTipRemoval',
+      'UnexpectedTipAttach',
+    ],
     severity: 'warning',
-    severityLabel: '현장 확인 · 팁 인식 오류',
-    titleKo: '팁을 집지 못했거나 팁랙 자리가 비어 있습니다',
-    shortSummary: '피펫 노즐에 팁이 정상 장착되지 않았거나, 이미 팁이 끼워진 상태입니다.',
+    severityLabel: '현장 확인 · 팁 장착/인식 오류',
+    titleKo: '팁이 노즐에 정상 장착되지 않았거나 팁랙 위치가 어긋났습니다',
+    shortSummary: '피펫 노즐이 팁을 집지 못했거나(Error 3003), 팁 탈착/잔류 센서가 이상을 감지했습니다.',
     causeKo:
-      'D2 / B4(1000 µL) 또는 A4(200 µL) 팁랙 뚜껑을 안 벗겼거나, 이전 실행 후 덜 채워진 팁랙을 올렸을 때 주로 발생합니다.',
+      'A2(200 µL 고정) · D2/B4(1000 µL) 팁랙 뚜껑을 안 벗겼거나, 팁랙이 슬롯 클립에 삐딱하게 안착됐거나, 이전 실행 후 빈 칸이 있는 팁랙을 올렸을 때 발생합니다.',
     stepsKo: [
-      'D2, B4(1000 µL) 및 A4(200 µL) 팁랙의 투명 뚜껑이 모두 제거되어 있는지 확인합니다.',
-      '팁랙이 슬롯 모서리 클립에 딱 맞게 끼워져 있는지, 빈 칸이 없는 새 팁랙인지 확인합니다.',
+      'A2(200 µL 고정), D2·B4(1000 µL) 팁랙의 투명 뚜껑이 모두 제거되어 있는지 확인합니다.',
+      '팁랙이 슬롯 모서리 클립에 수평으로 딱 맞게 끼워져 있는지, 빈 칸이 없는 새 팁랙인지 확인합니다.',
       '피펫 노즐에 팁이 남아있다면 손으로 빼고 Opentrons App에서 재시도(Retry) 또는 Resume을 누르세요.',
     ],
-    preventTipKo: '실행 전 웹 체크리스트에서 팁랙 뚜껑 제거 & 풀 랙 여부를 꼭 확인하세요.',
+    preventTipKo: '200 µL 팁랙은 A2에 고정 장착해 그리퍼 이동 없이 사용하며, 실행 전 뚜껑 제거·수평 안착을 꼭 확인하세요.',
   },
   {
     key: 'liquid_missing',
-    codes: ['3003', 'LiquidPresenceError', 'LiquidNotFound', 'LiquidHeight', 'InsufficientLiquid'],
+    codes: [
+      '2017',
+      'PipetteLiquidNotFound',
+      'LiquidPresenceError',
+      'LiquidNotFound',
+      'LiquidHeight',
+      'InsufficientLiquid',
+    ],
     severity: 'warning',
     severityLabel: '현장 확인 · 시약/액체 부족',
     titleKo: '리저버 또는 웰에서 액체가 감지되지 않았습니다',
-    shortSummary: '지정한 위치에 액체가 부족해 공기를 흡입하기 전 자동으로 멈췄습니다.',
+    shortSummary: '지정한 위치에 액체가 부족해 공기를 흡입하기 전 자동으로 멈췄습니다 (Error 2017).',
     causeKo:
-      'C3 12-Well 리저버 또는 B3 80% EtOH 통의 시약량이 데드볼륨보다 적거나, 2칸/4칸 분할 시약을 잘못된 칸에 넣었을 때 발생합니다.',
+      'C3 Opentrons Tough 22 mL 12-Well 리저버 또는 A3 50 mL 80% EtOH 튜브의 시약량이 데드볼륨보다 적거나, 잘못된 칸에 넣었을 때 발생합니다.',
     stepsKo: [
-      '웹 대시보드의 [덱 구성 · 시약량 가이드] 표와 실제 C3(A1~A12) / B3 에탄올통 충전량을 비교합니다.',
-      'MagListo C3: PB(A3~A4, 16개당 1칸)·WE(A6~A9, 8개당 1칸)·DW(A10), A1 튜브랙: PM1(D6~B6)·NanoBeads(A6), B3 EtOH(데드볼륨 15 mL 포함)가 맞는지 확인합니다.',
+      '웹 대시보드의 [덱 구성 · 시약량 가이드] 표와 실제 C3(A1~A10) / A3 50 mL 에탄올 튜브 충전량을 비교합니다.',
+      'MagListo C3: P2(A1)·PC(A2)·PB(A3~A4)·WE(A6~A9)·DW(A10, 각 +3.0 mL 데드볼륨), A1 튜브랙: PM1(D6~B6)·NanoBeads(A6), A3 50 mL EtOH(A1 45~50 mL)가 맞는지 확인합니다.',
       '부족한 시약을 보충한 뒤 Flex 터치스크린/앱에서 Resume을 누르세요.',
     ],
-    preventTipKo: '웹 가이드의 mL 수치는 데드볼륨까지 수학 검증된 최소량이므로 그대로 채워주세요.',
+    preventTipKo: '웹 가이드의 mL 수치는 버블 방지 데드볼륨(+3.0 mL)까지 반영된 기준량이므로 그대로 채워주세요.',
   },
   {
     key: 'gripper_collision',
-    codes: ['3004', 'Gripper', 'Collision', 'Stall', 'MoveLabware'],
+    codes: [
+      '2003',
+      '2015',
+      '3001',
+      '3002',
+      '3011',
+      'StallOrCollision',
+      'FailedGripperPickup',
+      'LabwareDropped',
+      'LabwareNotPickedUp',
+      'Gripper',
+      'Collision',
+      'Stall',
+      'MoveLabware',
+    ],
     severity: 'critical',
     severityLabel: '긴급 · 그리퍼/충돌 감지',
     titleKo: '그리퍼 이동 중 장애물 충돌 또는 플레이트 잡기 실패',
-    shortSummary: '플레이트/팁랙을 옮기던 그리퍼가 저항을 감지해 안전 정지했습니다.',
+    shortSummary: '플레이트/팁랙을 옮기던 그리퍼 또는 갠트리가 저항/충돌을 감지해 안전 정지했습니다.',
     causeKo:
-      'A2·A3·B1 비움 슬롯에 물건이 놓여 있거나, D1 Heater-Shaker 래치가 닫혀 있거나, 팁랙/플레이트가 삐딱하게 올려졌을 때 발생합니다.',
+      'A4·B1·B3·C4 비움 슬롯에 물건이 놓여 있거나, D1 Heater-Shaker 래치가 닫혀 있거나, 팁랙/플레이트가 삐딱하게 올려졌을 때 발생합니다.',
     stepsKo: [
-      'A2, A3, B1 슬롯이 완전히 비어 있는지 확인합니다 (부분 노즐·그리퍼 버퍼 전용).',
+      'A4, B1, B3, C4 슬롯이 완전히 비어 있는지 확인합니다 (부분 노즐·그리퍼 버퍼 전용).',
       'D1 Heater-Shaker 래치가 열려 있고 96-Well 어댑터 위에 플레이트가 수평으로 놓였는지 확인합니다.',
       '그리퍼에 플레이트가 걸려 있으면 두 손으로 안전하게 받친 뒤 정지(Stop) → 홈(Home) 후 재시작하세요.',
     ],
-    preventTipKo: 'A2·A3·B1 슬롯에는 절대 팁랙이나 튜브랙을 올려두지 마세요.',
+    preventTipKo: 'A4·B1·B3·C4 슬롯에는 절대 팁랙이나 튜브랙을 올려두지 마세요.',
   },
   {
     key: 'door_estop',
-    codes: ['2001', 'DoorOpen', 'EStop', 'Safety', 'Door'],
+    codes: ['3008', '3009', 'DoorOpen', 'EStop', 'E_STOP', 'Safety', 'Door'],
     severity: 'info',
     severityLabel: '안전 정지 · 도어/비상버튼',
     titleKo: '장비 전면 도어가 열렸거나 비상정지(E-Stop)가 눌렸습니다',
@@ -107,7 +145,7 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   },
   {
     key: 'heater_shaker',
-    codes: ['3005', 'HeaterShaker', 'Latch', 'Temperature', 'Module'],
+    codes: ['1003', '3015', 'HeaterShaker', 'Latch', 'Temperature', 'ModuleCommunication', 'ModuleNotPresent'],
     severity: 'warning',
     severityLabel: '모듈 이상 · D1 Heater-Shaker',
     titleKo: 'D1 Heater-Shaker 래치·진탕 또는 온도 제어 오류',
@@ -123,7 +161,7 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   },
   {
     key: 'protocol_deck',
-    codes: ['4000', '4012', 'PartialTip', 'ExceptionInProtocol', 'SAFETY LOCK'],
+    codes: ['2004', '4000', '4012', 'PartialTip', 'MotionPlanning', 'ExceptionInProtocol', 'SAFETY LOCK'],
     severity: 'warning',
     severityLabel: '프로토콜 · 덱 구성/안전잠금',
     titleKo: '덱 구성 불일치 또는 안전 잠금(체크리스트) 미해제',
@@ -177,11 +215,22 @@ export function matchErrorGuide(
   errorType?: string | null,
   detail?: string | null,
 ): ErrorGuideEntry {
+  const codeTrim = (errorCode ?? '').trim();
   const typeText = (errorType ?? '').toLowerCase();
-  const haystack = `${errorCode ?? ''} ${errorType ?? ''} ${detail ?? ''}`.toLowerCase();
+  const detailText = (detail ?? '').toLowerCase();
+  const haystack = `${codeTrim} ${typeText} ${detailText}`.toLowerCase();
   if (!haystack.trim()) return GENERIC_ERROR_GUIDE;
 
-  // Pass 1: Match specific errorType name first so semantic types override ambiguous numeric codes
+  // Pass 1: Exact official Opentrons numeric errorCode match (e.g. 3003 -> tip_pickup, 2017 -> liquid_missing)
+  if (codeTrim && /^\d+$/.test(codeTrim)) {
+    for (const entry of ERROR_GUIDE_CATALOG) {
+      if (entry.codes.includes(codeTrim)) {
+        return entry;
+      }
+    }
+  }
+
+  // Pass 2: Match semantic errorType name (e.g. tipPhysicallyMissing, pipetteOverpressure)
   if (typeText.trim()) {
     for (const entry of ERROR_GUIDE_CATALOG) {
       for (const token of entry.codes) {
@@ -192,18 +241,18 @@ export function matchErrorGuide(
     }
   }
 
-  // Pass 2: Match any errorCode / keyword across the full payload
+  // Pass 3: Match non-numeric semantic keywords in detail / full payload
   for (const entry of ERROR_GUIDE_CATALOG) {
     for (const token of entry.codes) {
-      if (haystack.includes(token.toLowerCase())) {
+      if (!/^\d+$/.test(token) && haystack.includes(token.toLowerCase())) {
         return entry;
       }
     }
   }
-  if (haystack.includes('tip') && (haystack.includes('pick') || haystack.includes('attach'))) {
+  if (haystack.includes('tip') && (haystack.includes('pick') || haystack.includes('attach') || haystack.includes('missing') || haystack.includes('drop'))) {
     return ERROR_GUIDE_CATALOG.find((e) => e.key === 'tip_pickup') ?? GENERIC_ERROR_GUIDE;
   }
-  if (haystack.includes('liquid') || haystack.includes('meniscus') || haystack.includes('empty')) {
+  if (haystack.includes('liquid') || haystack.includes('meniscus')) {
     return ERROR_GUIDE_CATALOG.find((e) => e.key === 'liquid_missing') ?? GENERIC_ERROR_GUIDE;
   }
   if (haystack.includes('pressure') || haystack.includes('clog')) {
@@ -264,7 +313,7 @@ export const ErrorIllustration: React.FC<{ category: ErrorCategoryKey }> = ({ ca
           <rect x="82" y="14" width="16" height="36" rx="3" fill="#334155" />
           <polygon points="85,50 95,50 92,60 88,60" fill="#64748b" />
           <text x="114" y="34" fontSize="10.5" fontWeight="800" fill="#b45309">팁 없음 / 뚜껑</text>
-          <text x="114" y="48" fontSize="9.5" fill="#92400e">D2·B4·A4 확인</text>
+          <text x="114" y="48" fontSize="9.5" fill="#92400e">A2·D2·B4 확인</text>
         </svg>
       );
     case 'liquid_missing':
@@ -280,7 +329,7 @@ export const ErrorIllustration: React.FC<{ category: ErrorCategoryKey }> = ({ ca
           {/* Air bubbles */}
           <circle cx="90" cy="88" r="3" fill="none" stroke="#e11d48" strokeWidth="1.8" />
           <text x="108" y="32" fontSize="10.5" fontWeight="800" fill="#0369a1">수위 부족!</text>
-          <text x="108" y="45" fontSize="9" fill="#0c4a6e">C3 / B3 보충</text>
+          <text x="108" y="45" fontSize="9" fill="#0c4a6e">C3 / A3 보충</text>
         </svg>
       );
     case 'gripper_collision':
@@ -295,7 +344,7 @@ export const ErrorIllustration: React.FC<{ category: ErrorCategoryKey }> = ({ ca
           <rect x="58" y="64" width="64" height="24" rx="4" fill="#cbd5e1" stroke="#475569" strokeWidth="2" transform="rotate(-7 90 76)" />
           {/* Collision spark */}
           <path d="M44 68 L52 74 L44 80 M136 68 L128 74 L136 80" fill="none" stroke="#e11d48" strokeWidth="2.5" strokeLinecap="round" />
-          <text x="50" y="108" fontSize="10" fontWeight="800" fill="#be123c">A2·A3·B1 비움 / 래치 확인</text>
+          <text x="42" y="108" fontSize="10" fontWeight="800" fill="#be123c">A4·B1·B3·C4 비움 / 래치</text>
         </svg>
       );
     case 'door_estop':
