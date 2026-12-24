@@ -72,16 +72,6 @@ function calc12WellMl(ulPerSample: number, samplesInWell: number): number {
 }
 
 /**
- * Mathematically verified fill volume for nest_1_reservoir_195ml (B3 80% EtOH):
- * - Inner area A = 107.76 * 71.26 = 7679 mm^2 (7.68 mL/mm), max 195.0 mL.
- * - Aspiration height z = 0.8 mm -> +15.0 mL additive dead volume guarantees >= 1.95 mm depth.
- */
-function calc195Ml(ulPerSample: number, sampleCount: number): number {
-  const consumedMl = (ulPerSample * Math.max(1, sampleCount)) / 1000;
-  return consumedMl * 1.1 + 15.0;
-}
-
-/**
  * Mathematically verified fill volume for PM1 in 1.7 mL conical tubes (A1 Col 6: D6 -> A6, max 6 samples/tube):
  * - Max at 6 samples: 6 * 200 * 1.05 + 150 = 1410 uL <= 1500 uL safe tube capacity.
  */
@@ -200,8 +190,23 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
       return (
         <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
           <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#059669" strokeWidth="1.8" />
-          <rect x="6" y="7" width="52" height="24" rx="3" fill="#a7f3d0" stroke="#10b981" strokeWidth="1.2" />
-          <text x="32" y="22.5" textAnchor="middle" fontSize="9" fontWeight="800" fill="#065f46">80% EtOH</text>
+          {[0, 1, 2].map((c) =>
+            [0, 1].map((r) => {
+              const active = r === 0 && c === 0;
+              const secondary = r === 0 && c === 1;
+              return (
+                <circle
+                  key={`${r}-${c}`}
+                  cx={14 + c * 18}
+                  cy={12 + r * 14}
+                  r="5.5"
+                  fill={active ? '#10b981' : secondary ? '#a7f3d0' : '#f1f5f9'}
+                  stroke={active || secondary ? '#059669' : '#cbd5e1'}
+                  strokeWidth="1.3"
+                />
+              );
+            }),
+          )}
         </svg>
       );
     case 'waste':
@@ -293,7 +298,7 @@ const MAGLISTO_STEPS: ProtocolStepInfo[] = [
   { step: 3, title: 'PC 중화 (200 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
   { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 90초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 60초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 3.5분' },
   { step: 5, title: 'PB + A1:A6 NanoBeads (좌 1채널 200 µL 팁 1개 · 고압 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A1:A6 1.7 mL 튜브에서 좌측 1채널 200 µL 팁 1개로 350/500 µL/s 10회 고압 재현탁 후 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3.5분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 30초 진탕 → C1 60초 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 3.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 좌 1채널 수위 추적)', detail: 'A3 50 mL 코니칼 튜브(A1, 19↑ 시 A2 추가)에서 좌측 1채널 1000 µL 팁 1개로 980 µL(+20 µL 에어갭) 동적 수위 추적 분주 → D1 1000 rpm × 30초 진탕 → C1 60초 포집. (2차 세척 직후 60°C 예열 시작)', timeHint: '약 3.5분' },
   { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기 + 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
   { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
@@ -304,7 +309,7 @@ const DABEAD_STEPS: ProtocolStepInfo[] = [
   { step: 3, title: 'Buffer N3 중화 (300 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1 1000 rpm × 30초 혼합하고 C1에서 2분간 정제합니다.', timeHint: '약 3분' },
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
   { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 고압 재현탁 후 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 400 µL × 2회 에어갭 분주 + D1 1000 rpm × 30초 진탕 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 5.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 좌 1채널 수위 추적)', detail: 'A3 50 mL 코니칼 튜브(A1, 23↑ 시 A2 추가)에서 좌측 1채널 1000 µL 팁 1개로 800 µL(+20 µL 에어갭) 동적 수위 추적 분주 + D1 1000 rpm × 30초 진탕 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 5.5분' },
   { step: 7, title: '56°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 28/44 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(9~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
 
@@ -321,7 +326,9 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const nSamples = Math.max(1, Math.min(32, sampleCount));
   const sampleWells = describeSampleWells(nSamples);
   const tubeCountInA1 = isMaglisto ? Math.min(18, nSamples) : Math.min(24, nSamples);
-  const etohMl = calc195Ml(isDabead ? 1600 : 2000, nSamples);
+  const etohTubeLimit = isDabead ? 22 : 18;
+  const etohTubeCount = nSamples > etohTubeLimit ? 2 : 1;
+  const etohUsedMl = ((isDabead ? 1600 : 1960) * nSamples) / 1000;
 
   const estTarget = elutionVolumeUl > 0 ? elutionVolumeUl : 30;
   const canPolishInPlate = isDabead || nSamples <= 24;
@@ -377,12 +384,22 @@ export const DeckSetupGuide: React.FC<Props> = ({
       badge: isMaglisto ? '펠릿·비드·회수' : '펠릿·회수',
     },
     { slot: 'A2', title: '반드시 비우기', sub: '그리퍼 임시 거치 · 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
-    { slot: 'A3', title: '반드시 비우기', sub: 'B3 에탄올통 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    {
+      slot: 'A3',
+      title: '80% EtOH 50mL 튜브랙',
+      sub:
+        etohTubeCount === 1
+          ? `A1에 50 mL 튜브 1개 (45~50 mL · 뚜껑 열기 · 사용 ${etohUsedMl.toFixed(1)} mL)`
+          : `A1·A2에 50 mL 튜브 2개 (각 45~50 mL · 뚜껑 열기 · 총 ${etohUsedMl.toFixed(1)} mL)`,
+      kind: 'reagent',
+      icon: 'etoh',
+      badge: '50mL EtOH',
+    },
     { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '뚜껑 제거 · 비드/용출/회수용 (자동 교체)', kind: 'tip200', icon: 'tip200', badge: '200µL' },
     // Row B
     { slot: 'B1', title: '반드시 비우기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '빈 통 올리기 (Waste)', kind: 'waste', icon: 'waste', badge: '폐액' },
-    { slot: 'B3', title: '80% EtOH 전용통 (195 mL)', sub: `${etohMl.toFixed(1)} mL 채우기 (데드볼륨 15 mL 포함)`, kind: 'reagent', icon: 'etoh', badge: 'EtOH' },
+    { slot: 'B3', title: '반드시 비우기', sub: 'C3 12-Well 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     { slot: 'B4', title: '예비 1000 µL 팁랙 #2', sub: '뚜껑 제거 · D2 소진 시 자동 교체', kind: 'staging', icon: 'tip1000', badge: 'Staging' },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
@@ -529,9 +546,9 @@ export const DeckSetupGuide: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* SECTION 3: C3 12-Well Reagent Reservoir Physical Diagram + B3 Dedicated EtOH */}
+          {/* SECTION 3: C3 12-Well Reagent Reservoir Physical Diagram + A3 50mL Conical EtOH Rack */}
           <div className="deck-section-title" style={{ marginTop: 18 }}>
-            3. 시약 채우기 그림 — C3 12칸 리저버 & B3 에탄올통 ({nSamples}샘플 기준 · 데드볼륨 포함)
+            3. 시약 채우기 그림 — C3 12칸 리저버 & A3 50 mL 에탄올 튜브랙 ({nSamples}샘플 기준)
           </div>
 
           <div className="reagent-visual-layout">
@@ -570,17 +587,19 @@ export const DeckSetupGuide: React.FC<Props> = ({
             </div>
 
             <div className="b3-etoh-box">
-              <div className="b3-etoh-badge">B3 슬롯 · 별도 1칸 전용통</div>
-              <div className="b3-etoh-title">80% Ethanol (195 mL 통)</div>
-              <div className="b3-etoh-vol">{etohMl.toFixed(1)} mL</div>
+              <div className="b3-etoh-badge">A3 슬롯 · 6구 50 mL 튜브랙</div>
+              <div className="b3-etoh-title">80% Ethanol (50 mL 코니칼)</div>
+              <div className="b3-etoh-vol">
+                {etohTubeCount === 1 ? 'A1: 45~50 mL (1개)' : 'A1·A2: 각 45~50 mL (2개)'}
+              </div>
               <div className="b3-etoh-bar-track">
                 <div
                   className="b3-etoh-bar-fill"
-                  style={{ width: `${Math.min(100, Math.round((etohMl / 195) * 100))}%` }}
+                  style={{ width: `${Math.min(100, Math.round((etohUsedMl / (etohTubeCount * 48.5)) * 100))}%` }}
                 />
               </div>
               <div className="b3-etoh-note">
-                C3 리저버가 아닌 <strong>B3 195 mL 단일통</strong>에 실행 직전 부어주세요 (데드볼륨 15 mL 포함 · 증발 방지).
+                실사용 <strong>{etohUsedMl.toFixed(1)} mL</strong> · <strong>A3 50 mL 튜브랙 {etohTubeCount === 1 ? 'A1' : 'A1, A2'}</strong>에 뚜껑을 열고 꽂아주세요. (B3는 C3 부분노즐 충돌 방지를 위해 비웁니다!)
               </div>
             </div>
           </div>
