@@ -142,19 +142,19 @@ function buildC3WellSlots(isDabead: boolean, sampleCount: number, actualElutionA
     ];
   }
 
-  // MagListo v27: PM1 (D6..B6) & NanoBeads (A6) are in A1 1.7mL tubes -> C3 packs cleanly A1..A9 with zero gaps!
+  // MagListo v27: PM1 (D6..B6) & NanoBeads (A6) are in A1 1.7mL tubes; C3: A1=P2, A2=PC, A3-A4=PB, A5=비움, A6-A9=WE, A10=DW/EA
   const weCount = (idx: number) => Math.min(8, Math.max(0, n - idx * 8));
   return [
     { wellIndex: 1, label: 'P2', ml: calc12WellMl(200, n), color: '#818cf8', hint: '용균' },
     { wellIndex: 2, label: 'PC', ml: calc12WellMl(200, n), color: '#a78bfa', hint: '중화' },
     { wellIndex: 3, label: 'PB #1', ml: calc12WellMl(600, n16a), color: '#f59e0b', hint: '1~16번' },
     { wellIndex: 4, label: 'PB #2', ml: n16b > 0 ? calc12WellMl(600, n16b) : null, color: '#f59e0b', hint: '17~32번' },
-    { wellIndex: 5, label: 'WE #1', ml: weCount(0) > 0 ? calc12WellMl(700, weCount(0)) : null, color: '#06b6d4', hint: '1~8번' },
-    { wellIndex: 6, label: 'WE #2', ml: weCount(1) > 0 ? calc12WellMl(700, weCount(1)) : null, color: '#06b6d4', hint: '9~16번' },
-    { wellIndex: 7, label: 'WE #3', ml: weCount(2) > 0 ? calc12WellMl(700, weCount(2)) : null, color: '#06b6d4', hint: '17~24번' },
-    { wellIndex: 8, label: 'WE #4', ml: weCount(3) > 0 ? calc12WellMl(700, weCount(3)) : null, color: '#06b6d4', hint: '25~32번' },
-    { wellIndex: 9, label: 'DW/EA', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
-    { wellIndex: 10, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 5, label: '비움', ml: null, color: '#cbd5e1', hint: '비드→A1:A6' },
+    { wellIndex: 6, label: 'WE #1', ml: weCount(0) > 0 ? calc12WellMl(700, weCount(0)) : null, color: '#06b6d4', hint: '1~8번' },
+    { wellIndex: 7, label: 'WE #2', ml: weCount(1) > 0 ? calc12WellMl(700, weCount(1)) : null, color: '#06b6d4', hint: '9~16번' },
+    { wellIndex: 8, label: 'WE #3', ml: weCount(2) > 0 ? calc12WellMl(700, weCount(2)) : null, color: '#06b6d4', hint: '17~24번' },
+    { wellIndex: 9, label: 'WE #4', ml: weCount(3) > 0 ? calc12WellMl(700, weCount(3)) : null, color: '#06b6d4', hint: '25~32번' },
+    { wellIndex: 10, label: 'DW/EA', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
     { wellIndex: 11, label: '비움', ml: null, color: '#cbd5e1' },
     { wellIndex: 12, label: '비움', ml: null, color: '#cbd5e1' },
   ];
@@ -534,7 +534,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
                 <strong>C3 슬롯: 12-Well 시약 리저버 (최대 15 mL/칸)</strong>
                 <span className="res12-tip">
                   {isMaglisto
-                    ? '★ PM1(D6~B6)과 NanoBeads(A6)는 위 2번 [A1 튜브랙]에 넣습니다! C3는 A1=P2부터 A9=DW까지 채웁니다.'
+                    ? '★ PM1(D6~B6)과 NanoBeads(A6)는 위 2번 [A1 튜브랙]에 넣습니다! C3는 A1=P2, A6=WE, A10=DW입니다.'
                     : '※ DaBead Buffer P1은 C3 1번 칸(A1)에 채웁니다.'}
                 </span>
               </div>

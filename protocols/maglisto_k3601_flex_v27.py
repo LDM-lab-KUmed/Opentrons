@@ -538,12 +538,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             full_cols,
         ))
 
-    # C3 12-Well Reservoir — contiguous A1-A9 (PM1 & NanoBeads are in A1 1.7mL tubes; 80% EtOH is in B3 195 mL!)
+    # C3 12-Well Reservoir: A1=P2, A2=PC, A3-A4=PB, A5=EMPTY (NanoBeads in A1:A6), A6-A9=WE, A10=DW/Elution
     p2 = res["A1"]
     pc = res["A2"]
     pb_wells = [res["A3"], res["A4"]]
-    we_wells = [res["A5"], res["A6"], res["A7"], res["A8"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
-    elution_buf = res["A9"]
+    we_wells = [res["A6"], res["A7"], res["A8"], res["A9"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
+    elution_buf = res["A10"]
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
@@ -659,7 +659,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         f"[MagListo v27 | 1.7mL Tubes + A1 PM1(D6-B6) & NanoBeads(A6) + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in D6->B6 (6/tube), NanoBeads in A6 (+D5 if >24), <=8: Cols 4-5 clean output tubes; "
         "(2) A2, A3, B1, C4 EMPTY; (3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A9), D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A4, A6-A10), D1 HS (1000 rpm), D3 Trash."
     )
 
     # ======================== STEP 1: PM1 (A1:D6..B6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
