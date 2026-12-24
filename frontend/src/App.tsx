@@ -147,8 +147,8 @@ function modeShortTitle(mode: string): string {
 
 function modeDetailSubtitle(mode: string): string {
   return mode === 'MORNING_OV'
-    ? 'Overnight 배양 · 용출 30 µL (회수 ~22 µL)'
-    : '당일 5.5시간 배양 · 빠른 스크리닝 · 용출 ~12 µL';
+    ? 'Overnight 배양 · 2차 정제 용출 30 µL (정확 회수)'
+    : '당일 5.5시간 배양 · 빠른 스크리닝 · 2차 정제 용출 15 µL';
 }
 
 function formatKstTime(iso: string): string {
@@ -1838,8 +1838,8 @@ export const App: React.FC = () => {
                     <label>가상 로봇 테스트 시나리오</label>
                     <select value={mockOutcome} onChange={(e) => setMockOutcome(e.target.value)}>
                       <option value="succeed">정상 완료 테스트</option>
-                      <option value="fail">중간 에러 발생 테스트 (3001)</option>
-                      <option value="awaiting_recovery">현장 확인 대기 테스트 (4012)</option>
+                      <option value="fail">중간 에러 발생 테스트 (3002 · 팁 인식)</option>
+                      <option value="awaiting_recovery">현장 확인 대기 테스트 (3003 · 시약 부족)</option>
                     </select>
                   </div>
                 )}

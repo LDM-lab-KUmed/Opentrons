@@ -197,7 +197,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A1~A10, A12)', kind: 'reagent', badge: '시약' },
     { slot: 'C4', title: '빈 96웰 PCR 플레이트', sub: '15/30 µL 2차 자석 정제용 (최종 DNA는 A1 1.7 mL 튜브)', kind: 'plate', badge: '2차정제' },
     // Row D
-    { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm · 위 비움)', kind: 'module', badge: '모듈' },
+    { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm / 용출 1200 rpm · 위 비움)', kind: 'module', badge: '모듈' },
     { slot: 'D2', title: '1000 µL 팁랙 #1', sub: '1채널 + 8채널 풀/부분 공용 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
     { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', badge: '폐기' },
     { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty' },

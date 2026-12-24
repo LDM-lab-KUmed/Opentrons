@@ -30,6 +30,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let config = AppConfig::from_env();
+    if config.admin_pin == "1234" {
+        tracing::warn!(
+            "ADMIN_PIN is using the default '1234'; set a custom ADMIN_PIN in .env for production use"
+        );
+    }
     tracing::info!(
         "Starting Opentrons backend (bind={}, robot={}, commit={})",
         config.bind_addr,

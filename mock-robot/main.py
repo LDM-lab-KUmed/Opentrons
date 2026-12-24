@@ -268,9 +268,9 @@ async def _simulate_run(run_id: str) -> None:
             err = {
                 "id": str(uuid.uuid4()),
                 "errorType": "TipPickupError",
-                "errorCode": "3001",
+                "errorCode": "3002",
                 "createdAt": utc_now_iso(),
-                "detail": "Simulated tip pickup failure on Flex 8-channel pipette (slot A2).",
+                "detail": "Simulated tip pickup failure on Flex 8-channel pipette (slot D2).",
             }
             run["errors"].append(err)
             run["commandErrors"].append(err)
@@ -282,7 +282,7 @@ async def _simulate_run(run_id: str) -> None:
             err = {
                 "id": str(uuid.uuid4()),
                 "errorType": "LiquidPresenceError",
-                "errorCode": "4012",
+                "errorCode": "3003",
                 "createdAt": utc_now_iso(),
                 "detail": "Simulated liquid level detection warning; awaiting operator recovery.",
             }

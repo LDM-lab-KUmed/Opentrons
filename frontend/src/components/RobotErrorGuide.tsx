@@ -43,7 +43,7 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   },
   {
     key: 'tip_pickup',
-    codes: ['3002', 'TipNotAttached', 'TipAttachedError', 'NoTipDetected'],
+    codes: ['3002', 'TipPickupError', 'TipNotAttached', 'TipAttachedError', 'NoTipDetected'],
     severity: 'warning',
     severityLabel: '현장 확인 · 팁 인식 오류',
     titleKo: '팁을 집지 못했거나 팁랙 자리가 비어 있습니다',
@@ -59,7 +59,7 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
   },
   {
     key: 'liquid_missing',
-    codes: ['3003', 'LiquidNotFound', 'LiquidHeight', 'InsufficientLiquid'],
+    codes: ['3003', 'LiquidPresenceError', 'LiquidNotFound', 'LiquidHeight', 'InsufficientLiquid'],
     severity: 'warning',
     severityLabel: '현장 확인 · 시약/액체 부족',
     titleKo: '리저버 또는 웰에서 액체가 감지되지 않았습니다',
@@ -177,9 +177,22 @@ export function matchErrorGuide(
   errorType?: string | null,
   detail?: string | null,
 ): ErrorGuideEntry {
+  const typeText = (errorType ?? '').toLowerCase();
   const haystack = `${errorCode ?? ''} ${errorType ?? ''} ${detail ?? ''}`.toLowerCase();
   if (!haystack.trim()) return GENERIC_ERROR_GUIDE;
 
+  // Pass 1: Match specific errorType name first so semantic types override ambiguous numeric codes
+  if (typeText.trim()) {
+    for (const entry of ERROR_GUIDE_CATALOG) {
+      for (const token of entry.codes) {
+        if (!/^\d+$/.test(token) && typeText.includes(token.toLowerCase())) {
+          return entry;
+        }
+      }
+    }
+  }
+
+  // Pass 2: Match any errorCode / keyword across the full payload
   for (const entry of ERROR_GUIDE_CATALOG) {
     for (const token of entry.codes) {
       if (haystack.includes(token.toLowerCase())) {
@@ -410,7 +423,15 @@ export const VisualErrorCard: React.FC<VisualErrorCardProps> = ({
             {runId && <span className="pill">Run #{runId}</span>}
             {timestamp && (
               <span style={{ fontSize: 11.5, color: 'var(--slate-500)' }}>
-                {new Date(timestamp).toLocaleString('ko-KR')}
+                {(() => {
+                  try {
+                    const d = new Date(timestamp);
+                    if (Number.isNaN(d.getTime())) return timestamp;
+                    return d.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+                  } catch {
+                    return timestamp;
+                  }
+                })()}
               </span>
             )}
             {onDismiss && (
