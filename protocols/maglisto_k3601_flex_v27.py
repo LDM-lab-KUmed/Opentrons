@@ -45,7 +45,7 @@ metadata = {
 # ======================== TUNABLE CONSTANTS ========================
 DEEP_WELL_LABWARE = "nest_96_wellplate_2ml_deep"
 ELUTION_PLATE_LABWARE = "opentrons_96_wellplate_200ul_pcr_full_skirt"
-REAGENT_RES_LABWARE = "nest_12_reservoir_15ml"
+REAGENT_RES_LABWARE = "opentrons_tough_12_reservoir_22ml"
 SINGLE_RES_LABWARE = "nest_1_reservoir_195ml"
 TUBE_RACK_24_LABWARE = "opentrons_24_tuberack_nest_1.5ml_snapcap"
 TUBE_RACK_50ML_LABWARE = "opentrons_6_tuberack_falcon_50ml_conical"

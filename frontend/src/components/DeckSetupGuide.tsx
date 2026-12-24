@@ -554,7 +554,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
           <div className="reagent-visual-layout">
             <div className="res12-chassis">
               <div className="res12-header">
-                <strong>C3 슬롯: 12-Well 시약 리저버 (최대 15 mL/칸)</strong>
+                <strong>C3 슬롯: Opentrons Tough 12-Well 리저버 (최대 22 mL/칸)</strong>
                 <span className="res12-tip">
                   {isMaglisto
                     ? '★ PM1(D6~B6)과 NanoBeads(A6)는 위 2번 [A1 튜브랙]에 넣습니다! C3는 A1=P2, A6=WE, A10=DW입니다.'
@@ -563,7 +563,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
               </div>
               <div className="res12-wells-row">
                 {c3Wells.map((w) => {
-                  const pct = w.ml != null ? Math.min(100, Math.round((w.ml / 15) * 100)) : 0;
+                  const pct = w.ml != null ? Math.min(100, Math.round((w.ml / 22) * 100)) : 0;
                   return (
                     <div key={w.wellIndex} className={`res12-col ${w.ml == null ? 'unused' : 'active'}`}>
                       <div className="res12-col-id">A{w.wellIndex}</div>
