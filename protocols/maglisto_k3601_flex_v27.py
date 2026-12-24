@@ -82,6 +82,10 @@ MIX_ASPIRATE_RATE = 220
 MIX_DISPENSE_RATE = 300
 PM1_MIX_ASPIRATE_RATE = 350
 PM1_MIX_DISPENSE_RATE = 450
+PM1_BEAD_MIX_ASPIRATE_RATE = 500   # Vigorous jet-mixing for settled PM1 debris-clearing beads in 1.7mL cone
+PM1_BEAD_MIX_DISPENSE_RATE = 650
+NANOBEAD_MIX_ASPIRATE_RATE = 350   # Vigorous jet-mixing for settled NanoBeads in C3:A6 (200uL filter tip)
+NANOBEAD_MIX_DISPENSE_RATE = 500
 LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
 WE_WALL_DISPENSE_RATE = 65
@@ -620,13 +624,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 picker(mode)
                 for idx_in_group, t in enumerate(group):
                     if premix_src is not None:
-                        reps = premix_src[1] if idx_in_group == 0 else 2
+                        reps = premix_src[1] if idx_in_group == 0 else 4
                         mix_well_p8(
                             premix_src[0],
                             reps,
                             premix_src[2],
-                            MIX_ASPIRATE_RATE,
-                            MIX_DISPENSE_RATE,
+                            NANOBEAD_MIX_ASPIRATE_RATE,
+                            NANOBEAD_MIX_DISPENSE_RATE,
                             z_mm=RES_ASPIRATE_MM,
                             slow_last=True,
                         )
@@ -675,11 +679,15 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             local_idx = idx - start_idx
             pm1_src = pm1_tubes[local_idx // 6]
             rem_in_tube = 6 - (local_idx % 6)
-            # PM1 nanobeads remix inside narrow 1.7mL cone (h >= 7.2mm even at k=1 -> 100% submerged, zero bubbles!)
-            reps = 3 if (local_idx % 6) == 0 else 2
+            # Vigorous PM1 nanobead jet-mixing inside narrow 1.7mL cone (500/650 uL/s, 6x 300uL first / 3x subsequent -> 100% resuspended!)
+            reps = 6 if (local_idx % 6) == 0 else 3
+            p1.flow_rate.aspirate = PM1_BEAD_MIX_ASPIRATE_RATE
+            p1.flow_rate.dispense = PM1_BEAD_MIX_DISPENSE_RATE
             for _ in range(reps):
-                p1.aspirate(250, pm1_src.bottom(TUBE_ASPIRATE_MM))
-                p1.dispense(250, pm1_src.bottom(0.8))
+                p1.aspirate(300, pm1_src.bottom(TUBE_ASPIRATE_MM))
+                p1.dispense(300, pm1_src.bottom(0.6))
+            p1.flow_rate.aspirate = MIX_ASPIRATE_RATE
+            p1.flow_rate.dispense = MIX_DISPENSE_RATE
             chunk = min(4, rem_in_tube, end_idx - idx)  # up to 4 x 200 + 40 disposal = 840 uL
             disposal_ul = 40
             p1.aspirate(chunk * PM1_UL + disposal_ul, pm1_src.bottom(TUBE_ASPIRATE_MM))
@@ -790,7 +798,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         NANO_BEAD_UL,
         lambda t: t[3],
         use_200=True,
-        premix_src=(bead_well, 6, 80),
+        premix_src=(bead_well, 10, 80),
     )
     mount_200_on_d2(False)
 

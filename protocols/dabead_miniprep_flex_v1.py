@@ -64,6 +64,8 @@ MIX_ASPIRATE_RATE = 220
 MIX_DISPENSE_RATE = 300
 P1_MIX_ASPIRATE_RATE = 350
 P1_MIX_DISPENSE_RATE = 450
+DABEAD_MIX_ASPIRATE_RATE = 350
+DABEAD_MIX_DISPENSE_RATE = 500
 LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
 
@@ -542,13 +544,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 picker(mode)
                 for idx_in_group, t in enumerate(group):
                     if premix_src is not None:
-                        reps = premix_src[1] if idx_in_group == 0 else 2
+                        reps = premix_src[1] if idx_in_group == 0 else 4
                         mix_well_p8(
                             premix_src[0],
                             reps,
                             premix_src[2],
-                            MIX_ASPIRATE_RATE,
-                            MIX_DISPENSE_RATE,
+                            DABEAD_MIX_ASPIRATE_RATE,
+                            DABEAD_MIX_DISPENSE_RATE,
                             z_mm=RES_ASPIRATE_MM,
                             slow_last=True,
                         )
@@ -672,7 +674,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         DABEAD_UL,
         lambda t: t[2],
         use_200=True,
-        premix_src=(bead_well, 6, 80),
+        premix_src=(bead_well, 10, 80),
     )
     mount_200_on_d2(False)
 
