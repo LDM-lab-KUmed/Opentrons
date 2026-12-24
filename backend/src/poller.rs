@@ -357,7 +357,7 @@ pub fn spawn_background_poller(state: AppState) {
                         r#"
                         UPDATE runs
                         SET status = $1, error_summary = $2, ended_at = COALESCE($3, ended_at)
-                        WHERE id = $4
+                        WHERE id = $4 AND status NOT IN ('succeeded', 'failed', 'stopped')
                         "#,
                     )
                     .bind(&new_status)

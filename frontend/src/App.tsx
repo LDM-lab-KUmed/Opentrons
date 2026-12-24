@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
 import {
   DeckSetupGuide,
@@ -177,6 +177,7 @@ export const App: React.FC = () => {
   const [protocols, setProtocols] = useState<Protocol[]>([]);
   const [recentRuns, setRecentRuns] = useState<RunRecord[]>([]);
   const [runSubmitting, setRunSubmitting] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
   const [runFeedback, setRunFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const [adminPin, setAdminPin] = useState<string>(
@@ -382,11 +383,17 @@ export const App: React.FC = () => {
     });
   }, [protocols]);
 
+  const selectedBatchIdRef = useRef<number | null>(selectedBatchId);
+  selectedBatchIdRef.current = selectedBatchId;
+  const refreshHistoryRef = useRef(refreshHistory);
+  refreshHistoryRef.current = refreshHistory;
+
   useEffect(() => {
     const es = new EventSource('/api/events');
     const onEvent = () => {
       refreshCore();
-      if (selectedBatchId) refreshDetail(selectedBatchId);
+      const bid = selectedBatchIdRef.current;
+      if (bid) refreshDetail(bid);
     };
     const onRobotError = () => {
       onEvent();
@@ -399,7 +406,7 @@ export const App: React.FC = () => {
           }
         })
         .catch(() => {});
-      refreshHistory();
+      refreshHistoryRef.current();
     };
     es.addEventListener('run_staged', onEvent);
     es.addEventListener('run_started', onEvent);
@@ -408,7 +415,7 @@ export const App: React.FC = () => {
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);
     return () => es.close();
-  }, [refreshCore, refreshDetail, refreshHistory, selectedBatchId]);
+  }, [refreshCore, refreshDetail]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -550,8 +557,9 @@ export const App: React.FC = () => {
   };
 
   const handleLockBatch = async () => {
-    if (!selectedBatchId) return;
+    if (!selectedBatchId || actionBusy) return;
     setErrorMsg(null);
+    setActionBusy(true);
     try {
       await api.lockBatch(selectedBatchId, adminPin);
       setNotice('접수가 마감되고 96웰 자리가 배치되었습니다!');
@@ -559,12 +567,15 @@ export const App: React.FC = () => {
       await refreshDetail(selectedBatchId, true);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '마감 실패 (담당자 PIN을 확인하세요)');
+    } finally {
+      setActionBusy(false);
     }
   };
 
   const handleReopenBatch = async () => {
-    if (!selectedBatchId) return;
+    if (!selectedBatchId || actionBusy) return;
     setErrorMsg(null);
+    setActionBusy(true);
     try {
       await api.reopenBatch(selectedBatchId, adminPin);
       setNotice('접수를 다시 열었습니다.');
@@ -572,6 +583,8 @@ export const App: React.FC = () => {
       await refreshDetail(selectedBatchId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '마감 해제 실패');
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -661,7 +674,9 @@ export const App: React.FC = () => {
   };
 
   const handleRunAction = async (runId: number, action: 'play' | 'pause' | 'stop') => {
+    if (actionBusy) return;
     setErrorMsg(null);
+    setActionBusy(true);
     try {
       await api.issueRunAction(runId, action, adminPin);
       const label = action === 'pause' ? '일시정지' : action === 'play' ? '재개' : '비상 중단';
@@ -670,6 +685,8 @@ export const App: React.FC = () => {
       if (selectedBatchId) await refreshDetail(selectedBatchId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '제어 명령 실패');
+    } finally {
+      setActionBusy(false);
     }
   };
 

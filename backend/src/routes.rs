@@ -1004,13 +1004,20 @@ async fn trigger_run(
 
     // Resolve active protocol for this batch mode (optional during mock-robot testing)
     let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
-        sqlx::query_as::<_, Protocol>(
+        let found = sqlx::query_as::<_, Protocol>(
             "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE id = $1",
         )
         .bind(pid)
         .fetch_optional(&state.pool)
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| {
+            err_resp(
+                StatusCode::NOT_FOUND,
+                format!("지정한 프로토콜(ID #{})을 찾을 수 없습니다.", pid),
+            )
+        })?;
+        Some(found)
     } else {
         sqlx::query_as::<_, Protocol>(
             "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE batch_mode = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
@@ -1257,13 +1264,29 @@ async fn trigger_quick_run(
     }
 
     let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
-        sqlx::query_as::<_, Protocol>(
+        let found = sqlx::query_as::<_, Protocol>(
             "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE id = $1",
         )
         .bind(pid)
         .fetch_optional(&state.pool)
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .ok_or_else(|| {
+            err_resp(
+                StatusCode::NOT_FOUND,
+                format!("지정한 프로토콜(ID #{})을 찾을 수 없습니다.", pid),
+            )
+        })?;
+        if found.assay_type != input.assay_type {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "선택한 프로토콜({})은 '{}' 실험용입니다 ('{}'과 불일치).",
+                    found.name, found.assay_type, input.assay_type
+                ),
+            ));
+        }
+        Some(found)
     } else {
         sqlx::query_as::<_, Protocol>(
             "SELECT id, name, file_path, commit_hash, batch_mode, assay_type, vendor_kit, is_active, deployed_at FROM protocols WHERE assay_type = $1 AND is_active = TRUE ORDER BY deployed_at DESC LIMIT 1",
