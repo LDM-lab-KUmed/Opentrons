@@ -1163,50 +1163,319 @@ tbody tr:hover {
   background: transparent;
 }
 
-.reservoir-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
+.deck-slot-svg {
+  width: 100%;
+  max-width: 78px;
+  height: 44px;
+  margin: 4px auto 6px;
+  display: block;
 }
 
-.res-well-card {
-  background: #ffffff;
-  border: 1px solid var(--slate-200);
-  border-top: 4px solid var(--cyan-600);
-  border-radius: 10px;
-  padding: 9px 11px;
-}
-
-.res-well-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 4px;
-}
-
-.res-well-pos {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+.flex-deck-front-bar {
+  margin-top: 10px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
   font-size: 11.5px;
   font-weight: 800;
-  color: var(--slate-700);
+  text-align: center;
+  letter-spacing: 0.04em;
 }
 
-.res-well-vol {
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--cyan-600);
+.reagent-visual-layout {
+  display: grid;
+  grid-template-columns: 1fr 220px;
+  gap: 12px;
+  align-items: stretch;
 }
 
-.res-well-name {
+.res12-chassis {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.res12-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
   font-size: 12.5px;
-  font-weight: 700;
   color: var(--navy-900);
 }
 
-.res-well-note {
+.res12-tip {
+  font-size: 11.5px;
+  color: #9a3412;
+  background: #ffedd5;
+  border: 1px solid #fdba74;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.res12-wells-row {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(54px, 1fr));
+  gap: 5px;
+  min-width: 680px;
+}
+
+.res12-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: #ffffff;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 6px 3px;
+  text-align: center;
+}
+
+.res12-col.unused {
+  background: repeating-linear-gradient(-45deg, #f8fafc, #f8fafc 4px, #f1f5f9 4px, #f1f5f9 8px);
+  border-style: dashed;
+  opacity: 0.65;
+}
+
+.res12-col-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 11px;
-  color: #b45309;
-  margin-top: 3px;
+  font-weight: 800;
+  color: var(--slate-700);
+  margin-bottom: 4px;
+}
+
+.res12-trough {
+  width: 26px;
+  height: 68px;
+  border-radius: 5px;
+  border: 1.5px solid #94a3b8;
+  background: #f1f5f9;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+
+.res12-fill {
+  width: 100%;
+  border-radius: 2px 2px 0 0;
+  transition: height 0.2s ease;
+}
+
+.res12-empty-mark {
+  align-self: center;
+  color: #94a3b8;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.res12-col-name {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--navy-900);
+  line-height: 1.15;
+}
+
+.res12-col-ml {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--cyan-600);
+  margin-top: 2px;
+}
+
+.res12-col.unused .res12-col-ml {
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.res12-col-hint {
+  font-size: 9.5px;
+  color: var(--slate-500);
+  margin-top: 2px;
+  line-height: 1.15;
+}
+
+.b3-etoh-box {
+  background: linear-gradient(180deg, #ecfdf5 0%, #d1fae5 100%);
+  border: 2px solid #10b981;
+  border-radius: 14px;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.b3-etoh-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 800;
+  background: #065f46;
+  color: #ffffff;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.b3-etoh-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #064e3b;
+  margin-top: 8px;
+}
+
+.b3-etoh-vol {
+  font-size: 26px;
+  font-weight: 900;
+  color: #047857;
+  margin: 4px 0;
+}
+
+.b3-etoh-bar-track {
+  height: 10px;
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid #6ee7b7;
+  margin-bottom: 8px;
+}
+
+.b3-etoh-bar-fill {
+  height: 100%;
+  background: #10b981;
+}
+
+.b3-etoh-note {
+  font-size: 11.5px;
+  color: #065f46;
+  line-height: 1.45;
+}
+
+.tuberack-guide-box {
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 12px 14px;
+  overflow-x: auto;
+}
+
+.tuberack-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tr-chip {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.tr-chip.pellet {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.tr-chip.pm1 {
+  background: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+}
+
+.tr-chip.elute {
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #7dd3fc;
+}
+
+.tr-chip.warn {
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.tuberack-grid {
+  display: grid;
+  grid-template-columns: 44px repeat(6, minmax(84px, 1fr));
+  gap: 6px;
+  min-width: 560px;
+}
+
+.tr-corner,
+.tr-col-head,
+.tr-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--slate-500);
+}
+
+.tr-well {
+  border-radius: 10px;
+  padding: 6px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  border: 1.5px solid #e2e8f0;
+  background: #ffffff;
+  text-align: center;
+}
+
+.tr-well.pellet {
+  background: #dcfce7;
+  border-color: #22c55e;
+  color: #14532d;
+}
+
+.tr-well.pm1 {
+  background: #ffedd5;
+  border-color: #f97316;
+  color: #9a3412;
+}
+
+.tr-well.elute {
+  background: #e0f2fe;
+  border-color: #38bdf8;
+  color: #0c4a6e;
+}
+
+.tr-well.empty {
+  background: #f8fafc;
+  color: #94a3b8;
+  border-style: dashed;
+}
+
+.tr-well-pos {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 800;
+  opacity: 0.75;
+}
+
+.tr-well-lbl {
+  font-size: 11px;
+  font-weight: 800;
+}
+
+@media (max-width: 900px) {
+  .reagent-visual-layout {
+    grid-template-columns: 1fr;
+  }
 }
 
 .protocol-steps-list {

@@ -10,21 +10,35 @@ interface Props {
   compact?: boolean;
 }
 
+type SlotIconKind =
+  | 'tuberack'
+  | 'empty_guard'
+  | 'tip200'
+  | 'tip1000'
+  | 'waste'
+  | 'etoh'
+  | 'mag'
+  | 'deepwell'
+  | 'res12'
+  | 'hs'
+  | 'trash'
+  | 'unused';
+
 interface DeckSlotInfo {
   slot: string;
   title: string;
   sub: string;
   kind: 'tip200' | 'tip1000' | 'staging' | 'module' | 'plate' | 'reagent' | 'waste' | 'empty';
+  icon: SlotIconKind;
   badge?: string;
 }
 
-interface ReservoirWellInfo {
-  well: string;
-  reagent: string;
-  ulPerSample: number;
-  wellsCount?: number;
+interface C3WellSlot {
+  wellIndex: number; // 1..12 -> A1..A12
+  label: string;
+  ml: number | null; // null = unused/empty
   color: string;
-  note?: string;
+  hint?: string;
 }
 
 interface ProtocolStepInfo {
@@ -50,7 +64,7 @@ export function resolveGuideKitKey(
 /**
  * Mathematically verified fill volume for nest_12_reservoir_15ml:
  * - Inner area A = 8.2 * 71.2 = 583.8 mm^2 (0.584 mL/mm), max 15.0 mL.
- * - Aspiration height z = 0.8 mm -> +1.2 mL additive dead volume guarantees >= 2.05 mm depth even at last sample.
+ * - Aspiration height z = 0.8 mm -> +1.2 mL additive dead volume guarantees >= 2.05 mm depth.
  */
 function calc12WellMl(ulPerSample: number, samplesInWell: number): number {
   const consumedMl = (ulPerSample * Math.max(1, samplesInWell)) / 1000;
@@ -60,7 +74,7 @@ function calc12WellMl(ulPerSample: number, samplesInWell: number): number {
 /**
  * Mathematically verified fill volume for nest_1_reservoir_195ml (B3 80% EtOH):
  * - Inner area A = 107.76 * 71.26 = 7679 mm^2 (7.68 mL/mm), max 195.0 mL.
- * - Aspiration height z = 0.8 mm -> +15.0 mL additive dead volume guarantees >= 1.95 mm depth (prevents air aspiration).
+ * - Aspiration height z = 0.8 mm -> +15.0 mL additive dead volume guarantees >= 1.95 mm depth.
  */
 function calc195Ml(ulPerSample: number, sampleCount: number): number {
   const consumedMl = (ulPerSample * Math.max(1, sampleCount)) / 1000;
@@ -69,65 +83,11 @@ function calc195Ml(ulPerSample: number, sampleCount: number): number {
 
 /**
  * Mathematically verified fill volume for PM1 in 1.7 mL conical tubes (A1 Col 6: D6 -> A6, max 6 samples/tube):
- * - Conical bottom holds 150 uL up to h ~ 8.5 mm (vs 2.05 mm at 1.2 mL in 15 mL reservoir) -> 50% less reagent & superior nanobead mixing!
  * - Max at 6 samples: 6 * 200 * 1.05 + 150 = 1410 uL <= 1500 uL safe tube capacity.
  */
 function calcPm1TubeMl(samplesInTube: number): number {
   const consumedMl = (200 * Math.max(1, samplesInTube)) / 1000;
   return consumedMl * 1.05 + 0.15;
-}
-
-function formatPm1Tubes(sampleCount: number): string {
-  const n = Math.max(1, sampleCount);
-  const labels = ['D6', 'C6', 'B6', 'A6'];
-  const batch1 = Math.min(20, n);
-  const parts1: string[] = [];
-  for (let i = 0; i < 4; i++) {
-    const cnt = Math.min(6, Math.max(0, batch1 - i * 6));
-    if (cnt > 0) parts1.push(`${labels[i]} ${calcPm1TubeMl(cnt).toFixed(1)}`);
-  }
-  if (n <= 20) {
-    return `${parts1.join(' · ')} mL`;
-  }
-  const batch2 = n - 20;
-  const parts2: string[] = [];
-  for (let i = 0; i < 2; i++) {
-    const cnt = Math.min(6, Math.max(0, batch2 - i * 6));
-    if (cnt > 0) parts2.push(`${labels[i]} ${calcPm1TubeMl(cnt).toFixed(1)}`);
-  }
-  return `1차(${parts1.join('·')}) + 2차(${parts2.join('·')}) mL`;
-}
-
-function formatReservoirFill(r: ReservoirWellInfo, effUl: number, sampleCount: number): string {
-  const n = Math.max(1, sampleCount);
-  if (r.well.startsWith('A1:')) {
-    return formatPm1Tubes(n);
-  }
-  if (r.well.startsWith('B3')) {
-    return `${calc195Ml(effUl, n).toFixed(1)} mL`;
-  }
-  if ((r.wellsCount ?? 1) === 4) {
-    // 1 well per 8 samples (A6: 1-8, A7: 9-16, A8: 17-24, A9: 25-32) -> max 7.1 mL/well, zero overflow!
-    const labels = ['A6', 'A7', 'A8', 'A9'];
-    const parts: string[] = [];
-    for (let i = 0; i < 4; i++) {
-      const cnt = Math.min(8, Math.max(0, n - i * 8));
-      if (cnt > 0) {
-        parts.push(`${labels[i]} ${calc12WellMl(effUl, cnt).toFixed(1)}`);
-      }
-    }
-    return `${parts.join(' · ')} mL`;
-  }
-  if ((r.wellsCount ?? 1) === 2) {
-    // Protocol draws cols 0-1 (samples 1..16) from first well, cols 2-3 (samples 17..32) from second well
-    const n1 = Math.min(16, n);
-    const n2 = Math.max(0, n - 16);
-    if (n2 === 0) {
-      return `1번칸 ${calc12WellMl(effUl, n1).toFixed(1)} mL`;
-    }
-    return `1번칸 ${calc12WellMl(effUl, n1).toFixed(1)} · 2번칸 ${calc12WellMl(effUl, n2).toFixed(1)} mL`;
-  }
-  return `${calc12WellMl(effUl, n).toFixed(1)} mL`;
 }
 
 export function describePipettePlan(sampleCount: number): string {
@@ -151,46 +111,191 @@ export function describeSampleWells(sampleCount: number): string {
   return parts.join(' + ');
 }
 
-const MAGLISTO_RESERVOIR: ReservoirWellInfo[] = [
-  { well: 'A1:D6–A6 (1.7 mL 튜브)', reagent: 'PM1 (+RNase A · 비드)', ulPerSample: 200, color: '#38bdf8', note: '볼텍스 후 1.7 mL 튜브 분주(6샘플/튜브 · 뚜껑 개방)' },
-  { well: 'C3:A1', reagent: 'P2 (Lysis)', ulPerSample: 200, color: '#818cf8', note: '침전 시 56°C 가온 용해' },
-  { well: 'C3:A2', reagent: 'PC (중화)', ulPerSample: 200, color: '#a78bfa' },
-  { well: 'C3:A3–A4', reagent: 'PB (결합)', ulPerSample: 600, wellsCount: 2, color: '#f59e0b', note: '카오트로픽 염 · 장갑 착용' },
-  { well: 'C3:A5', reagent: 'NanoBeads', ulPerSample: 50, color: '#78716c', note: '200 µL 정밀 팁 · 볼텍스 현탁' },
-  { well: 'B3 (전용통)', reagent: '80% EtOH (195 mL통)', ulPerSample: 2000, color: '#10b981', note: '감량 없이 정량 2 mL/샘플 · 직전 분주' },
-  { well: 'C3:A6–A9', reagent: 'WE 세척액 (8개당 1칸)', ulPerSample: 700, wellsCount: 4, color: '#06b6d4', note: '넘침 방지 4칸 분할 (최대 7.1 mL/칸 · 필요한 칸만 채우기)' },
-  { well: 'C3:A10', reagent: 'DW / EA (용출)', ulPerSample: 30, color: '#ec4899', note: '200 µL 정밀 팁 사용' },
-];
+function buildC3WellSlots(isDabead: boolean, sampleCount: number, actualElutionAdd: number): C3WellSlot[] {
+  const n = Math.max(1, Math.min(32, sampleCount));
+  const n16a = Math.min(16, n);
+  const n16b = Math.max(0, n - 16);
 
-const DABEAD_RESERVOIR: ReservoirWellInfo[] = [
-  { well: 'C3:A1', reagent: 'Buffer P1 (+RNase A)', ulPerSample: 200, color: '#38bdf8', note: '4°C 보관' },
-  { well: 'C3:A2', reagent: 'Buffer P2 (Lysis)', ulPerSample: 200, color: '#818cf8', note: '침전 시 56°C 가온' },
-  { well: 'C3:A3, A7', reagent: 'Buffer N3/P3 (16개당 1칸)', ulPerSample: 300, wellsCount: 2, color: '#a78bfa', note: '1~16번 A3, 17~32번 A7 (최대 6.2 mL/칸)' },
-  { well: 'C3:A4–A5', reagent: 'Binding Buffer', ulPerSample: 400, wellsCount: 2, color: '#f59e0b' },
-  { well: 'C3:A6', reagent: 'DaBead 비드', ulPerSample: 30, color: '#78716c', note: '200 µL 정밀 팁 · 볼텍스 현탁' },
-  { well: 'B3 (전용통)', reagent: '80% EtOH (195 mL통)', ulPerSample: 1600, color: '#10b981', note: '감량 없이 정량 1.6 mL/샘플 · 직전 분주' },
-  { well: 'C3:A10', reagent: 'Elution / DW', ulPerSample: 30, color: '#ec4899', note: '200 µL 정밀 팁 사용' },
-];
+  if (isDabead) {
+    return [
+      { wellIndex: 1, label: 'P1', ml: calc12WellMl(200, n), color: '#38bdf8', hint: '현탁(+RNase)' },
+      { wellIndex: 2, label: 'P2', ml: calc12WellMl(200, n), color: '#818cf8', hint: '용균' },
+      { wellIndex: 3, label: 'N3 #1', ml: calc12WellMl(300, n16a), color: '#a78bfa', hint: '1~16번' },
+      { wellIndex: 4, label: 'Bind #1', ml: calc12WellMl(400, n16a), color: '#f59e0b', hint: '1~16번' },
+      { wellIndex: 5, label: 'Bind #2', ml: n16b > 0 ? calc12WellMl(400, n16b) : null, color: '#f59e0b', hint: '17~32번' },
+      { wellIndex: 6, label: 'DaBead', ml: calc12WellMl(30, n), color: '#78716c', hint: '볼텍스' },
+      { wellIndex: 7, label: 'N3 #2', ml: n16b > 0 ? calc12WellMl(300, n16b) : null, color: '#a78bfa', hint: '17~32번' },
+      { wellIndex: 8, label: '비움', ml: null, color: '#cbd5e1' },
+      { wellIndex: 9, label: '비움', ml: null, color: '#cbd5e1' },
+      { wellIndex: 10, label: 'DW/Elu', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
+      { wellIndex: 11, label: '비움', ml: null, color: '#cbd5e1' },
+      { wellIndex: 12, label: '비움', ml: null, color: '#cbd5e1' },
+    ];
+  }
+
+  // MagListo v27: PM1 is in A1 Col 6 (D6..A6), so C3 packs cleanly A1..A10 with zero gaps!
+  const weCount = (idx: number) => Math.min(8, Math.max(0, n - idx * 8));
+  return [
+    { wellIndex: 1, label: 'P2', ml: calc12WellMl(200, n), color: '#818cf8', hint: '용균' },
+    { wellIndex: 2, label: 'PC', ml: calc12WellMl(200, n), color: '#a78bfa', hint: '중화' },
+    { wellIndex: 3, label: 'PB #1', ml: calc12WellMl(600, n16a), color: '#f59e0b', hint: '1~16번' },
+    { wellIndex: 4, label: 'PB #2', ml: n16b > 0 ? calc12WellMl(600, n16b) : null, color: '#f59e0b', hint: '17~32번' },
+    { wellIndex: 5, label: 'Beads', ml: calc12WellMl(50, n), color: '#78716c', hint: '볼텍스' },
+    { wellIndex: 6, label: 'WE #1', ml: weCount(0) > 0 ? calc12WellMl(700, weCount(0)) : null, color: '#06b6d4', hint: '1~8번' },
+    { wellIndex: 7, label: 'WE #2', ml: weCount(1) > 0 ? calc12WellMl(700, weCount(1)) : null, color: '#06b6d4', hint: '9~16번' },
+    { wellIndex: 8, label: 'WE #3', ml: weCount(2) > 0 ? calc12WellMl(700, weCount(2)) : null, color: '#06b6d4', hint: '17~24번' },
+    { wellIndex: 9, label: 'WE #4', ml: weCount(3) > 0 ? calc12WellMl(700, weCount(3)) : null, color: '#06b6d4', hint: '25~32번' },
+    { wellIndex: 10, label: 'DW/EA', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
+    { wellIndex: 11, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 12, label: '비움', ml: null, color: '#cbd5e1' },
+  ];
+}
+
+/** Small top-down labware schematic SVG inside each 4x4 deck slot card */
+const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon, isMaglisto }) => {
+  switch (icon) {
+    case 'tuberack':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#16a34a" strokeWidth="1.8" />
+          {[0, 1, 2, 3, 4, 5].map((c) =>
+            [0, 1, 2, 3].map((r) => {
+              const isPm1Dot = isMaglisto && c === 5 && r >= 2;
+              const fill = isPm1Dot ? '#f97316' : c < 3 ? '#22c55e' : '#38bdf8';
+              return <circle key={`${r}-${c}`} cx={9 + c * 9.2} cy={8 + r * 7.2} r="2.6" fill={fill} opacity={0.9} />;
+            }),
+          )}
+        </svg>
+      );
+    case 'res12':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#ea580c" strokeWidth="1.8" />
+          {Array.from({ length: 12 }, (_, i) => (
+            <rect
+              key={i}
+              x={4.5 + i * 4.65}
+              y="5"
+              width="3.4"
+              height="28"
+              rx="1"
+              fill={
+                i === 0 ? '#818cf8' : i === 1 ? '#a78bfa' : i < 4 ? '#f59e0b' : i === 4 ? '#78716c' : i < 9 ? '#06b6d4' : i === 9 ? '#ec4899' : '#e2e8f0'
+              }
+            />
+          ))}
+        </svg>
+      );
+    case 'etoh':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#059669" strokeWidth="1.8" />
+          <rect x="6" y="7" width="52" height="24" rx="3" fill="#a7f3d0" stroke="#10b981" strokeWidth="1.2" />
+          <text x="32" y="22.5" textAnchor="middle" fontSize="9" fontWeight="800" fill="#065f46">80% EtOH</text>
+        </svg>
+      );
+    case 'waste':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#f8fafc" stroke="#64748b" strokeWidth="1.8" />
+          <rect x="6" y="7" width="52" height="24" rx="3" fill="#e2e8f0" stroke="#94a3b8" strokeDasharray="3 2" />
+          <text x="32" y="22.5" textAnchor="middle" fontSize="9" fontWeight="800" fill="#475569">WASTE</text>
+        </svg>
+      );
+    case 'deepwell':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ffffff" stroke="#16a34a" strokeWidth="1.8" />
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((c) =>
+            [0, 1, 2, 3].map((r) => (
+              <rect
+                key={`${r}-${c}`}
+                x={6 + c * 6.8}
+                y={6 + r * 6.8}
+                width="4.5"
+                height="4.5"
+                rx="0.8"
+                fill={c < 3 ? '#86efac' : '#e2e8f0'}
+              />
+            )),
+          )}
+        </svg>
+      );
+    case 'tip200':
+    case 'tip1000':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill={icon === 'tip200' ? '#fefce8' : '#f0f9ff'} stroke={icon === 'tip200' ? '#ca8a04' : '#0284c7'} strokeWidth="1.8" />
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((c) =>
+            [0, 1, 2, 3].map((r) => (
+              <circle
+                key={`${r}-${c}`}
+                cx={8 + c * 6.8}
+                cy={8 + r * 7}
+                r={icon === 'tip200' ? '1.8' : '2.2'}
+                fill={icon === 'tip200' ? '#eab308' : '#0284c7'}
+              />
+            )),
+          )}
+        </svg>
+      );
+    case 'mag':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ede9fe" stroke="#7c3aed" strokeWidth="1.8" />
+          <path d="M22 10 L22 22 A10 10 0 0 0 42 22 L42 10" fill="none" stroke="#6d28d9" strokeWidth="4.5" strokeLinecap="round" />
+          <rect x="19.5" y="8" width="5" height="4" fill="#ef4444" />
+          <rect x="39.5" y="8" width="5" height="4" fill="#2563eb" />
+        </svg>
+      );
+    case 'hs':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#ede9fe" stroke="#7c3aed" strokeWidth="1.8" />
+          <rect x="10" y="8" width="44" height="22" rx="3" fill="#ffffff" stroke="#7c3aed" strokeWidth="1.5" />
+          <path d="M16 19 Q24 13 32 19 T48 19" fill="none" stroke="#ea580c" strokeWidth="2.2" />
+        </svg>
+      );
+    case 'trash':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="#e2e8f0" stroke="#475569" strokeWidth="1.8" />
+          <rect x="10" y="7" width="44" height="24" rx="2" fill="#334155" />
+          <text x="32" y="22.5" textAnchor="middle" fontSize="9" fontWeight="800" fill="#f8fafc">TRASH</text>
+        </svg>
+      );
+    case 'empty_guard':
+      return (
+        <svg viewBox="0 0 64 38" className="deck-slot-svg" aria-hidden="true">
+          <rect x="2" y="2" width="60" height="34" rx="4" fill="rgba(255,255,255,0.06)" stroke="#f87171" strokeWidth="1.4" strokeDasharray="4 2" />
+          <line x1="16" y1="10" x2="48" y2="28" stroke="#f87171" strokeWidth="2" />
+          <line x1="48" y1="10" x2="16" y2="28" stroke="#f87171" strokeWidth="2" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+};
 
 const MAGLISTO_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'A1 6열(D6~A6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~A6) PM1 1.7 mL 튜브를 재현탁한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁하여 C2 96 딥웰로 옮깁니다. (21~32개는 20번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
+  { step: 1, title: 'A1 6열(D6~A6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~A6) PM1 1.7 mL 튜브를 고압 제트 재현탁한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁하여 C2 96 딥웰로 옮깁니다. (21~32개는 20번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
   { step: 2, title: 'P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 그리퍼로 D1 Heater-Shaker(96웰 어댑터)에 올려 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
   { step: 3, title: 'PC 중화 (200 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
   { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 90초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 60초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 3.5분' },
-  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁 후 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3.5분' },
+  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 고압 재현탁 후 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 30초 진탕 → C1 60초 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 3.5분' },
-  { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기(z=1.8 mm) + 파이프라인 벽면 배수 → 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
-  { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 10 µL/s 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
+  { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기 + 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
+  { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브에 Buffer P1 200 µL를 넣어 6회 현탁한 뒤 빈 C2 96 딥웰 플레이트로 자동 옮깁니다.', timeHint: '약 1~3분' },
+  { step: 1, title: 'C3:A1의 Buffer P1 → A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브에 Buffer P1 200 µL를 넣어 6회 현탁한 뒤 빈 C2 96 딥웰 플레이트로 자동 옮깁니다.', timeHint: '약 1~3분' },
   { step: 2, title: 'Buffer P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 D1 Heater-Shaker에서 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
   { step: 3, title: 'Buffer N3 중화 (300 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1 1000 rpm × 30초 혼합하고 C1에서 2분간 정제합니다.', timeHint: '약 3분' },
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
-  { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
+  { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 고압 재현탁 후 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 400 µL × 2회 에어갭 분주 + D1 1000 rpm × 30초 진탕 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 5.5분' },
-  { step: 7, title: '56°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 28/44 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(9~12열)로 10 µL/s 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
+  { step: 7, title: '56°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 28/44 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(9~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
@@ -203,58 +308,13 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const isDabead = kitKey === 'dabead';
   const isMiniprep = isMaglisto || isDabead;
 
-  const sampleWells = describeSampleWells(sampleCount);
-  const tubeCountInA1 = isMaglisto ? Math.min(20, sampleCount) : Math.min(24, sampleCount);
-  const a1Sub = isMaglisto
-    ? sampleCount <= 10
-      ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열(A4~B6): 새 회수 튜브 ${sampleCount}개 · 6열(${sampleCount <= 6 ? 'D6' : 'D6·C6'}): PM1 튜브 (뚜껑 개방)`
-      : `1~${tubeCountInA1}번 펠릿(1~5열) + 6열(D6~A6) PM1 튜브 (최종 회수 직전 새 1.7 mL 튜브랙 교체)`
-    : sampleCount <= 12
-      ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열: 새 회수 1.7 mL 튜브 ${sampleCount}개 (뚜껑 개방)`
-      : `1~${tubeCountInA1}번 펠릿 (최종 회수 직전 새 1.7 mL 튜브랙으로 1회 교체)`;
-  const slots: DeckSlotInfo[] = [
-    // Row A
-    {
-      slot: 'A1',
-      title: '24구 1.7 mL 튜브랙',
-      sub: a1Sub,
-      kind: 'plate',
-      badge: isMaglisto ? '펠릿·PM1·회수' : '입·출력',
-    },
-    { slot: 'A2', title: '비워두기', sub: 'B2 폐액 충돌 방지 + 그리퍼 버퍼', kind: 'empty', badge: '비움' },
-    { slot: 'A3', title: '비워두기', sub: 'B3 80% EtOH 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
-    { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '비드·용출·1.7 mL 최종 회수 (D2 자동 교체)', kind: 'tip200', badge: '정밀' },
-    // Row B
-    { slot: 'B1', title: '비워두기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
-    { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '비워서 올리기 (Waste)', kind: 'waste', badge: '폐액' },
-    { slot: 'B3', title: '80% EtOH 전용통 (195 mL)', sub: `정량 100% · ${calc195Ml(isDabead ? 1600 : 2000, sampleCount).toFixed(1)} mL 채우기 (데드볼륨 15 mL 포함)`, kind: 'reagent', badge: 'EtOH' },
-    { slot: 'B4', title: 'Staging 1000 µL #2', sub: 'D2 소진 시 그리퍼 자동 교체 · 뚜껑 제거', kind: 'staging', badge: 'Staging' },
-    // Row C
-    { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
-    { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 이송 (2차 정제 포함 1장으로 완결)`, kind: 'plate', badge: '작업용' },
-    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A1~A10)', kind: 'reagent', badge: '시약' },
-    { slot: 'C4', title: '비워두기', sub: 'PCR 플레이트 불필요 (C2 빈 열에서 2차 정제)', kind: 'empty', badge: '비움' },
-    // Row D
-    { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm / 용출 1200 rpm · 위 비움)', kind: 'module', badge: '모듈' },
-    { slot: 'D2', title: '1000 µL 팁랙 #1', sub: '1채널 + 8채널 풀/부분 공용 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
-    { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', badge: '폐기' },
-    { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty' },
-  ];
-
-  const reservoir = isDabead ? DABEAD_RESERVOIR : MAGLISTO_RESERVOIR;
-  const steps = isDabead ? DABEAD_STEPS : MAGLISTO_STEPS;
-  const kitTitle = isMaglisto
-    ? '바이오니아 MagListo 5M (K-3601 v27)'
-    : isDabead
-      ? '바이오팩트 DaBead™ Miniprep (v1)'
-      : kitKey === 'pcr'
-        ? 'PCR Purification (프로토콜 준비 예정)'
-        : kitKey === 'gel'
-          ? 'Gel Purification (프로토콜 준비 예정)'
-          : 'Midiprep (프로토콜 준비 예정)';
+  const nSamples = Math.max(1, Math.min(32, sampleCount));
+  const sampleWells = describeSampleWells(nSamples);
+  const tubeCountInA1 = isMaglisto ? Math.min(20, nSamples) : Math.min(24, nSamples);
+  const etohMl = calc195Ml(isDabead ? 1600 : 2000, nSamples);
 
   const estTarget = elutionVolumeUl > 0 ? elutionVolumeUl : 30;
-  const canPolishInPlate = isDabead || sampleCount <= 24;
+  const canPolishInPlate = isDabead || nSamples <= 24;
   const twoStagePolish = estTarget <= 30 && canPolishInPlate;
   const actualElutionAdd =
     estTarget <= 15
@@ -268,15 +328,81 @@ export const DeckSetupGuide: React.FC<Props> = ({
         : estTarget;
   const estRecovery = estTarget <= 30 ? estTarget : Math.max(10, estTarget - 8);
 
+  const c3Wells = buildC3WellSlots(isDabead, nSamples, actualElutionAdd);
+
+  // MagListo PM1 tubes in A1 Col 6 (bottom-up: D6 -> C6 -> B6 -> A6, 6 samples/tube)
+  const pm1Map = new Map<string, number>();
+  if (isMaglisto) {
+    const pm1Positions = ['D6', 'C6', 'B6', 'A6'];
+    const batch1 = Math.min(20, nSamples);
+    for (let i = 0; i < 4; i++) {
+      const cnt = Math.min(6, Math.max(0, batch1 - i * 6));
+      if (cnt > 0) pm1Map.set(pm1Positions[i], calcPm1TubeMl(cnt));
+    }
+  }
+
+  const a1Sub = isMaglisto
+    ? nSamples <= 10
+      ? `1~3열: 펠릿 ${nSamples}개 · 4~6열(A4~B6): 회수 튜브 · 6열(${nSamples <= 6 ? 'D6' : 'D6·C6'}): PM1`
+      : `1~5열: 펠릿 1~${tubeCountInA1}번 · 6열(D6~A6): PM1 튜브 (회수 전 랙 교체)`
+    : nSamples <= 12
+      ? `1~3열: 펠릿 ${nSamples}개 · 4~6열: 새 회수 튜브 ${nSamples}개 (뚜껑 열기)`
+      : `1~${tubeCountInA1}번 펠릿 (회수 직전 새 튜브랙으로 1회 교체)`;
+
+  const slots: DeckSlotInfo[] = [
+    // Row A
+    {
+      slot: 'A1',
+      title: '24구 1.7 mL 튜브랙',
+      sub: a1Sub,
+      kind: 'plate',
+      icon: 'tuberack',
+      badge: isMaglisto ? '펠릿·PM1·회수' : '펠릿·회수',
+    },
+    { slot: 'A2', title: '반드시 비우기', sub: '그리퍼 임시 거치 · 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    { slot: 'A3', title: '반드시 비우기', sub: 'B3 에탄올통 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    { slot: 'A4', title: '200 µL 정밀 팁랙', sub: '뚜껑 제거 · 비드/용출/회수용 (자동 교체)', kind: 'tip200', icon: 'tip200', badge: '200µL' },
+    // Row B
+    { slot: 'B1', title: '반드시 비우기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '빈 통 올리기 (Waste)', kind: 'waste', icon: 'waste', badge: '폐액' },
+    { slot: 'B3', title: '80% EtOH 전용통 (195 mL)', sub: `${etohMl.toFixed(1)} mL 채우기 (데드볼륨 15 mL 포함)`, kind: 'reagent', icon: 'etoh', badge: 'EtOH' },
+    { slot: 'B4', title: '예비 1000 µL 팁랙 #2', sub: '뚜껑 제거 · D2 소진 시 자동 교체', kind: 'staging', icon: 'tip1000', badge: 'Staging' },
+    // Row C
+    { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
+    { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`, kind: 'plate', icon: 'deepwell', badge: '작업용' },
+    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 P2~DW 채우기 (PM1 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
+    { slot: 'C4', title: '비워두기 (PCR 불필요)', sub: 'C2 딥웰 빈 열에서 2차 자석 정제 완료', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    // Row D
+    { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 / 용출 1200 rpm · 위 비움)', kind: 'module', icon: 'hs', badge: '진탕·가열' },
+    { slot: 'D2', title: '1000 µL 팁랙 #1 (활성)', sub: '뚜껑 제거 · 1채널+8채널 공용', kind: 'tip1000', icon: 'tip1000', badge: '1000µL' },
+    { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', icon: 'trash', badge: '폐기' },
+    { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty', icon: 'unused' },
+  ];
+
+  const steps = isDabead ? DABEAD_STEPS : MAGLISTO_STEPS;
+  const kitTitle = isMaglisto
+    ? '바이오니아 MagListo 5M (K-3601 v27)'
+    : isDabead
+      ? '바이오팩트 DaBead™ Miniprep (v1)'
+      : kitKey === 'pcr'
+        ? 'PCR Purification (프로토콜 준비 예정)'
+        : kitKey === 'gel'
+          ? 'Gel Purification (프로토콜 준비 예정)'
+          : 'Midiprep (프로토콜 준비 예정)';
+
+  const tubeRows = ['A', 'B', 'C', 'D'];
+  const tubeCols = [1, 2, 3, 4, 5, 6];
+  const singleRackMax = isMaglisto ? 10 : 12;
+
   return (
     <div className="deck-guide-root">
       <div className="deck-guide-summary">
         <div>
-          <strong>{kitTitle}</strong> · 기준: <strong>{sampleCount}개 샘플</strong> ·{' '}
+          <strong>{kitTitle}</strong> · 기준: <strong>{nSamples}개 샘플</strong> ·{' '}
           {twoStagePolish ? (
             <>
-              1차 용출 <strong>{actualElutionAdd} µL</strong> → 2차 자석 정제 → 최종 정확히{' '}
-              <strong>{estRecovery} µL</strong> (200 µL 정밀 팁)
+              1차 용출 <strong>{actualElutionAdd} µL</strong> → C2 내부 2차 자석 정제 → 최종{' '}
+              <strong>{estRecovery} µL</strong> (A1 새 1.7 mL 튜브 회수)
             </>
           ) : (
             <>
@@ -284,17 +410,17 @@ export const DeckSetupGuide: React.FC<Props> = ({
             </>
           )}
         </div>
-        <span className="pill locked">{describePipettePlan(sampleCount)}</span>
+        <span className="pill locked">{describePipettePlan(nSamples)}</span>
       </div>
 
-      {/* Visual 4x4 Opentrons Flex Deck Diagram */}
-      <div className="deck-section-title">1. Opentrons Flex 덱 배치도 (정면에서 본 기준 A1 → D4)</div>
+      {/* SECTION 1: Visual 4x4 Opentrons Flex Deck Diagram */}
+      <div className="deck-section-title">1. Opentrons Flex 전체 덱 배치도 (장비 정면에서 바라본 모습)</div>
       <div className="flex-deck-frame">
         <div className="flex-deck-col-headers">
           <span>1열 (좌측 모듈)</span>
           <span>2열 (작업 구역)</span>
-          <span>3열 (우측 구역)</span>
-          <span>4열 (Staging Area)</span>
+          <span>3열 (시약 · 폐기)</span>
+          <span>4열 (우측 Staging)</span>
         </div>
         <div className="flex-deck-grid">
           {slots.map((s) => (
@@ -303,55 +429,137 @@ export const DeckSetupGuide: React.FC<Props> = ({
                 <span className="deck-slot-id">{s.slot}</span>
                 {s.badge && <span className="deck-slot-badge">{s.badge}</span>}
               </div>
+              {s.icon !== 'unused' && <SlotIcon icon={s.icon} isMaglisto={isMaglisto} />}
               <div className="deck-slot-title">{s.title}</div>
               <div className="deck-slot-sub">{s.sub}</div>
             </div>
           ))}
         </div>
+        <div className="flex-deck-front-bar">▲ 장비 전면 도어 (작업자 서 있는 방향) ▲</div>
       </div>
 
-      {/* 12-Well Reagent Reservoir Fill Calculator */}
       {isMiniprep && (
         <>
+          {/* SECTION 2: A1 24-Tube Rack Physical Diagram (Pellets + PM1 Col 6 + Output Tubes) */}
           <div className="deck-section-title" style={{ marginTop: 18 }}>
-            2. C3 12-Well 시약 리저버 & B3 EtOH 분주 가이드 ({sampleCount}샘플 기준 · 데드볼륨 수학 검증 반영)
+            2. A1 슬롯 24구 1.7 mL 튜브랙 꽂는 위치 ({nSamples}샘플 · 모든 튜브 뚜껑 열기)
           </div>
-          <div className="reservoir-grid">
-            {reservoir.map((r) => {
-              const isElutionWell = r.well.endsWith('A10');
-              const effUl = isElutionWell ? actualElutionAdd : r.ulPerSample;
-              const isTwoWell = (r.wellsCount ?? 1) === 2;
-              const splitHint =
-                isTwoWell && sampleCount <= 16
-                  ? `${r.note ? `${r.note} · ` : ''}16개 이하는 첫 번째 칸만 채우면 됩니다`
-                  : r.note;
-              const effNote = isElutionWell
-                ? twoStagePolish
-                  ? `1차 ${actualElutionAdd} µL 용출 → 2차 자석 정제 후 정확히 ${estRecovery} µL 회수`
-                  : `선택 용출량 ${actualElutionAdd} µL (회수 약 ${estRecovery} µL)`
-                : splitHint;
-              return (
-                <div key={r.well} className="res-well-card" style={{ borderTopColor: r.color }}>
-                  <div className="res-well-head">
-                    <span className="res-well-pos">{r.well}</span>
-                    <span className="res-well-vol">
-                      {formatReservoirFill(r, effUl, sampleCount)}
-                    </span>
-                  </div>
-                  <div className="res-well-name">{r.reagent}</div>
-                  {effNote && <div className="res-well-note">{effNote}</div>}
+          <div className="tuberack-guide-box">
+            <div className="tuberack-legend">
+              <span className="tr-chip pellet">● 펠릿 튜브 (상층액 버린 균체)</span>
+              {isMaglisto && (
+                <span className="tr-chip pm1">● PM1 시약 튜브 (6열 D6→A6 · C3에 넣지 마세요!)</span>
+              )}
+              {nSamples <= singleRackMax ? (
+                <span className="tr-chip elute">● 새 빈 1.7 mL 튜브 (최종 DNA 회수용 · 동시 장착)</span>
+              ) : (
+                <span className="tr-chip warn">
+                  ⚠ {singleRackMax + 1}개 이상: 1~{tubeCountInA1}번 펠릿{isMaglisto ? ' + 6열 PM1' : ''}만 먼저 꽂고, 회수 직전 Pause 때 새 1.7 mL 튜브랙으로 교체합니다.
+                  {isMaglisto && nSamples > 20 ? ' (21~32번은 20번 완료 후 펠릿+PM1 1회 추가 교체)' : ''}
+                </span>
+              )}
+            </div>
+            <div className="tuberack-grid">
+              <div className="tr-corner">A1랙</div>
+              {tubeCols.map((c) => (
+                <div key={c} className="tr-col-head">
+                  {c}열
                 </div>
-              );
-            })}
+              ))}
+              {tubeRows.map((row, rIdx) => (
+                <React.Fragment key={row}>
+                  <div className="tr-row-head">{row}</div>
+                  {tubeCols.map((col, cIdx) => {
+                    const pos = `${row}${col}`;
+                    const slotIdx = cIdx * 4 + rIdx; // 0..23 column-major
+                    const pm1Ml = pm1Map.get(pos);
+                    const isPellet = slotIdx < tubeCountInA1;
+                    const isElute =
+                      pm1Ml == null && nSamples <= singleRackMax && cIdx >= 3 && slotIdx - 12 < nSamples;
+                    const kindClass = pm1Ml != null ? 'pm1' : isPellet ? 'pellet' : isElute ? 'elute' : 'empty';
+                    const label =
+                      pm1Ml != null
+                        ? `PM1 ${pm1Ml.toFixed(2)}mL`
+                        : isPellet
+                          ? `펠릿 #${slotIdx + 1}`
+                          : isElute
+                            ? `DNA #${slotIdx - 11}`
+                            : '·';
+                    return (
+                      <div key={pos} className={`tr-well ${kindClass}`} title={`${pos} · ${label}`}>
+                        <span className="tr-well-pos">{pos}</span>
+                        <span className="tr-well-lbl">{label}</span>
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+
+          {/* SECTION 3: C3 12-Well Reagent Reservoir Physical Diagram + B3 Dedicated EtOH */}
+          <div className="deck-section-title" style={{ marginTop: 18 }}>
+            3. 시약 채우기 그림 — C3 12칸 리저버 & B3 에탄올통 ({nSamples}샘플 기준 · 데드볼륨 포함)
+          </div>
+
+          <div className="reagent-visual-layout">
+            <div className="res12-chassis">
+              <div className="res12-header">
+                <strong>C3 슬롯: 12-Well 시약 리저버 (최대 15 mL/칸)</strong>
+                <span className="res12-tip">
+                  {isMaglisto
+                    ? '★ PM1은 C3가 아니라 위 2번 [A1 튜브랙 6열 D6~A6]에 넣습니다! C3는 A1=P2부터 시작합니다.'
+                    : '※ DaBead Buffer P1은 C3 1번 칸(A1)에 채웁니다.'}
+                </span>
+              </div>
+              <div className="res12-wells-row">
+                {c3Wells.map((w) => {
+                  const pct = w.ml != null ? Math.min(100, Math.round((w.ml / 15) * 100)) : 0;
+                  return (
+                    <div key={w.wellIndex} className={`res12-col ${w.ml == null ? 'unused' : 'active'}`}>
+                      <div className="res12-col-id">A{w.wellIndex}</div>
+                      <div className="res12-trough">
+                        {w.ml != null ? (
+                          <div
+                            className="res12-fill"
+                            style={{ height: `${Math.max(18, pct)}%`, backgroundColor: w.color }}
+                          />
+                        ) : (
+                          <div className="res12-empty-mark">−</div>
+                        )}
+                      </div>
+                      <div className="res12-col-name">{w.label}</div>
+                      <div className="res12-col-ml">{w.ml != null ? `${w.ml.toFixed(1)} mL` : '비움'}</div>
+                      {w.hint && w.ml != null && <div className="res12-col-hint">{w.hint}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="b3-etoh-box">
+              <div className="b3-etoh-badge">B3 슬롯 · 별도 1칸 전용통</div>
+              <div className="b3-etoh-title">80% Ethanol (195 mL 통)</div>
+              <div className="b3-etoh-vol">{etohMl.toFixed(1)} mL</div>
+              <div className="b3-etoh-bar-track">
+                <div
+                  className="b3-etoh-bar-fill"
+                  style={{ width: `${Math.min(100, Math.round((etohMl / 195) * 100))}%` }}
+                />
+              </div>
+              <div className="b3-etoh-note">
+                C3 리저버가 아닌 <strong>B3 195 mL 단일통</strong>에 실행 직전 부어주세요 (데드볼륨 15 mL 포함 · 증발 방지).
+              </div>
+            </div>
           </div>
         </>
       )}
 
-      {/* Easy-to-read Step-by-Step Protocol Text */}
+      {/* SECTION 4: Easy-to-read Step-by-Step Protocol Text */}
       {!compact && (
         <>
           <div className="deck-section-title" style={{ marginTop: 20 }}>
-            3. 프로토콜 진행 순서 (읽기 쉬운 요약)
+            4. 프로토콜 진행 순서 (자동 실행 흐름)
           </div>
           {isMiniprep ? (
             <div className="protocol-steps-list">
