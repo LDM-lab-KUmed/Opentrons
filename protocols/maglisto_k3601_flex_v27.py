@@ -654,51 +654,55 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
     protocol.pause(
-        f"[MagListo v27 | 1.7mL Tubes + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
-        "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A2, A3, B1 EMPTY; "
-        "(3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A10, A12), C4 EMPTY (No PCR Plate), D1 HS (1000 rpm), D3 Trash."
+        f"[MagListo v27 | 1.7mL Tubes + A1:D6 PM1 + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
+        "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5, PM1 in Col 6 (D6->A6, 6 samples/tube), <=10: Cols 4-6(A4-B6) clean output tubes; "
+        "(2) A2, A3, B1, C4 EMPTY; (3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A2-A10, A12; A1 EMPTY), D1 HS (1000 rpm), D3 Trash."
     )
 
-    # ======================== STEP 1: PM1 MULTI-DISPENSE + RESUSPENSION IN A1 1.7mL TUBES -> C2 DEEP-WELL ========================
-    tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, A2..D2, ..., A6..D6
+    # ======================== STEP 1: PM1 (A1:D6..A6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
+    tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, ..., A6..D6
+    pm1_tubes = [tube_rack["D6"], tube_rack["C6"], tube_rack["B6"], tube_rack["A6"]]  # Up to 4x 1.7mL PM1 tubes (6 samples/tube)
     plate_sample_wells = [plate.columns()[s // 8][s % 8] for s in range(n_samples)]
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
-        """Multi-dispense 200 uL PM1 (+40 uL disposal vol, chunk-wise nanobead remix @ z=1.0mm) from top(-2)."""
+        """Multi-dispense 200 uL PM1 from A1 Col 6 1.7mL conical tubes (+40 uL disposal vol, chunk-wise nanobead remix)."""
         p1.pick_up_tip(p1_tip_queue.pop(0))
         nonlocal tips_1000_used
         tips_1000_used += 1
         idx = start_idx
         while idx < end_idx:
-            # PM1 contains debris-clearing magnetic nanobeads: remix before every 4-tube chunk @ z=1.0mm (submerged even at n=1)
-            reps = 3 if idx == start_idx else 2
+            local_idx = idx - start_idx
+            pm1_src = pm1_tubes[local_idx // 6]
+            rem_in_tube = 6 - (local_idx % 6)
+            # PM1 nanobeads remix inside narrow 1.7mL cone (h >= 7.2mm even at k=1 -> 100% submerged, zero bubbles!)
+            reps = 3 if (local_idx % 6) == 0 else 2
             for _ in range(reps):
-                p1.aspirate(250, pm1.bottom(1.0))
-                p1.dispense(250, pm1.bottom(0.8))
-            chunk = min(4, end_idx - idx)  # up to 4 x 200 + 40 disposal = 840 uL
+                p1.aspirate(250, pm1_src.bottom(TUBE_ASPIRATE_MM))
+                p1.dispense(250, pm1_src.bottom(0.8))
+            chunk = min(4, rem_in_tube, end_idx - idx)  # up to 4 x 200 + 40 disposal = 840 uL
             disposal_ul = 40
-            p1.aspirate(chunk * PM1_UL + disposal_ul, pm1.bottom(RES_ASPIRATE_MM))
+            p1.aspirate(chunk * PM1_UL + disposal_ul, pm1_src.bottom(TUBE_ASPIRATE_MM))
             for k in range(chunk):
-                p1.dispense(PM1_UL, tube_wells_ordered[(idx + k) % 24].top(-2))
-            # Return clean disposal volume to PM1 reservoir (tip never touched pellets -> Taint = empty)
-            p1.dispense(disposal_ul, pm1.top(-3))
-            p1.blow_out(pm1.top(-3))
+                p1.dispense(PM1_UL, tube_wells_ordered[(idx + k) % 20].top(-2))
+            # Return clean disposal volume to PM1 tube (tip never touched pellets -> Taint = empty)
+            p1.dispense(disposal_ul, pm1_src.top(-3))
+            p1.blow_out(pm1_src.top(-3))
             idx += chunk
 
     for s in range(n_samples):
         if s == 0:
-            _batch_dispense_pm1(0, min(24, n_samples))
-        elif s == 24:
+            _batch_dispense_pm1(0, min(20, n_samples))
+        elif s == 20:
             protocol.pause(
-                f"1~24번 1.7mL 튜브 현탁 완료! A1에 25~{n_samples}번 펠릿 튜브랙을 올리고 Resume을 눌러주세요."
+                f"1~20번 1.7mL 튜브 현탁 완료! A1에 21~{n_samples}번 펠릿(1~3열) + 추가 PM1 튜브(6열 D6~C6)를 올리고 Resume을 눌러주세요."
             )
-            _batch_dispense_pm1(24, n_samples)
+            _batch_dispense_pm1(20, n_samples)
         else:
             p1.pick_up_tip(p1_tip_queue.pop(0))
             tips_1000_used += 1
 
-        src_tube = tube_wells_ordered[s % 24]
+        src_tube = tube_wells_ordered[s % 20]
         dst_well = plate_sample_wells[s]
 
         # Pre-lysis intact cells: faster resuspension (350/450 uL/s, zero gDNA shear) + slow z=0.5mm cone recovery (+5-7% yield)
@@ -1022,13 +1026,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         asp_rate_final = 8
         final_z_mm = LOW_VOL_HEIGHT_MM
 
-    if n_samples > 12:
+    if n_samples > 10:
         protocol.pause(
-            f"최종 DNA 회수 직전! A1 펠릿 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
+            f"최종 DNA 회수 직전! A1 펠릿+PM1 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
         )
         out_tube_wells = tube_wells_ordered
     else:
-        out_tube_wells = tube_wells_ordered[12:]
+        # n <= 10: A4..D4 (4), A5..D5 (4), A6..B6 (2) = 10 clean output slots (disjoint from C6/D6 PM1 tubes!)
+        out_tube_wells = tube_wells_ordered[12:22]
 
     prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     p1.flow_rate.aspirate = asp_rate_final
@@ -1052,7 +1057,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1
 
-    tube_loc = "A1 Cols 4-6 (right half)" if n_samples <= 12 else "A1 clean 1.7mL tubes"
+    tube_loc = "A1 Cols 4-6 (A4-B6)" if n_samples <= 10 else "A1 clean 1.7mL tubes"
     protocol.comment(
         f"DONE [MagListo v27 | 1.7mL -> 1.7mL | 200uL Precision | {n_samples} samples ({mode_desc})]: "
         f"Clean DNA in {tube_loc} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "

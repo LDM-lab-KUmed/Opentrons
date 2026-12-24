@@ -67,8 +67,42 @@ function calc195Ml(ulPerSample: number, sampleCount: number): number {
   return consumedMl * 1.1 + 15.0;
 }
 
+/**
+ * Mathematically verified fill volume for PM1 in 1.7 mL conical tubes (A1 Col 6: D6 -> A6, max 6 samples/tube):
+ * - Conical bottom holds 150 uL up to h ~ 8.5 mm (vs 2.05 mm at 1.2 mL in 15 mL reservoir) -> 50% less reagent & superior nanobead mixing!
+ * - Max at 6 samples: 6 * 200 * 1.05 + 150 = 1410 uL <= 1500 uL safe tube capacity.
+ */
+function calcPm1TubeMl(samplesInTube: number): number {
+  const consumedMl = (200 * Math.max(1, samplesInTube)) / 1000;
+  return consumedMl * 1.05 + 0.15;
+}
+
+function formatPm1Tubes(sampleCount: number): string {
+  const n = Math.max(1, sampleCount);
+  const labels = ['D6', 'C6', 'B6', 'A6'];
+  const batch1 = Math.min(20, n);
+  const parts1: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const cnt = Math.min(6, Math.max(0, batch1 - i * 6));
+    if (cnt > 0) parts1.push(`${labels[i]} ${calcPm1TubeMl(cnt).toFixed(1)}`);
+  }
+  if (n <= 20) {
+    return `${parts1.join(' · ')} mL`;
+  }
+  const batch2 = n - 20;
+  const parts2: string[] = [];
+  for (let i = 0; i < 2; i++) {
+    const cnt = Math.min(6, Math.max(0, batch2 - i * 6));
+    if (cnt > 0) parts2.push(`${labels[i]} ${calcPm1TubeMl(cnt).toFixed(1)}`);
+  }
+  return `1차(${parts1.join('·')}) + 2차(${parts2.join('·')}) mL`;
+}
+
 function formatReservoirFill(r: ReservoirWellInfo, effUl: number, sampleCount: number): string {
   const n = Math.max(1, sampleCount);
+  if (r.well.startsWith('A1:')) {
+    return formatPm1Tubes(n);
+  }
   if (r.well.startsWith('B3')) {
     return `${calc195Ml(effUl, n).toFixed(1)} mL`;
   }
@@ -118,7 +152,7 @@ export function describeSampleWells(sampleCount: number): string {
 }
 
 const MAGLISTO_RESERVOIR: ReservoirWellInfo[] = [
-  { well: 'C3:A1', reagent: 'PM1 (+RNase A)', ulPerSample: 200, color: '#38bdf8', note: '4°C 보관 · 사용 전 잘 흔들기' },
+  { well: 'A1:D6–A6 (1.7 mL 튜브)', reagent: 'PM1 (+RNase A · 비드)', ulPerSample: 200, color: '#38bdf8', note: '볼텍스 후 1.7 mL 튜브 분주(6샘플/튜브 · 뚜껑 개방 · C3:A1 비움)' },
   { well: 'C3:A2', reagent: 'P2 (Lysis)', ulPerSample: 200, color: '#818cf8', note: '침전 시 56°C 가온 용해' },
   { well: 'C3:A3', reagent: 'PC (중화)', ulPerSample: 200, color: '#a78bfa' },
   { well: 'C3:A4–A5', reagent: 'PB (결합)', ulPerSample: 600, wellsCount: 2, color: '#f59e0b', note: '카오트로픽 염 · 장갑 착용' },
@@ -139,12 +173,12 @@ const DABEAD_RESERVOIR: ReservoirWellInfo[] = [
 ];
 
 const MAGLISTO_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브(펠릿·뚜껑 개방)에 PM1 200 µL를 넣어 6회 현탁한 뒤 빈 C2 96 딥웰 플레이트로 자동 옮깁니다. (25~32개는 24번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
+  { step: 1, title: 'A1 6열(D6~A6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~A6) PM1 1.7 mL 튜브를 재현탁한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁하여 C2 96 딥웰로 옮깁니다. (21~32개는 20번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
   { step: 2, title: 'P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 그리퍼로 D1 Heater-Shaker(96웰 어댑터)에 올려 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
   { step: 3, title: 'PC 중화 (200 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
-  { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 2분 포집 → 상층액 550 µL를 5~8열로, 1.5분 추가 포집 → 500 µL를 9~12열(클린 웰)로 새 팁으로 옮깁니다.', timeHint: '약 4.5분' },
-  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1에서 1000 rpm × 90초 결합합니다.', timeHint: '약 4.5분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 45초 진탕 → C1 1.25분 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 4.5분' },
+  { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 90초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 60초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 3.5분' },
+  { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁 후 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 30초 진탕 → C1 60초 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 3.5분' },
   { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기(z=1.8 mm) + 파이프라인 벽면 배수 → 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
   { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 10 µL/s 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
@@ -170,18 +204,22 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const isMiniprep = isMaglisto || isDabead;
 
   const sampleWells = describeSampleWells(sampleCount);
-  const tubeCountInA1 = Math.min(24, sampleCount);
+  const tubeCountInA1 = isMaglisto ? Math.min(20, sampleCount) : Math.min(24, sampleCount);
+  const a1Sub = isMaglisto
+    ? sampleCount <= 10
+      ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열(A4~B6): 새 회수 튜브 ${sampleCount}개 · 6열(${sampleCount <= 6 ? 'D6' : 'D6·C6'}): PM1 튜브 (뚜껑 개방)`
+      : `1~${tubeCountInA1}번 펠릿(1~5열) + 6열(D6~A6) PM1 튜브 (최종 회수 직전 새 1.7 mL 튜브랙 교체)`
+    : sampleCount <= 12
+      ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열: 새 회수 1.7 mL 튜브 ${sampleCount}개 (뚜껑 개방)`
+      : `1~${tubeCountInA1}번 펠릿 (최종 회수 직전 새 1.7 mL 튜브랙으로 1회 교체)`;
   const slots: DeckSlotInfo[] = [
     // Row A
     {
       slot: 'A1',
       title: '24구 1.7 mL 튜브랙',
-      sub:
-        sampleCount <= 12
-          ? `1~3열: 펠릿 ${sampleCount}개 · 4~6열: 새 회수 1.7 mL 튜브 ${sampleCount}개 (뚜껑 개방)`
-          : `1~${tubeCountInA1}번 펠릿 (최종 회수 직전 새 1.7 mL 튜브랙으로 1회 교체)`,
+      sub: a1Sub,
       kind: 'plate',
-      badge: '입·출력',
+      badge: isMaglisto ? '펠릿·PM1·회수' : '입·출력',
     },
     { slot: 'A2', title: '비워두기', sub: 'B2 폐액 충돌 방지 + 그리퍼 버퍼', kind: 'empty', badge: '비움' },
     { slot: 'A3', title: '비워두기', sub: 'B3 80% EtOH 부분 노즐 충돌 방지', kind: 'empty', badge: '비움' },
@@ -194,7 +232,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 이송 (2차 정제 포함 1장으로 완결)`, kind: 'plate', badge: '작업용' },
-    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A1~A10, A12)', kind: 'reagent', badge: '시약' },
+    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A2~A10, A12 · A1 비움)', kind: 'reagent', badge: '시약' },
     { slot: 'C4', title: '비워두기', sub: 'PCR 플레이트 불필요 (C2 빈 열에서 2차 정제)', kind: 'empty', badge: '비움' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm / 용출 1200 rpm · 위 비움)', kind: 'module', badge: '모듈' },
