@@ -410,6 +410,21 @@ export const App: React.FC = () => {
     return () => es.close();
   }, [refreshCore, refreshDetail, refreshHistory, selectedBatchId]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      api
+        .getHealth()
+        .then((h) => setHealth(h))
+        .catch(() => {
+          setHealth((prev) =>
+            prev ? { ...prev, ok: false, robot: { ...prev.robot, connected: false } } : prev,
+          );
+        });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const allChecked = useMemo(
     () => CHECKLIST_ITEMS.every((item) => Boolean(checklist[item.key])),
     [checklist],
@@ -596,6 +611,7 @@ export const App: React.FC = () => {
         : `Opentrons Flex로 프로토콜 전송 완료! (${runSampleCount}개 · 용출 ${runElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
+      setLiveRobotError(null);
       await refreshCore();
       await refreshDetail(selectedBatchId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -632,6 +648,7 @@ export const App: React.FC = () => {
         : `Opentrons Flex로 ${assayLabelKo(qrAssay)} 프로토콜 전송 완료! (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
+      setLiveRobotError(null);
       await refreshCore();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {

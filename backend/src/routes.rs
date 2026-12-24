@@ -328,8 +328,19 @@ async fn create_sample_request(
     Json(input): Json<CreateSampleRequestInput>,
 ) -> Result<(StatusCode, Json<CreateSampleRequestResponse>), (StatusCode, Json<Value>)> {
     let name = input.requester_name.trim();
+    let prefix = input.sample_prefix.trim();
+    let note = input.note.trim();
     if name.is_empty() {
         return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름을 입력하세요."));
+    }
+    if name.chars().count() > 60 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름은 60자 이내로 입력하세요."));
+    }
+    if prefix.chars().count() > 40 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 접두어는 40자 이내로 입력하세요."));
+    }
+    if note.chars().count() > 300 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "메모는 300자 이내로 입력하세요."));
     }
     if input.sample_count <= 0 || input.sample_count > 96 {
         return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 수는 1~96 사이여야 합니다."));
@@ -406,9 +417,9 @@ async fn update_sample_request(
     AxumPath(req_id): AxumPath<i64>,
     Json(input): Json<UpdateSampleRequestInput>,
 ) -> Result<Json<SampleRequest>, (StatusCode, Json<Value>)> {
-    let row: Option<(i64, String, String)> = sqlx::query_as(
+    let row: Option<(i64, String, String, String)> = sqlx::query_as(
         r#"
-        SELECT r.batch_id, r.edit_token_hash, b.status
+        SELECT r.batch_id, r.edit_token_hash, r.status, b.status
         FROM sample_requests r
         JOIN batches b ON b.id = r.batch_id
         WHERE r.id = $1
@@ -419,13 +430,19 @@ async fn update_sample_request(
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    let (batch_id, stored_hash, batch_status) =
+    let (batch_id, stored_hash, req_status, batch_status) =
         row.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
 
     if batch_status != "open" {
         return Err(err_resp(
             StatusCode::CONFLICT,
             "마감된 배치의 신청은 수정할 수 없습니다.",
+        ));
+    }
+    if req_status == "cancelled" {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "이미 취소된 신청은 수정할 수 없습니다.",
         ));
     }
 
@@ -444,8 +461,22 @@ async fn update_sample_request(
     }
 
     if let Some(ref name) = input.requester_name {
-        if name.trim().is_empty() {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
             return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름은 비워둘 수 없습니다."));
+        }
+        if trimmed.chars().count() > 60 {
+            return Err(err_resp(StatusCode::BAD_REQUEST, "신청자 이름은 60자 이내로 입력하세요."));
+        }
+    }
+    if let Some(ref prefix) = input.sample_prefix {
+        if prefix.trim().chars().count() > 40 {
+            return Err(err_resp(StatusCode::BAD_REQUEST, "샘플 접두어는 40자 이내로 입력하세요."));
+        }
+    }
+    if let Some(ref note) = input.note {
+        if note.trim().chars().count() > 300 {
+            return Err(err_resp(StatusCode::BAD_REQUEST, "메모는 300자 이내로 입력하세요."));
         }
     }
 
@@ -644,6 +675,13 @@ async fn lock_batch(
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
+    if requests.is_empty() {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "접수된 샘플이 없어 마감할 수 없습니다.",
+        ));
+    }
+
     let mapping = assign_wells(&requests, &batch.gap_policy, false);
 
     sqlx::query("DELETE FROM well_assignments WHERE batch_id = $1")
@@ -728,6 +766,13 @@ async fn reopen_batch(
 ) -> Result<Json<BatchDetailResponse>, (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
 
+    let _launch_guard = state.run_launch_lock.try_lock().map_err(|_| {
+        err_resp(
+            StatusCode::CONFLICT,
+            "현재 로봇으로 프로토콜을 전송 중이어서 마감을 해제할 수 없습니다. 잠시 후 다시 시도하세요.",
+        )
+    })?;
+
     let mut tx = state
         .pool
         .begin()
@@ -796,6 +841,7 @@ async fn reopen_batch(
         message: Some("배치 마감이 해제되었습니다.".to_string()),
         timestamp: Utc::now(),
     });
+    drop(_launch_guard);
     get_batch_detail(State(state), AxumPath(batch_id)).await
 }
 
@@ -1559,9 +1605,19 @@ async fn list_logs(
         LIMIT 200
         "#,
     )
-    .bind(filter.error_code.filter(|s| !s.trim().is_empty()))
+    .bind(
+        filter
+            .error_code
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    )
     .bind(filter.run_id)
-    .bind(filter.level.filter(|s| !s.trim().is_empty()))
+    .bind(
+        filter
+            .level
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+    )
     .fetch_all(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
