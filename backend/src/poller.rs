@@ -127,6 +127,32 @@ async fn prune_old_logs(pool: &PgPool) {
     .await;
 }
 
+async fn auto_close_run(state: &AppState, run: &RunRecord, reason: &str) {
+    let _ = sqlx::query(
+        "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, $1) WHERE id = $2 AND status NOT IN ('succeeded', 'failed', 'stopped')",
+    )
+    .bind(reason)
+    .bind(run.id)
+    .execute(&state.pool)
+    .await;
+    if let Some(batch_id) = run.batch_id {
+        let _ = sqlx::query(
+            "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
+        )
+        .bind(batch_id)
+        .execute(&state.pool)
+        .await;
+    }
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "run_status".to_string(),
+        batch_id: run.batch_id,
+        run_id: Some(run.id),
+        status: Some("stopped".to_string()),
+        message: Some(reason.to_string()),
+        timestamp: Utc::now(),
+    });
+}
+
 pub fn spawn_background_poller(state: AppState) {
     tokio::spawn(async move {
         let mut tick_count: u64 = 0;
@@ -169,30 +195,7 @@ pub fn spawn_background_poller(state: AppState) {
             for run in active_runs {
                 // Safeguard: auto-close ghost `idle` runs abandoned for >24 hours so poller never leaks HTTP traffic
                 if run.status == "idle" && (Utc::now() - run.started_at) > chrono::Duration::hours(24) {
-                    let msg = "24시간 이상 미실행으로 자동 종료됨";
-                    let _ = sqlx::query(
-                        "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, $1) WHERE id = $2",
-                    )
-                    .bind(msg)
-                    .bind(run.id)
-                    .execute(&state.pool)
-                    .await;
-                    if let Some(batch_id) = run.batch_id {
-                        let _ = sqlx::query(
-                            "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
-                        )
-                        .bind(batch_id)
-                        .execute(&state.pool)
-                        .await;
-                    }
-                    let _ = state.events_tx.send(SseEvent {
-                        event_type: "run_status".to_string(),
-                        batch_id: run.batch_id,
-                        run_id: Some(run.id),
-                        status: Some("stopped".to_string()),
-                        message: Some(msg.to_string()),
-                        timestamp: Utc::now(),
-                    });
+                    auto_close_run(&state, &run, "24시간 이상 미실행으로 자동 종료됨").await;
                     continue;
                 }
 
@@ -201,30 +204,7 @@ pub fn spawn_background_poller(state: AppState) {
                     Err(e) => {
                         // Safeguard: if Flex rebooted and no longer has this run (HTTP 404), mark stopped instead of polling forever
                         if e.contains("status 404") {
-                            let msg = "장비 재부팅 또는 실행 만료(404)로 자동 종료됨";
-                            let _ = sqlx::query(
-                                "UPDATE runs SET status = 'stopped', ended_at = NOW(), error_summary = COALESCE(error_summary, $1) WHERE id = $2",
-                            )
-                            .bind(msg)
-                            .bind(run.id)
-                            .execute(&state.pool)
-                            .await;
-                            if let Some(batch_id) = run.batch_id {
-                                let _ = sqlx::query(
-                                    "UPDATE batches SET status = 'failed' WHERE id = $1 AND status = 'running'",
-                                )
-                                .bind(batch_id)
-                                .execute(&state.pool)
-                                .await;
-                            }
-                            let _ = state.events_tx.send(SseEvent {
-                                event_type: "run_status".to_string(),
-                                batch_id: run.batch_id,
-                                run_id: Some(run.id),
-                                status: Some("stopped".to_string()),
-                                message: Some(msg.to_string()),
-                                timestamp: Utc::now(),
-                            });
+                            auto_close_run(&state, &run, "장비 재부팅 또는 실행 만료(404)로 자동 종료됨").await;
                         } else {
                             tracing::warn!("poll run {} failed: {}", run.opentrons_run_id, e);
                         }

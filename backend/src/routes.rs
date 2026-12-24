@@ -525,9 +525,9 @@ async fn delete_sample_request(
     AxumPath(req_id): AxumPath<i64>,
     Query(query): Query<DeleteSampleRequestQuery>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let row: Option<(i64, String, String)> = sqlx::query_as(
+    let row: Option<(i64, String, String, String)> = sqlx::query_as(
         r#"
-        SELECT r.batch_id, r.edit_token_hash, b.status
+        SELECT r.batch_id, r.edit_token_hash, r.status, b.status
         FROM sample_requests r
         JOIN batches b ON b.id = r.batch_id
         WHERE r.id = $1
@@ -538,7 +538,7 @@ async fn delete_sample_request(
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    let (batch_id, stored_hash, batch_status) =
+    let (batch_id, stored_hash, req_status, batch_status) =
         row.ok_or_else(|| err_resp(StatusCode::NOT_FOUND, "신청 내역을 찾을 수 없습니다."))?;
 
     if batch_status != "open" {
@@ -560,6 +560,10 @@ async fn delete_sample_request(
             StatusCode::UNAUTHORIZED,
             "본인 취소 토큰 또는 담당자 PIN이 필요합니다.",
         ));
+    }
+
+    if req_status == "cancelled" {
+        return Ok(Json(json!({ "ok": true, "cancelled_id": req_id })));
     }
 
     sqlx::query("UPDATE sample_requests SET status = 'cancelled', updated_at = NOW() WHERE id = $1")
@@ -927,6 +931,69 @@ fn build_well_map_csv(wells: &[WellAssignmentWithRequester]) -> String {
     out
 }
 
+async fn ensure_launch_ready(
+    state: &AppState,
+    triggered_by: &str,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if state.maintenance_mode.load(Ordering::SeqCst) {
+        return Err(err_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "현재 배포 유지보수 잠금 상태입니다. 잠시 후 다시 시도하세요.",
+        ));
+    }
+    let actor = triggered_by.trim();
+    if actor.is_empty() {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
+    }
+    if actor.chars().count() > 60 {
+        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름은 60자 이내로 입력하세요."));
+    }
+    if active_run_count(state).await > 0 {
+        return Err(err_resp(
+            StatusCode::CONFLICT,
+            "이미 실행 중인 오픈트론 작업이 있습니다.",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_elution_volume(elution_ul: Option<i32>) -> Result<(), (StatusCode, Json<Value>)> {
+    if let Some(v) = elution_ul {
+        if !(0..=100).contains(&v) {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("용출 버퍼 양은 0~100 µL 사이여야 합니다 (입력값: {}).", v),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn load_protocol_bytes(
+    state: &AppState,
+    p: &Protocol,
+) -> Result<(String, Vec<u8>), (StatusCode, Json<Value>)> {
+    if !is_safe_protocol_filename(&p.file_path) {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            format!("안전하지 않은 프로토콜 파일명입니다: {}", p.file_path),
+        ));
+    }
+    let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
+    let bytes = std::fs::read(&full_path).map_err(|e| {
+        err_resp(
+            StatusCode::BAD_REQUEST,
+            format!("프로토콜 파일({})을 읽을 수 없습니다: {}", p.file_path, e),
+        )
+    })?;
+    let fname = Path::new(&p.file_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("protocol.py")
+        .to_string();
+    Ok((fname, bytes))
+}
+
 async fn trigger_run(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -942,23 +1009,8 @@ async fn trigger_run(
         )
     })?;
 
-    if state.maintenance_mode.load(Ordering::SeqCst) {
-        return Err(err_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "현재 배포 유지보수 잠금 상태입니다. 잠시 후 다시 시도하세요.",
-        ));
-    }
-
-    if input.triggered_by.trim().is_empty() {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
-    }
-
-    if active_run_count(&state).await > 0 {
-        return Err(err_resp(
-            StatusCode::CONFLICT,
-            "이미 실행 중인 오픈트론 작업이 있습니다.",
-        ));
-    }
+    ensure_launch_ready(&state, &input.triggered_by).await?;
+    validate_elution_volume(input.elution_volume_ul)?;
 
     let batch = sqlx::query_as::<_, Batch>(
         r#"
@@ -1030,24 +1082,7 @@ async fn trigger_run(
 
     let (protocol_filename, protocol_bytes, protocol_id, protocol_name, assay_type, commit_hash) = match protocol {
         Some(p) => {
-            if !is_safe_protocol_filename(&p.file_path) {
-                return Err(err_resp(
-                    StatusCode::BAD_REQUEST,
-                    format!("안전하지 않은 프로토콜 파일명입니다: {}", p.file_path),
-                ));
-            }
-            let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
-            let bytes = std::fs::read(&full_path).map_err(|e| {
-                err_resp(
-                    StatusCode::BAD_REQUEST,
-                    format!("프로토콜 파일({})을 읽을 수 없습니다: {}", p.file_path, e),
-                )
-            })?;
-            let fname = Path::new(&p.file_path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("protocol.py")
-                .to_string();
+            let (fname, bytes) = load_protocol_bytes(&state, &p)?;
             (fname, bytes, Some(p.id), p.name, p.assay_type, p.commit_hash)
         }
         None => {
@@ -1097,14 +1132,6 @@ async fn trigger_run(
             assigned_sample_count.max(1)
         }
     };
-    if let Some(elution_ul) = input.elution_volume_ul {
-        if !(0..=100).contains(&elution_ul) {
-            return Err(err_resp(
-                StatusCode::BAD_REQUEST,
-                format!("용출 버퍼 양은 0~100 µL 사이여야 합니다 (입력값: {}).", elution_ul),
-            ));
-        }
-    }
 
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.config.robot_url.contains("mock");
@@ -1222,16 +1249,7 @@ async fn trigger_quick_run(
         )
     })?;
 
-    if state.maintenance_mode.load(Ordering::SeqCst) {
-        return Err(err_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "현재 배포 유지보수 잠금 상태입니다. 잠시 후 다시 시도하세요.",
-        ));
-    }
-
-    if input.triggered_by.trim().is_empty() {
-        return Err(err_resp(StatusCode::BAD_REQUEST, "실행 담당자 이름을 입력하세요."));
-    }
+    ensure_launch_ready(&state, &input.triggered_by).await?;
 
     if !matches!(
         input.assay_type.as_str(),
@@ -1247,21 +1265,7 @@ async fn trigger_quick_run(
             format!("샘플 수는 1~{} 사이여야 합니다.", max_samples),
         ));
     }
-    if let Some(elution_ul) = input.elution_volume_ul {
-        if !(0..=100).contains(&elution_ul) {
-            return Err(err_resp(
-                StatusCode::BAD_REQUEST,
-                format!("용출 버퍼 양은 0~100 µL 사이여야 합니다 (입력값: {}).", elution_ul),
-            ));
-        }
-    }
-
-    if active_run_count(&state).await > 0 {
-        return Err(err_resp(
-            StatusCode::CONFLICT,
-            "이미 실행 중인 오픈트론 작업이 있습니다.",
-        ));
-    }
+    validate_elution_volume(input.elution_volume_ul)?;
 
     let protocol: Option<Protocol> = if let Some(pid) = input.protocol_id {
         let found = sqlx::query_as::<_, Protocol>(
@@ -1299,24 +1303,7 @@ async fn trigger_quick_run(
 
     let (protocol_filename, protocol_bytes, protocol_id, protocol_name, commit_hash) = match protocol {
         Some(p) => {
-            if !is_safe_protocol_filename(&p.file_path) {
-                return Err(err_resp(
-                    StatusCode::BAD_REQUEST,
-                    format!("안전하지 않은 프로토콜 파일명입니다: {}", p.file_path),
-                ));
-            }
-            let full_path = Path::new(&state.config.protocols_dir).join(&p.file_path);
-            let bytes = std::fs::read(&full_path).map_err(|e| {
-                err_resp(
-                    StatusCode::BAD_REQUEST,
-                    format!("프로토콜 파일({})을 읽을 수 없습니다: {}", p.file_path, e),
-                )
-            })?;
-            let fname = Path::new(&p.file_path)
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("protocol.py")
-                .to_string();
+            let (fname, bytes) = load_protocol_bytes(&state, &p)?;
             (fname, bytes, Some(p.id), p.name, p.commit_hash)
         }
         None => {
@@ -1667,8 +1654,15 @@ async fn register_protocol(
     Json(input): Json<RegisterProtocolInput>,
 ) -> Result<(StatusCode, Json<Protocol>), (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
-    if input.name.trim().is_empty() {
+    let proto_name = input.name.trim();
+    if proto_name.is_empty() {
         return Err(err_resp(StatusCode::BAD_REQUEST, "프로토콜 이름을 입력하세요."));
+    }
+    if proto_name.chars().count() > 100 || input.vendor_kit.trim().chars().count() > 80 {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            "프로토콜 이름은 100자, 키트/제조사는 80자 이내로 입력하세요.",
+        ));
     }
     if !is_safe_protocol_filename(&input.file_path) {
         return Err(err_resp(

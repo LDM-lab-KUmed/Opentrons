@@ -765,6 +765,50 @@ export const App: React.FC = () => {
     </div>
   );
 
+  const renderRobotTargetBanner = () => (
+    <div
+      style={{
+        marginBottom: 10,
+        padding: '8px 12px',
+        borderRadius: 8,
+        fontSize: 12.5,
+        background: isMockEnv ? '#fff7ed' : '#ecfdf5',
+        border: `1px solid ${isMockEnv ? '#fdba74' : '#6ee7b7'}`,
+        color: isMockEnv ? '#9a3412' : '#065f46',
+      }}
+    >
+      {isMockEnv ? (
+        <>
+          <strong>연결 대상: 가상 테스트 로봇</strong> (
+          <code>{meta?.robot_url ?? 'http://mock-robot:31950'}</code>) — 실물 Flex를 움직이려면{' '}
+          <code>.env</code>의 <code>ROBOT_URL</code>에 Flex IP를 입력하세요.
+        </>
+      ) : (
+        <>
+          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
+          {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
+        </>
+      )}
+    </div>
+  );
+
+  const renderRunFeedback = () =>
+    runFeedback ? (
+      <div
+        style={{
+          marginTop: 10,
+          padding: '10px 12px',
+          borderRadius: 8,
+          fontSize: 13,
+          background: runFeedback.kind === 'ok' ? '#ecfdf5' : '#fef2f2',
+          border: `1px solid ${runFeedback.kind === 'ok' ? '#6ee7b7' : '#fca5a5'}`,
+          color: runFeedback.kind === 'ok' ? '#065f46' : '#991b1b',
+        }}
+      >
+        {runFeedback.text}
+      </div>
+    ) : null;
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -1576,28 +1620,7 @@ export const App: React.FC = () => {
                       })}
                     </div>
 
-                    <div
-                      style={{
-                        marginBottom: 10,
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        fontSize: 12.5,
-                        background: isMockEnv ? '#fff7ed' : '#ecfdf5',
-                        border: `1px solid ${isMockEnv ? '#fdba74' : '#6ee7b7'}`,
-                        color: isMockEnv ? '#9a3412' : '#065f46',
-                      }}
-                    >
-                      {isMockEnv ? (
-                        <>
-                          <strong>연결 대상: 가상 테스트 로봇</strong> (<code>{meta?.robot_url ?? 'http://mock-robot:31950'}</code>) — 실물 Flex를 움직이려면 <code>.env</code>의 <code>ROBOT_URL</code>에 Flex IP를 입력하세요.
-                        </>
-                      ) : (
-                        <>
-                          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
-                          {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
-                        </>
-                      )}
-                    </div>
+                    {renderRobotTargetBanner()}
 
                     {(() => {
                       const reasons: string[] = [];
@@ -1625,21 +1648,7 @@ export const App: React.FC = () => {
                               실행 버튼이 비활성화된 이유: {reasons.join(' · ')}
                             </div>
                           )}
-                          {runFeedback && (
-                            <div
-                              style={{
-                                marginTop: 10,
-                                padding: '10px 12px',
-                                borderRadius: 8,
-                                fontSize: 13,
-                                background: runFeedback.kind === 'ok' ? '#ecfdf5' : '#fef2f2',
-                                border: `1px solid ${runFeedback.kind === 'ok' ? '#6ee7b7' : '#fca5a5'}`,
-                                color: runFeedback.kind === 'ok' ? '#065f46' : '#991b1b',
-                              }}
-                            >
-                              {runFeedback.text}
-                            </div>
-                          )}
+                          {renderRunFeedback()}
                         </>
                       );
                     })()}
@@ -1901,28 +1910,7 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <div
-                  style={{
-                    marginBottom: 10,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    fontSize: 12.5,
-                    background: isMockEnv ? '#fff7ed' : '#ecfdf5',
-                    border: `1px solid ${isMockEnv ? '#fdba74' : '#6ee7b7'}`,
-                    color: isMockEnv ? '#9a3412' : '#065f46',
-                  }}
-                >
-                  {isMockEnv ? (
-                    <>
-                      <strong>연결 대상: 가상 테스트 로봇</strong> (<code>{meta?.robot_url ?? 'http://mock-robot:31950'}</code>) — 실물 Flex를 움직이려면 <code>.env</code>의 <code>ROBOT_URL</code>에 Flex IP를 입력하세요.
-                    </>
-                  ) : (
-                    <>
-                      <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
-                      {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
-                    </>
-                  )}
-                </div>
+                {renderRobotTargetBanner()}
 
                 {(() => {
                   const reasons: string[] = [];
@@ -1947,21 +1935,7 @@ export const App: React.FC = () => {
                           실행 버튼이 비활성화된 이유: {reasons.join(' · ')}
                         </div>
                       )}
-                      {runFeedback && (
-                        <div
-                          style={{
-                            marginTop: 10,
-                            padding: '10px 12px',
-                            borderRadius: 8,
-                            fontSize: 13,
-                            background: runFeedback.kind === 'ok' ? '#ecfdf5' : '#fef2f2',
-                            border: `1px solid ${runFeedback.kind === 'ok' ? '#6ee7b7' : '#fca5a5'}`,
-                            color: runFeedback.kind === 'ok' ? '#065f46' : '#991b1b',
-                          }}
-                        >
-                          {runFeedback.text}
-                        </div>
-                      )}
+                      {renderRunFeedback()}
                     </>
                   );
                 })()}
