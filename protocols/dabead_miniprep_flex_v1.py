@@ -189,9 +189,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if not protocol.is_simulating() and not p.wet_run_confirmed:
         raise RuntimeError(
             "SAFETY LOCK: Verify BioFACT DaBead buffer volumes and deck layout "
-            "(A1 1.7mL Pellet Tubes, D1 Heater-Shaker + 96-well adapter, C1 MagBlock, "
-            "C2 Empty DeepWell, C3 12-Well Reagents, B2 Waste, B3 80% EtOH, "
-            "D2/B4 1000uL Tips, A4 200uL Tips, C4 Polish PCR Plate; A2/A3/B1 EMPTY) "
+            "(A1 1.7mL Pellet Tubes, A2 Permanent 200uL Tips, A3 50mL EtOH Rack, "
+            "B2 Waste, C1 MagBlock, C2 Empty DeepWell, C3 Opentrons Tough 22mL Reagents, "
+            "D1 Heater-Shaker + 96-well adapter, D2/B4 1000uL Tips, D3 Trash; A4/B1/B3/C4 EMPTY) "
             "before setting wet_run_confirmed=True."
         )
 
@@ -251,10 +251,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p1 = protocol.load_instrument("flex_1channel_1000", "left")
     p1.flow_rate.aspirate = MIX_ASPIRATE_RATE
     p1.flow_rate.dispense = MIX_DISPENSE_RATE
+    p1.flow_rate.blow_out = 100
 
     p8 = protocol.load_instrument("flex_8channel_1000", "right")
     p8.flow_rate.aspirate = BULK_ASPIRATE_RATE
     p8.flow_rate.dispense = BULK_DISPENSE_RATE
+    p8.flow_rate.blow_out = 120
 
     step1_cols = math.ceil(n_samples / 8)
     p1_tip_queue = [w for col in range(step1_cols) for w in tiprack_1000_d2.columns()[col]]
@@ -749,9 +751,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     # Step 8: 56C Elution with Permanent A2 200uL Precision Tips (p1, ZERO Gripper swaps!)
     protocol.move_labware(plate, "C2", use_gripper=True)
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 60
         p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
+        p1.flow_rate.blow_out = 30
         try:
             pick_200_1ch()
             for dst_w in clean_sample_wells:
@@ -760,7 +763,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
             p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_elu
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
         hs.close_labware_latch()
@@ -773,7 +776,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
         hs.close_labware_latch()
     else:
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+        p1.flow_rate.blow_out = 30
         try:
             mix_vol = max(10, int(elution_add_ul * 0.7))
             for dst_w in clean_sample_wells:
@@ -790,7 +794,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
                 p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_elu
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
         protocol.delay(minutes=2.0, msg="DaBead RT elution incubation")
         protocol.move_labware(plate, mag, use_gripper=True)
 
@@ -799,9 +803,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (Permanent A2 200uL Precision)
     if two_stage_polish:
         polish_sample_wells = [plate.columns()[8 + (s // 8)][s % 8] for s in range(n_samples)]
-        prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 10
         p1.flow_rate.dispense = 20
+        p1.flow_rate.blow_out = 30
         try:
             for s in range(n_samples):
                 pick_200_1ch()
@@ -811,7 +816,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
                 p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_pol
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
 
         protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (90s, Cols 9-12)")
 
@@ -831,9 +836,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     else:
         out_tube_wells = tube_wells_ordered[12:]
 
-    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
     p1.flow_rate.aspirate = asp_rate_final
     p1.flow_rate.dispense = 25
+    p1.flow_rate.blow_out = 30
     try:
         for s in range(n_samples):
             if n_samples > 24 and s == 24:
@@ -848,7 +854,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.blow_out()
             p1.drop_tip(trash)
     finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1
+        p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
 
     tube_loc = "A1 Cols 4-6 (right half)" if n_samples <= 12 else "A1 clean 1.7mL tubes"
     protocol.comment(

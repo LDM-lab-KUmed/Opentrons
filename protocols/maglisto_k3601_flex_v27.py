@@ -229,9 +229,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if not protocol.is_simulating() and not p.wet_run_confirmed:
         raise RuntimeError(
             "SAFETY LOCK: Confirm tip-rack lids are removed and deck matches "
-            "(A1 1.7mL Pellet Tubes, D1 Heater-Shaker + 96-well adapter, C1 MagBlock, "
-            "C2 Empty DeepWell, C3 12-Well Reagents, B2 Waste, B3 80% EtOH, "
-            "D2/B4 1000uL Tips, A4 200uL Tips, C4 Polish PCR Plate; A2/A3/B1 EMPTY) "
+            "(A1 1.7mL Pellet+PM1+NanoBeads, A2 Permanent 200uL Tips, A3 50mL EtOH Rack, "
+            "B2 Waste, C1 MagBlock, C2 Empty DeepWell, C3 Opentrons Tough 22mL Reagents, "
+            "D1 Heater-Shaker + 96-well adapter, D2/B4 1000uL Tips, D3 Trash; A4/B1/B3/C4 EMPTY) "
             "before setting wet_run_confirmed=True."
         )
 
@@ -309,10 +309,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p1 = protocol.load_instrument("flex_1channel_1000", "left")
     p1.flow_rate.aspirate = MIX_ASPIRATE_RATE
     p1.flow_rate.dispense = MIX_DISPENSE_RATE
+    p1.flow_rate.blow_out = 100
 
     p8 = protocol.load_instrument("flex_8channel_1000", "right")
     p8.flow_rate.aspirate = BULK_ASPIRATE_RATE
     p8.flow_rate.dispense = BULK_DISPENSE_RATE
+    p8.flow_rate.blow_out = 120
 
     # ======================== TIP ENGINE (1ch + 8ch 1000uL on D2 + Permanent 200uL on A2) ========================
     # On D2 1000uL rack: Step 1 (Left 1ch) + Right 8ch ALL pick left-to-right (Col 1..);
@@ -952,9 +954,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     protocol.move_labware(plate, "C2", use_gripper=True)
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
         # Non-contact shared 200 uL tip (p1 from permanent A2) at bottom(8.0) (+4.65mm clearance!)
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 60
         p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
+        p1.flow_rate.blow_out = 30
         try:
             pick_200_1ch()
             for dst_w in clean_sample_wells:
@@ -963,7 +966,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
             p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_elu
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
         hs.close_labware_latch()
@@ -976,7 +979,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
         hs.close_labware_latch()
     else:
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+        p1.flow_rate.blow_out = 30
         try:
             mix_vol = max(10, int(elution_add_ul * 0.7))
             for dst_w in clean_sample_wells:
@@ -993,7 +997,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
                 p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_elu
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
         protocol.delay(minutes=2.0, msg="Room-temperature elution incubation")
         protocol.move_labware(plate, mag, use_gripper=True)
 
@@ -1003,9 +1007,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if two_stage_polish:
         # Stage 10a: In-plate 2nd magnetic polish on C1 (plate stays on MagBlock! Cols 7-9 -> Cols 10-12, zero C4 needed!)
         polish_sample_wells = [plate.columns()[3 * col_stride + (s // 8)][s % 8] for s in range(n_samples)]
-        prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 10
         p1.flow_rate.dispense = 20
+        p1.flow_rate.blow_out = 30
         try:
             for s in range(n_samples):
                 pick_200_1ch()
@@ -1015,7 +1020,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.blow_out()
                 p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_pol
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
 
         protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (90s, Cols 10-12)")
 
@@ -1037,9 +1042,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         # n <= 8: A4..D4 (4), A5..D5 (4) = 8 clean output slots (disjoint from Col 6 reagent tubes A6/B6/C6/D6!)
         out_tube_wells = tube_wells_ordered[12:20]
 
-    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
     p1.flow_rate.aspirate = asp_rate_final
     p1.flow_rate.dispense = 25
+    p1.flow_rate.blow_out = 30
     try:
         for s in range(n_samples):
             if n_samples > 24 and s == 24:
@@ -1057,7 +1063,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.blow_out()
             p1.drop_tip(trash)
     finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1
+        p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
 
     tube_loc = "A1 Cols 4-5 (A4-D5)" if n_samples <= 8 else "A1 clean 1.7mL tubes"
     protocol.comment(
