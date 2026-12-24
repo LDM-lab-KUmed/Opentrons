@@ -146,7 +146,7 @@ const MAGLISTO_STEPS: ProtocolStepInfo[] = [
   { step: 5, title: 'PB + NanoBeads (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A4→D2 자동 교체된 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1에서 1000 rpm × 90초 결합합니다.', timeHint: '약 4.5분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 감량 없이 500 µL × 2회 에어갭 분주 → D1 1000 rpm × 45초 진탕 → C1 1.25분 포집. (2차 세척 직후 60°C 백그라운드 예열 시작)', timeHint: '약 4.5분' },
   { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기(z=1.8 mm) + 파이프라인 벽면 배수 → 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
-  { step: 8, title: '60°C 용출 (1200 rpm) → 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 24/40 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 10 µL/s 초저속으로 C4 V-bottom 96웰 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다.', timeHint: '약 4.5분' },
+  { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 10 µL/s 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
@@ -156,7 +156,7 @@ const DABEAD_STEPS: ProtocolStepInfo[] = [
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
   { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 2회 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 첫 컬럼 6회 + 이후 컬럼마다 2회 재현탁(마지막 저속 팁 세척) 후 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
   { step: 6, title: '80% EtOH 1·2차 세척 (B3 전용통 · 정량 100%)', detail: 'B3 195 mL 전용통에서 400 µL × 2회 에어갭 분주 + D1 1000 rpm × 30초 진탕 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 5.5분' },
-  { step: 7, title: '56°C 용출 (1200 rpm) → 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 24/40 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 10 µL/s 초저속으로 C4 V-bottom 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다.', timeHint: '약 4.5분' },
+  { step: 7, title: '56°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 28/44 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(9~12열)로 10 µL/s 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁(8 µL/s 초저속)으로 비드 없는 깨끗한 DNA를 A1 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
@@ -193,9 +193,9 @@ export const DeckSetupGuide: React.FC<Props> = ({
     { slot: 'B4', title: 'Staging 1000 µL #2', sub: 'D2 소진 시 그리퍼 자동 교체 · 뚜껑 제거', kind: 'staging', badge: 'Staging' },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '96-Well 자석 · 위 비워두기', kind: 'module', badge: '자석' },
-    { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 자동 이송`, kind: 'plate', badge: '작업용' },
+    { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `Step 1에서 A1 펠릿 → ${sampleWells} 이송 (2차 정제 포함 1장으로 완결)`, kind: 'plate', badge: '작업용' },
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? 'DaBead 시약 (A1~A7, A10)' : 'MagListo 시약 (A1~A10, A12)', kind: 'reagent', badge: '시약' },
-    { slot: 'C4', title: '빈 96웰 PCR 플레이트', sub: '15/30 µL 2차 자석 정제용 (최종 DNA는 A1 1.7 mL 튜브)', kind: 'plate', badge: '2차정제' },
+    { slot: 'C4', title: '비워두기', sub: 'PCR 플레이트 불필요 (C2 빈 열에서 2차 정제)', kind: 'empty', badge: '비움' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 rpm / 용출 1200 rpm · 위 비움)', kind: 'module', badge: '모듈' },
     { slot: 'D2', title: '1000 µL 팁랙 #1', sub: '1채널 + 8채널 풀/부분 공용 · 뚜껑 제거', kind: 'tip1000', badge: '활성' },
@@ -216,9 +216,19 @@ export const DeckSetupGuide: React.FC<Props> = ({
           : 'Midiprep (프로토콜 준비 예정)';
 
   const estTarget = elutionVolumeUl > 0 ? elutionVolumeUl : 30;
-  const twoStagePolish = estTarget <= 30;
-  const actualElutionAdd = estTarget <= 15 ? 24 : estTarget <= 30 ? 40 : estTarget;
-  const estRecovery = twoStagePolish ? estTarget : Math.max(10, estTarget - 8);
+  const canPolishInPlate = isDabead || sampleCount <= 24;
+  const twoStagePolish = estTarget <= 30 && canPolishInPlate;
+  const actualElutionAdd =
+    estTarget <= 15
+      ? canPolishInPlate
+        ? 28
+        : estTarget + 8
+      : estTarget <= 30
+        ? canPolishInPlate
+          ? 44
+          : estTarget + 8
+        : estTarget;
+  const estRecovery = estTarget <= 30 ? estTarget : Math.max(10, estTarget - 8);
 
   return (
     <div className="deck-guide-root">

@@ -73,7 +73,7 @@ TUBE_FINAL_ASPIRATE_MM = 0.5
 BULK_WASTE_HEIGHT_MM = 1.8
 CLEAR_HEIGHT_MM = 2.0
 LOW_VOL_HEIGHT_MM = 0.8
-POLISH_FINAL_HEIGHT_MM = 0.5
+POLISH_FINAL_HEIGHT_MM = 0.6
 ELUTION_NONCONTACT_MM = 8.0
 
 LYSIS_SHAKE_SEC = 30
@@ -202,18 +202,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     else:
         target_elution_ul = 30 if p.batch_mode == "MORNING_OV" else 15
 
-    # 2-Stage Low-Volume Polish for <=30 uL targets (V-bottom C4 PCR plate dead vol <2 uL @ z=0.5mm):
-    # - 15 uL target -> elute in 24 uL, transfer 18 uL to polish col, re-magnetize on C1, collect exact 15 uL!
-    # - 30 uL target -> elute in 40 uL, transfer 33 uL to polish col, re-magnetize on C1, collect exact 30 uL!
+    # In-Plate 2-Stage Magnetic Polish on C2 Deep-Well Cols 9-12 (NO C4 PCR plate needed for ALL n=1..32!):
+    # - 15 uL target -> elute in 28 uL, transfer 21 uL to Cols 9-12 on C1, re-magnetize 90s, collect exact 15 uL!
+    # - 30 uL target -> elute in 44 uL, transfer 36 uL to Cols 9-12 on C1, re-magnetize 90s, collect exact 30 uL!
     if target_elution_ul <= 15:
         two_stage_polish = True
-        elution_add_ul = 24
-        stage1_transfer_ul = 18
+        elution_add_ul = 28
+        stage1_transfer_ul = 21
         elution_recovery_ul = target_elution_ul
     elif target_elution_ul <= 30:
         two_stage_polish = True
-        elution_add_ul = 40
-        stage1_transfer_ul = 33
+        elution_add_ul = 44
+        stage1_transfer_ul = 36
         elution_recovery_ul = target_elution_ul
     else:
         two_stage_polish = False
@@ -241,7 +241,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     etoh_res = protocol.load_labware(SINGLE_RES_LABWARE, "B3", label="80% EtOH Reservoir (195 mL)")["A1"]
     plate = protocol.load_labware(DEEP_WELL_LABWARE, "C2", label="DaBead Deep-Well Plate (Starts Empty)")
     res = protocol.load_labware(REAGENT_RES_LABWARE, "C3", label="DaBead Reagent Reservoir (12-well)")
-    elution_plate = protocol.load_labware(ELUTION_PLATE_LABWARE, "C4", label="Elution Output Plate (Staging -> C2)")
 
     p1 = protocol.load_instrument("flex_1channel_1000", "left")
     p1.flow_rate.aspirate = MIX_ASPIRATE_RATE
@@ -451,7 +450,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             "ALL",
             plate.rows()[0][idx],
             plate.rows()[0][4 + idx],
-            elution_plate.rows()[0][idx],
+            plate.rows()[0][8 + idx],
             idx,
         ))
     if rem_samples > 0:
@@ -460,7 +459,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             "PARTIAL",
             plate.rows_by_name()[target_row][full_cols],
             plate.rows_by_name()[target_row][4 + full_cols],
-            elution_plate.rows_by_name()[target_row][full_cols],
+            plate.rows_by_name()[target_row][8 + full_cols],
             full_cols,
         ))
 
@@ -580,7 +579,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         f"[BioFACT DaBead v1 | 1.7mL Tubes + 200uL Precision + B3 EtOH | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A2, A3, B1 EMPTY; "
         "(3) D2/B4 1000uL + A4 200uL tip lids REMOVED; "
-        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A7, A10), C4 Polish PCR Plate, D1 HS (1000 rpm), D3 Trash."
+        "(4) B2 Empty Waste, B3 80% EtOH (195mL), C1 MagBlock, C2 EMPTY Deep-Well, C3 Reagents (A1-A7, A10), C4 EMPTY (No PCR Plate), D1 HS (1000 rpm), D3 Trash."
     )
 
     # Step 1: P1 Multi-Dispense (+40 uL disposal vol) + Resuspension in A1 1.7mL tubes -> C2 Deep-Well
@@ -809,13 +808,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (200uL Precision)
     if two_stage_polish:
-        protocol.move_labware(elution_plate, "C2", use_gripper=True)
-        for mode, _, clean, _, col_idx in reversed(targets):
-            polish_well = (
-                elution_plate.rows()[0][4 + col_idx]
-                if mode == "ALL"
-                else elution_plate.rows_by_name()[PARTIAL_NOZZLE_MAP[rem_samples][1]][4 + col_idx]
-            )
+        # In-plate 2nd magnetic polish on C1 (plate stays on MagBlock! Cols 5-8 -> Cols 9-12, zero C4 needed!)
+        for mode, _, clean, polish_well, col_idx in reversed(targets):
             prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
             p8.flow_rate.aspirate = 10
             p8.flow_rate.dispense = 20
@@ -834,17 +828,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             finally:
                 p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
 
-        protocol.move_labware(plate, "A2", use_gripper=True)
-        protocol.move_labware(elution_plate, mag, use_gripper=True)
-        protocol.move_labware(plate, "C2", use_gripper=True)
-        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary magnetic bead polish on C1 (90s, elution plate Cols 5-8)")
+        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (90s, Cols 9-12)")
 
-        src_wells = [elution_plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
+        src_wells = [plate.columns()[8 + (s // 8)][s % 8] for s in range(n_samples)]
         asp_rate_final = 8
         final_z_mm = POLISH_FINAL_HEIGHT_MM
     else:
         src_wells = [plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
-        asp_rate_final = 12
+        asp_rate_final = 8
         final_z_mm = LOW_VOL_HEIGHT_MM
 
     if n_samples > 12:
