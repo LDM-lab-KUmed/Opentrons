@@ -99,17 +99,18 @@ ELUTION_NONCONTACT_MM = 8.0
 # Timings & D1 Heater-Shaker Speeds (capped at 1000 rpm for zero splash)
 LYSIS_SHAKE_SEC = 30
 BIND_SHAKE_RPM = 1000
-BIND_SHAKE_SEC = 90
+BIND_SHAKE_SEC = 60
 ETOH_SHAKE_RPM = 1000
-ETOH_SHAKE_SEC = 45
-DEBRIS_MAG_1_MIN = 2.0
-DEBRIS_MAG_2_MIN = 1.5
-BIND_MAG_MIN = 2.0
-ETOH_MAG_MIN = 1.25
-WE_MAG_MIN = 1.0
+ETOH_SHAKE_SEC = 30
+DEBRIS_MAG_1_MIN = 1.5
+DEBRIS_MAG_2_MIN = 1.0
+BIND_MAG_MIN = 1.5
+ETOH_MAG_MIN = 1.0
+WE_MAG_MIN = 0.5
 ELUTION_60C_MIN = 1.5
 ELUTION_SHAKE_RPM = 1200
-ELUTION_MAG_MIN = 1.25
+ELUTION_MAG_MIN = 1.5      # 90s primary separation on C1 after 60C elution (zero thermal convection bead drag)
+POLISH_MAG_MIN = 1.5       # 90s secondary V-bottom PCR separation on C1 (guaranteed bead-free final eluate)
 
 PARTIAL_NOZZLE_MAP: dict[int, tuple[str, str]] = {
     1: ("H1", "A"),
@@ -176,8 +177,8 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     parameters.add_float(
         variable_name="air_dry_minutes",
         display_name="Ethanol Air-Dry Time",
-        description="Air-dry duration on Magnetic Block after final wash.",
-        default=2.5,
+        description="Air-dry duration on Magnetic Block after final wash (default 2.0 min for 1.46 uL film).",
+        default=2.0,
         minimum=0.0,
         maximum=10.0,
         unit="min",
@@ -483,9 +484,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p8.return_tip()
         return well
 
-    def repick(mode: str, well: protocol_api.Well) -> None:
+    def repick(mode: str, well: protocol_api.Well, use_200: bool = False) -> None:
         nonlocal last_pick
-        mount_200_on_d2(False)
+        mount_200_on_d2(use_200)
         ensure_layout(mode)
         last_pick = well
         p8.pick_up_tip(well)
@@ -570,7 +571,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         try:
             remain = total_ul
             while remain > 0:
-                amt = min(980.0, remain)
+                amt = min(1000.0, remain)
                 p8.aspirate(amt, src.bottom(height_mm).move(Point(x=x_mm, y=0, z=0)))
                 p8.dispense(amt, waste.top(-4))
                 p8.blow_out(waste.top(-4))
@@ -627,6 +628,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                         held["ALL"] = park_tip()
                     else:
                         held["PARTIAL"] = None
+                        p8.move_to(waste.top(5))
                 else:
                     drop_8ch()
             finally:
@@ -731,6 +733,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     protocol.delay(minutes=DEBRIS_MAG_1_MIN, msg="First debris magnetic clearing on C1")
     parked_clear: dict[int, protocol_api.Well] = {}
+    held_clear_partial = False
     for i, (mode, crude, inter, _, _, _) in enumerate(targets):
         pick_1000(mode)
         p8.aspirate(FIRST_CLEAR_UL, crude.bottom(CLEAR_ASPIRATE_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
@@ -738,6 +741,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p8.blow_out(inter.top(-3))
         if mode == "ALL":
             parked_clear[i] = park_tip()
+        elif full_cols == 0:
+            # n=1..7: no ALL layout switch needed between 4a and 4b -> hold PARTIAL tip safely over waste.top(5)
+            p8.move_to(waste.top(5))
+            held_clear_partial = True
         else:
             drop_8ch()
 
@@ -745,7 +752,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     for i, (mode, _, inter, clean, _, _) in enumerate(targets):
         if mode == "ALL":
             repick("ALL", parked_clear[i])
-        else:
+        elif not held_clear_partial:
             pick_1000(mode)
         p8.aspirate(SECOND_CLEAR_UL, inter.bottom(CLEAR_ASPIRATE_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
         p8.dispense(SECOND_CLEAR_UL, clean.top(-3))
@@ -929,15 +936,17 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== STEP 9: 60C ELUTION WITH 200uL PRECISION TIPS ========================
     protocol.move_labware(plate, "C2", use_gripper=True)
+    held_elute_200: dict[str, protocol_api.Well | None] = {}
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-        # Non-contact shared 200 uL dispense at bottom(4.0) above dry beads -> D1 60C 1200 rpm x 90s (saves up to 24x 200uL tips!)
-        dispense_above_all(
+        # Non-contact shared 200 uL dispense at bottom(8.0) (+4.65mm clearance!) -> if two_stage_polish, hold/park clean tips for Step 10a!
+        held_elute_200 = dispense_above_all(
             lambda _: elution_buf,
             elution_add_ul,
             lambda t: t[3],
             use_200=True,
             disp_rate=LOW_VOL_DISPENSE_RATE,
             dispense_bottom_mm=ELUTION_NONCONTACT_MM,
+            hold_or_park=two_stage_polish,
         )
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
@@ -960,26 +969,33 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.delay(minutes=2.0, msg="Room-temperature elution incubation")
         protocol.move_labware(plate, mag, use_gripper=True)
 
-    protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final magnetic separation on C1")
+    protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final magnetic separation on C1 (90s zero-bead settle)")
 
     # ======================== STEP 10: FINAL CLEAN DNA RECOVERY INTO A1 1.7mL TUBES (200uL PRECISION) ========================
     if two_stage_polish:
-        # Stage 10a: Transfer intermediate eluate (18 uL or 33 uL) into C4->C2 polish plate (Cols 5-8)
+        # Stage 10a: Ultra-gentle 10 uL/s transfer of intermediate eluate (18 or 33 uL) into C4->C2 polish plate (Cols 5-8)
         protocol.move_labware(elution_plate, "C2", use_gripper=True)
-        for mode, _, _, clean, _, col_idx in targets:
+        # Reversed order: PARTIAL runs FIRST while already holding its clean Step 9 200uL tips!
+        for mode, _, _, clean, _, col_idx in reversed(targets):
             polish_well = (
                 elution_plate.rows()[0][4 + col_idx]
                 if mode == "ALL"
                 else elution_plate.rows_by_name()[PARTIAL_NOZZLE_MAP[rem_samples][1]][4 + col_idx]
             )
             prev = (p8.flow_rate.aspirate, p8.flow_rate.dispense)
-            p8.flow_rate.aspirate = 20
-            p8.flow_rate.dispense = 30
+            p8.flow_rate.aspirate = 10
+            p8.flow_rate.dispense = 20
             try:
-                pick_200(mode)
+                if mode == "PARTIAL" and "PARTIAL" in held_elute_200 and p8.has_tip:
+                    pass  # Reuse clean non-contact Step 9 elution tips directly!
+                elif mode == "ALL" and col_idx == 0 and held_elute_200.get("ALL") is not None:
+                    repick("ALL", held_elute_200["ALL"], use_200=True)
+                else:
+                    pick_200(mode)
                 p8.aspirate(stage1_transfer_ul, clean.bottom(LOW_VOL_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
+                protocol.delay(seconds=1)
                 p8.dispense(stage1_transfer_ul, polish_well.bottom(1.0))
-                p8.blow_out(polish_well.top(-2))
+                p8.blow_out(polish_well.bottom(5.0))
                 drop_8ch()
             finally:
                 p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
@@ -988,15 +1004,15 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, "A2", use_gripper=True)
         protocol.move_labware(elution_plate, mag, use_gripper=True)
         protocol.move_labware(plate, "C2", use_gripper=True)
-        protocol.delay(minutes=1.0, msg="Secondary magnetic bead polish on C1 (elution plate Cols 5-8)")
+        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary magnetic bead polish on C1 (90s, elution plate Cols 5-8)")
 
-        # Stage 10b: Left 1ch with fresh 200uL tips @ 15 uL/s, z=0.5mm (V-bottom dead vol <2 uL) -> clean 1.7mL output tubes in A1!
+        # Stage 10b: Left 1ch with fresh 200uL tips @ 8 uL/s ultra-gentle, z=0.5mm (V-bottom dead vol <2 uL) -> clean 1.7mL output tubes in A1!
         src_wells = [elution_plate.columns()[4 + (s // 8)][s % 8] for s in range(n_samples)]
-        asp_rate_final = 15
+        asp_rate_final = 8
         final_z_mm = POLISH_FINAL_HEIGHT_MM
     else:
         src_wells = [plate.columns()[8 + (s // 8)][s % 8] for s in range(n_samples)]
-        asp_rate_final = 20
+        asp_rate_final = 12
         final_z_mm = LOW_VOL_HEIGHT_MM
 
     if n_samples > 12:
