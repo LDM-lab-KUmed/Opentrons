@@ -95,7 +95,7 @@ async fn send_webhook(webhook_url: &str, text: &str) {
     }
 }
 
-const MAX_ERRORS_PER_RUN: i64 = 100;
+const MAX_ERRORS_PER_RUN: i64 = 50;
 const MAX_PAYLOAD_BYTES: usize = 8192;
 
 /// Unwraps nested `wrappedErrors[0]` when Opentrons wraps a hardware error (e.g. 3003 TipPickupFailed)
@@ -307,11 +307,25 @@ pub async fn sync_run_errors_from_robot(state: &AppState, run: &RunRecord) -> Op
 }
 
 async fn prune_old_logs(pool: &PgPool) {
-    // Keep ALL error logs and runs/batches/well_assignments FOREVER; only prune verbose info logs after 90 days.
+    // Tiered DB retention (keeps runs/batches/well_assignments intact, prevents robot_logs bloat):
+    // 1. Routine 'info' logs: prune after 30 days
+    // 2. Minor/recovered errors (run eventually 'succeeded'): prune after 14 days
+    // 3. Severe / run-stopping errors (failed/stopped/pre-run): prune after 90 days
     let _ = sqlx::query(
         r#"
-        DELETE FROM robot_logs
-        WHERE log_level <> 'error' AND created_at < NOW() - INTERVAL '90 days'
+        DELETE FROM robot_logs rl
+        WHERE
+            (rl.log_level <> 'error' AND rl.created_at < NOW() - INTERVAL '30 days')
+         OR (rl.log_level = 'error'  AND rl.created_at < NOW() - INTERVAL '90 days')
+         OR (
+                rl.log_level = 'error'
+            AND rl.created_at < NOW() - INTERVAL '14 days'
+            AND rl.run_id IS NOT NULL
+            AND EXISTS (
+                SELECT 1 FROM runs r
+                WHERE r.id = rl.run_id AND r.status = 'succeeded'
+            )
+         )
         "#,
     )
     .execute(pool)
