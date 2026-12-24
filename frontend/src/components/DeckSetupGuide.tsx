@@ -190,7 +190,7 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
               height="28"
               rx="1"
               fill={
-                i === 0 ? '#818cf8' : i === 1 ? '#a78bfa' : i < 4 ? '#f59e0b' : i < 8 ? '#06b6d4' : i === 8 ? '#ec4899' : '#e2e8f0'
+                i === 0 ? '#818cf8' : i === 1 ? '#a78bfa' : i < 4 ? '#f59e0b' : i === 4 ? '#e2e8f0' : i < 9 ? '#06b6d4' : i === 9 ? '#ec4899' : '#e2e8f0'
               }
             />
           ))}
@@ -387,7 +387,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`, kind: 'plate', icon: 'deepwell', badge: '작업용' },
-    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A1~A9 채우기 (PM1·비드 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
+    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A1~A10 채우기 (A5 비움 · PM1/비드 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
     { slot: 'C4', title: '비워두기 (PCR 불필요)', sub: 'C2 딥웰 빈 열에서 2차 자석 정제 완료', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 / 용출 1200 rpm · 위 비움)', kind: 'module', icon: 'hs', badge: '진탕·가열' },

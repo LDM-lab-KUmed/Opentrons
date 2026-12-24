@@ -57,7 +57,7 @@ const ASSAY_META: Array<{
 const CHECKLIST_ITEMS = [
   { key: 'plate_loaded', label: 'A1 24구 튜브랙에 펠릿 + PM1(6열 D6~B6) + NanoBeads(A6, MagListo) + 새 회수 튜브(8개 이하 동시 장착, 뚜껑 개방)와 C2 빈 딥웰을 올렸어요' },
   { key: 'tips_ok', label: '팁랙 뚜껑을 모두 벗겼어요 (D2 1000 µL #1, B4 예비 1000 µL #2, A4 200 µL 정밀 팁)' },
-  { key: 'modules_ok', label: 'D1 Heater-Shaker(96웰 어댑터·위 비움), C1 자석 블록, C3 시약 리저버(MagListo A1~A9 / DaBead A1~A10), B3 80% EtOH 전용통을 확인했어요' },
+  { key: 'modules_ok', label: 'D1 Heater-Shaker(96웰 어댑터·위 비움), C1 자석 블록, C3 시약 리저버(A1~A10 · MagListo A5 비움), B3 80% EtOH 전용통을 확인했어요' },
   { key: 'trash_ok', label: 'A2·A3·B1·C4는 비워두고(PCR 플레이트 불필요), B2 폐액통·D3 쓰레기통을 비워두었어요' },
   { key: 'gripper_clear', label: '그리퍼 이동 경로 및 D1 Heater-Shaker 래치 주변에 장애물이 없고 문을 닫았어요' },
 ];
