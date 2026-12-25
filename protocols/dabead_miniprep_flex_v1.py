@@ -1,20 +1,20 @@
-"""BioFACT DaBead™ Plasmid Miniprep — Opentrons Flex v1 (1.7mL Tubes + 200uL/1000uL + B3 EtOH + D1 HS 1000rpm).
+"""BioFACT DaBead™ Plasmid Miniprep — Opentrons Flex v1 (1.7mL Tubes + Permanent A2 200uL + A3 50mL EtOH + D1 HS 1000rpm).
 
 Physical Lab Workflow & Collision-Free Flex Deck Layout (identical to MagListo v27):
-- A1: 24-Well 1.7 mL Tube Rack (spun-down bacterial pellets, supernatant discarded, lids OPEN)
-- A2: EMPTY (north of B2 Waste clearance + Gripper swap buffer)
-- A3: EMPTY (north of B3 80% EtOH clearance)
-- A4: Staging — 200 uL Filter Tip Rack (lid OFF; Gripper auto-swaps to D2 for DaBeads, Elution & DNA Recovery!)
-- B1: EMPTY (north of C1 MagBlock clearance)
+- A1: 24-Well 1.7 mL Tube Rack (spun-down bacterial pellets, supernatant discarded, lids OPEN; <=12: Cols 4-6 clean output tubes)
+- A2: Permanent 200 uL Filter Tip Rack (lid OFF; Left 1ch p1 only — ZERO Gripper moves, ZERO alignment drift!)
+- A3: Dedicated 80% EtOH 50 mL Conical Tube Rack (opentrons_6_tuberack_falcon_50ml_conical — A1 45-50 mL, +A2 if >22, lids OPEN)
+- A4: EMPTY (Gripper swap buffer for D2 <-> B4 1000 uL tip rack replenishment)
+- B1: EMPTY (north of C1 MagBlock clearance for PARTIAL_COLUMN overhang)
 - B2: Liquid Waste Reservoir (nest_1_reservoir_195ml, empty)
-- B3: Dedicated 80% EtOH 50mL Conical Tube Rack (opentrons_6_tuberack_falcon_50ml_conical — A1 45-50 mL, +A2 if >22 samples)
-- B4: Staging — 1000 uL Filter Tip Rack #2 (auto-swapped into D2 when needed)
+- B3: EMPTY (north of C3 12-well reservoir clearance for PARTIAL_COLUMN overhang)
+- B4: Staging — 1000 uL Filter Tip Rack #2 (auto-swapped into D2 when needed, lid OFF)
 - C1: Magnetic Block GEN1 (96-well)
 - C2: Empty Working 96 Deep-Well Plate (Cols 1-4 crude from A1 tubes, Cols 5-8 clean, Cols 9-12 2nd polish)
-- C3: 12-Well Reagent Reservoir (A1=P1, A2=P2, A3=N3, A4-A5=Binding, A6=DaBead, A7=N3#2, A10=Elution/DW)
+- C3: Opentrons Tough 22 mL 12-Well Reagent Reservoir (A1=P1, A2=P2, A3=N3, A4-A5=Binding, A6=DaBead, A7=N3#2, A10=Elution/DW; +3.0 mL dead vol)
 - C4: EMPTY (No PCR Plate needed — 2nd magnetic polish runs in-plate on C2 Cols 9-12!)
 - D1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter (1000 rpm splash-free shaking & 56C elution)
-- D2: 1000 uL Filter Tip Rack #2 (Right 8ch `PARTIAL_COLUMN` 2/4/6-tip + Full overflow, lid OFF)
+- D2: Active 1000 uL Filter Tip Rack #1 (Left 1ch + Right 8ch ALL/PARTIAL_COLUMN, lid OFF)
 - D3: Trash Bin
 """
 
@@ -26,17 +26,16 @@ from opentrons.types import Point
 
 requirements = {"robotType": "Flex", "apiLevel": "2.22"}
 metadata = {
-    "protocolName": "BioFACT DaBead Miniprep Flex v1 | 1.7mL + 200uL Precision + D1 HS (1-32)",
+    "protocolName": "BioFACT DaBead Miniprep Flex v1 | 1.7mL + A2 200uL + A3 EtOH + D1 HS (1-32)",
     "author": "LDM LAB",
     "description": (
         "1.7mL pellet resuspension (Left 1ch) + fast 8ch ALL/PARTIAL_COLUMN/SINGLE (Right 8ch, 1-32 samples) "
-        "with 200uL precision tips, B3 50mL conical 80% EtOH rack, and D1 Heater-Shaker @ 1000 rpm."
+        "with permanent A2 200uL tips, A3 50mL conical 80% EtOH rack, C3 Tough 22mL reservoir, and direct D1 HS @ 1000 rpm."
     ),
 }
 
 # ======================== TUNABLE CONSTANTS ========================
 DEEP_WELL_LABWARE = "nest_96_wellplate_2ml_deep"
-ELUTION_PLATE_LABWARE = "opentrons_96_wellplate_200ul_pcr_full_skirt"
 REAGENT_RES_LABWARE = "opentrons_tough_12_reservoir_22ml"
 SINGLE_RES_LABWARE = "nest_1_reservoir_195ml"
 TUBE_RACK_24_LABWARE = "opentrons_24_tuberack_nest_1.5ml_snapcap"
@@ -450,17 +449,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         finally:
             p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
 
-    def shake_plate(dest_after: object, rpm: int, seconds: int, msg: str) -> None:
+    def move_to_d1() -> None:
         assert hs is not None and hs_adapter is not None
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
         hs.close_labware_latch()
+
+    def shake_on_d1(dest_after: object | None, rpm: int, seconds: int, msg: str) -> None:
+        assert hs is not None and hs_adapter is not None
         hs.set_and_wait_for_shake_speed(rpm)
         protocol.delay(seconds=seconds, msg=msg)
         hs.deactivate_shaker()
-        hs.open_labware_latch()
-        protocol.move_labware(plate, dest_after, use_gripper=True)
-        hs.close_labware_latch()
+        if dest_after is not None:
+            hs.open_labware_latch()
+            protocol.move_labware(plate, dest_after, use_gripper=True)
+            hs.close_labware_latch()
 
     def waste_target(src: protocol_api.Well, total_ul: float, height_mm: float, asp_rate: float = BULK_ASPIRATE_RATE) -> None:
         prev_asp = p8.flow_rate.aspirate
@@ -576,10 +579,11 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1.blow_out()
         p1.drop_tip(trash)
 
-    # Step 2: P2 Lysis (D1 Heater-Shaker @ 1000 rpm)
+    # Step 2: P2 Lysis (Direct D1 Heater-Shaker @ 1000 rpm — stays on D1 for immediate N3 neutralization!)
     if p.use_heater_shaker and hs is not None:
+        move_to_d1()
         dispense_above_all(lambda _: buf_p2, P2_UL, lambda t: t[1])
-        shake_plate("C2", p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead P2 gentle lysis shake on D1 (1000 rpm)")
+        shake_on_d1(None, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead P2 gentle lysis shake on D1 (1000 rpm)")
     else:
         for mode, crude, _, _, _ in targets:
             pick_1000(mode)
@@ -589,10 +593,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             drop_8ch()
         protocol.delay(seconds=45, msg="DaBead lysis incubation")
 
-    # Step 3: N3 Neutralization (D1 @ 1000 rpm -> C1)
+    # Step 3: N3 Neutralization (Direct on D1 @ 1000 rpm -> C1)
     if p.use_heater_shaker and hs is not None:
         dispense_above_all(lambda col_idx: buf_n3_wells[min(1, col_idx // 2)], N3_UL, lambda t: t[1])
-        shake_plate(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead N3 neutralization shake on D1 -> C1")
+        shake_on_d1(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead N3 neutralization shake on D1 -> C1")
     else:
         for mode, crude, _, _, col_idx in targets:
             pick_1000(mode)
@@ -611,7 +615,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p8.blow_out()
         drop_8ch()
 
-    protocol.move_labware(plate, "C2", use_gripper=True)
+    if p.use_heater_shaker and hs is not None:
+        move_to_d1()
+    else:
+        protocol.move_labware(plate, "C2", use_gripper=True)
 
     # Step 5: Binding Buffer (1000uL) + DaBead (p1 single 200uL tip from permanent A2!) + D1 @ 1000 rpm
     dispense_above_all(lambda col_idx: bind_wells[min(1, col_idx // 2)], BIND_BUFFER_UL, lambda t: t[2])
@@ -645,7 +652,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead
 
     if p.use_heater_shaker and hs is not None:
-        shake_plate(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DaBead DNA binding shake on D1 (1000 rpm) -> C1")
+        shake_on_d1(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DaBead DNA binding shake on D1 (1000 rpm) -> C1")
     else:
         for mode, _, clean, _, _ in targets:
             pick_1000(mode)
@@ -782,11 +789,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 chunk = min(max_per_draw, n_samples - idx)
                 extra = disposal_ul if chunk > 1 else 0
                 p1.aspirate(chunk * elution_add_ul + extra, elution_buf.bottom(RES_ASPIRATE_MM))
+                protocol.delay(seconds=0.5)
                 for k in range(chunk):
                     p1.dispense(elution_add_ul, clean_sample_wells[idx + k].bottom(ELUTION_NONCONTACT_MM))
+                    if chunk == 1:
+                        p1.blow_out()
                 if extra > 0:
                     p1.dispense(extra, elution_buf.top(-3))
-                p1.blow_out()
+                    p1.blow_out()
                 idx += chunk
             p1.drop_tip(trash)
         finally:
@@ -875,6 +885,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             dst_tube = out_tube_wells[s % 24]
             pick_200_1ch()
             p1.aspirate(elution_recovery_ul, src_w.bottom(final_z_mm))
+            protocol.delay(seconds=1)
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
             p1.blow_out()
             p1.touch_tip(dst_tube, radius=0.75, v_offset=-3.0, speed=20.0)

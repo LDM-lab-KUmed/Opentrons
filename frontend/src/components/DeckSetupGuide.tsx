@@ -294,23 +294,23 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
 
 const MAGLISTO_STEPS: ProtocolStepInfo[] = [
   { step: 1, title: 'A1 6열(D6~B6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~B6) PM1 1.7 mL 튜브를 500/650 µL/s 고압 제트 재현탁한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁하여 C2 96 딥웰로 옮깁니다. (19~32개는 18번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
-  { step: 2, title: 'P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 그리퍼로 D1 Heater-Shaker(96웰 어댑터)에 올려 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
-  { step: 3, title: 'PC 중화 (200 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1에서 1000 rpm × 30초 혼합하고 바로 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 45초' },
+  { step: 2, title: 'P2 용균 (200 µL · D1 직접 이동·1000 rpm)', detail: '플레이트를 D1 Heater-Shaker(96웰 어댑터)로 바로 올려 P2 비접촉 분주 후 1000 rpm × 30초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 40초' },
+  { step: 3, title: 'PC 중화 (200 µL · D1 즉시 중화 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 PC를 분주해 알칼리 노출(gDNA 오염)을 최소화하고 1000 rpm × 30초 혼합 후 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 40초' },
   { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 90초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 60초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 3.5분' },
-  { step: 5, title: 'PB + A1:A6 NanoBeads (좌 1채널 200 µL 팁 1개 · 고압 재현탁) · D1 1000 rpm', detail: 'PB는 1000 µL 팁, NanoBeads(50 µL)는 A1:A6 1.7 mL 튜브에서 좌측 1채널 200 µL 팁 1개로 350/500 µL/s 10회 고압 재현탁 후 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3.5분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 좌 1채널 수위 추적)', detail: 'A3 50 mL 코니칼 튜브(A1, 19↑ 시 A2 추가)에서 좌측 1채널 1000 µL 팁 1개로 980 µL(+20 µL 에어갭) 동적 수위 추적 분주 → D1 1000 rpm × 30초 진탕 → C1 60초 포집. (2차 세척 직후 60°C 예열 시작)', timeHint: '약 3.5분' },
+  { step: 5, title: 'PB + A1:A6 NanoBeads (D1 직접 이동 · 좌 1채널 A2 200 µL 팁) · 1000 rpm', detail: 'C1→D1 직접 이동 후 PB(1000 µL 팁)와 A1:A6 NanoBeads(50 µL, A2 고정 200 µL 팁 1개로 10회 고압 재현탁)를 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 19↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 980 µL(+20 µL 에어갭) 동적 수위 추적 분주 → D1 1000 rpm × 30초 진탕 → C1 45초 포집. (2차 세척 직후 60°C 예열 시작)', timeHint: '약 3분' },
   { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기 + 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
-  { step: 8, title: '60°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표(24개 이하) 시 28/44 µL로 D1 60°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(10~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
+  { step: 8, title: '60°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 90초 자석 정제 → A1 1.7 mL 튜브 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 60°C · 1200 rpm 1차 용출 → C1 90초 포집 + C2 내부 2차 자석 정제 → 8 µL/s 초저속 흡입·벽면 터치(touch_tip)로 A1 새 1.7 mL 튜브에 회수합니다.', timeHint: '약 3.5분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
   { step: 1, title: 'C3:A1의 Buffer P1 → A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브에 Buffer P1 200 µL를 넣어 6회 현탁한 뒤 빈 C2 96 딥웰 플레이트로 자동 옮깁니다.', timeHint: '약 1~3분' },
-  { step: 2, title: 'Buffer P2 용균 (200 µL · D1 1000 rpm)', detail: '우측 8채널 비접촉 분주 후 D1 Heater-Shaker에서 1000 rpm × 30초 부드럽게 흔듭니다.', timeHint: '약 45초' },
-  { step: 3, title: 'Buffer N3 중화 (300 µL · D1 1000 rpm)', detail: '비접촉 분주 후 D1 1000 rpm × 30초 혼합하고 C1에서 2분간 정제합니다.', timeHint: '약 3분' },
+  { step: 2, title: 'Buffer P2 용균 (200 µL · D1 직접 이동·1000 rpm)', detail: '플레이트를 D1 Heater-Shaker로 바로 올려 P2 비접촉 분주 후 1000 rpm × 30초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 40초' },
+  { step: 3, title: 'Buffer N3 중화 (300 µL · D1 즉시 중화 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 N3를 분주해 gDNA 오염을 최소화하고 1000 rpm × 30초 혼합 후 C1에서 2분간 정제합니다.', timeHint: '약 3분' },
   { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
-  { step: 5, title: 'Binding + DaBead (200 µL 정밀 팁 · 컬럼마다 재현탁) · D1 1000 rpm', detail: 'DaBead(30 µL)는 200 µL 정밀 팁으로 고압 재현탁 후 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 좌 1채널 수위 추적)', detail: 'A3 50 mL 코니칼 튜브(A1, 23↑ 시 A2 추가)에서 좌측 1채널 1000 µL 팁 1개로 800 µL(+20 µL 에어갭) 동적 수위 추적 분주 + D1 1000 rpm × 30초 진탕 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 5.5분' },
-  { step: 7, title: '56°C 용출 (1200 rpm) → C2 내부 2중 90초 자석 정제 → A1 새 1.7 mL 튜브 회수', detail: '15/30 µL 목표 시 28/44 µL로 D1 56°C · 1200 rpm 1차 용출 → C1 90초 포집 후 C2 빈 열(9~12열)로 이송 → C1 90초 2차 자석 정제 → 좌측 1채널 + 새 200 µL 팁으로 A1 새 1.7 mL 튜브에 회수합니다. (PCR 플레이트 불필요)', timeHint: '약 4분' },
+  { step: 5, title: 'Binding + DaBead (D1 직접 이동 · A2 고정 200 µL 팁) · 1000 rpm', detail: 'C1→D1 직접 이동 후 Binding Buffer와 DaBead(30 µL, A2 고정 200 µL 팁으로 고압 재현탁)를 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 23↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 800 µL(+20 µL 에어갭) 동적 수위 추적 분주 + D1 1000 rpm × 30초 진탕 · C1 45초 포집 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 4.5분' },
+  { step: 7, title: '56°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 90초 자석 정제 → A1 1.7 mL 튜브 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 56°C · 1200 rpm 1차 용출 → C1 90초 포집 + C2 내부 2차 자석 정제 → 8 µL/s 초저속 흡입·벽면 터치(touch_tip)로 A1 새 1.7 mL 튜브에 회수합니다.', timeHint: '약 3.5분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
