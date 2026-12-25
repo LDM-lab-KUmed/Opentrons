@@ -445,7 +445,7 @@ pub fn spawn_background_poller(state: AppState) {
                         None
                     };
 
-                    let _ = sqlx::query(
+                    let update_res = sqlx::query(
                         r#"
                         UPDATE runs
                         SET status = $1, error_summary = $2, ended_at = COALESCE($3, ended_at)
@@ -458,6 +458,21 @@ pub fn spawn_background_poller(state: AppState) {
                     .bind(run.id)
                     .execute(&state.pool)
                     .await;
+
+                    if new_status == "succeeded"
+                        && update_res.as_ref().map(|r| r.rows_affected()).unwrap_or(0) > 0
+                    {
+                        let kit_key = crate::routes::detect_kit_key("", &run.protocol_name);
+                        let eff_elution = if run.run_mode == "AFTERNOON_FAST" { 15 } else { 30 };
+                        crate::routes::record_tip_consumption(
+                            &state.pool,
+                            run.id,
+                            kit_key,
+                            run.sample_count,
+                            eff_elution,
+                        )
+                        .await;
+                    }
 
                     if let Some(batch_id) = run.batch_id {
                         match new_status.as_str() {

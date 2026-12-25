@@ -173,7 +173,7 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         description="Pre-used A2 200uL tips from prior runs (auto-filled by server).",
         default=0,
         minimum=0,
-        maximum=95,
+        maximum=96,
         unit="tips",
     )
     parameters.add_bool(
@@ -277,7 +277,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p8.flow_rate.blow_out = 120
 
     init_d2_used = max(0, min(12, int(p.d2_used_cols)))
-    init_a2_used = max(0, min(95, int(p.a2_used_tips)))
+    init_a2_used = max(0, min(96, int(p.a2_used_tips)))
     step1_cols = math.ceil(n_samples / 8)
     if init_d2_used + step1_cols > 12 and staging_1000_racks:
         next_rack, origin = staging_1000_racks.pop(0)
@@ -295,7 +295,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     full_1000_cols_avail = list(range(init_d2_used + step1_cols, 12))
     full_1000_queue: list[protocol_api.Well] = [tiprack_1000_d2.rows()[0][c] for c in full_1000_cols_avail]
-    partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=True) if rem_samples > 0 else []
+    partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=False) if rem_samples > 0 else []
     used_partial_cols_on_d2: set[int] = set()
     used_full_cols_on_d2: set[int] = set(range(init_d2_used + step1_cols))
 
@@ -345,7 +345,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         used_partial_cols_on_d2.clear()
         p1_tip_queue = []
         full_1000_queue = list(tiprack_1000_d2.rows()[0])
-        partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=True) if rem_samples > 0 else []
+        partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=False) if rem_samples > 0 else []
 
     def _well_col_idx(w: protocol_api.Well) -> int:
         return int(w.well_name[1:]) - 1

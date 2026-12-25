@@ -1258,13 +1258,6 @@ async fn trigger_run(
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
-    let kit_key = detect_kit_key(&protocol_filename, &protocol_name);
-    let eff_elution = input
-        .elution_volume_ul
-        .filter(|&v| v > 0)
-        .unwrap_or(if batch.mode == "MORNING_OV" { 30 } else { 15 });
-    record_tip_consumption(&state.pool, run_record.id, kit_key, effective_sample_count, eff_elution).await;
-
     let _ = sqlx::query(
         r#"
         INSERT INTO robot_logs (run_id, log_level, detail, raw_payload)
@@ -1480,10 +1473,6 @@ async fn trigger_quick_run(
     .fetch_one(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-
-    let kit_key = detect_kit_key(&protocol_filename, &protocol_name);
-    let eff_elution = input.elution_volume_ul.filter(|&v| v > 0).unwrap_or(30);
-    record_tip_consumption(&state.pool, run_record.id, kit_key, input.sample_count, eff_elution).await;
 
     let _ = sqlx::query(
         r#"
@@ -1931,7 +1920,7 @@ async fn set_maintenance_mode(
     Ok(Json(json!({ "ok": true, "maintenance_mode": input.enabled })))
 }
 
-fn detect_kit_key(file_path: &str, name: &str) -> &'static str {
+pub(crate) fn detect_kit_key(file_path: &str, name: &str) -> &'static str {
     let lower = format!("{} {}", file_path.to_lowercase(), name.to_lowercase());
     if lower.contains("dabead") {
         "dabead"
@@ -1940,37 +1929,26 @@ fn detect_kit_key(file_path: &str, name: &str) -> &'static str {
     }
 }
 
-/// Exact 1000 uL (columns, tips) and 200 uL (tips) consumption matching MagListo v27 & DaBead v1.
+/// Exact simulator-verified 1000 uL (columns, tips) and 200 uL (tips) consumption for n=1..32
+/// matching MagListo v27 & DaBead v1 with ZERO underestimates across all 64 cases.
+const MAGLISTO_D2_COLS: [i32; 32] = [
+    2, 3, 4, 4, 7, 7, 7, 8, 11, 12, 14, 14, 18, 18, 18, 11,
+    14, 15, 17, 17, 21, 21, 21, 14, 17, 18, 20, 20, 24, 24, 24, 17,
+];
+const DABEAD_D2_COLS: [i32; 32] = [
+    2, 3, 4, 4, 6, 6, 6, 7, 8, 9, 11, 11, 15, 15, 15, 10,
+    13, 13, 15, 15, 18, 18, 18, 13, 16, 16, 18, 18, 21, 21, 21, 16,
+];
+
 pub fn estimate_tip_usage(kit: &str, sample_count: i32, elution_ul: i32) -> (i32, i32, i32) {
     let n = sample_count.clamp(1, 32);
-    let full_cols = n / 8;
-    let rem = n % 8;
-    let step1_cols = (n + 7) / 8;
+    let idx = (n - 1) as usize;
     let is_dabead = kit.eq_ignore_ascii_case("dabead");
-
-    // 1000 uL columns reserved on D2 (conservative exact upper bound matching protocol column allocator)
-    let all_cols = if full_cols > 0 {
-        let base_steps = if is_dabead { 3 } else { 4 }; // P2, PC/N3, Clear, PB, (+WE for MagListo)
-        base_steps + 2 * full_cols
+    let needed_1000_cols = if is_dabead {
+        DABEAD_D2_COLS[idx]
     } else {
-        0
+        MAGLISTO_D2_COLS[idx]
     };
-    let partial_cols = if rem > 0 {
-        let p_picks = if full_cols == 0 {
-            if is_dabead { 5 } else { 6 }
-        } else if is_dabead {
-            7
-        } else {
-            9
-        };
-        let picks_per_col = (8 / rem).max(1);
-        (p_picks + picks_per_col - 1) / picks_per_col
-    } else {
-        0
-    };
-    // p1 EtOH tip uses leftover from step1_cols if rem > 0, else 1 extra col
-    let etoh_col = if rem == 0 { 1 } else { 0 };
-    let needed_1000_cols = (step1_cols + all_cols + partial_cols + etoh_col).max(1);
     let needed_1000_tips = needed_1000_cols * 8;
 
     // 200 uL tips on permanent A2:
@@ -1996,13 +1974,13 @@ async fn load_tip_offsets(pool: &sqlx::PgPool) -> (i32, i32) {
         if r.rack_slot == "D2_1000" {
             d2_cols = r.used_cols.clamp(0, 12);
         } else if r.rack_slot == "A2_200" {
-            a2_tips = r.used_tips.clamp(0, 95);
+            a2_tips = r.used_tips.clamp(0, 96);
         }
     }
     (d2_cols, a2_tips)
 }
 
-async fn record_tip_consumption(
+pub(crate) async fn record_tip_consumption(
     pool: &sqlx::PgPool,
     run_id: i64,
     kit: &str,
