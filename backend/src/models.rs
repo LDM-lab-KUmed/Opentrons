@@ -202,3 +202,56 @@ pub struct BatchDetailResponse {
     pub wells: Vec<WellAssignmentWithRequester>,
     pub latest_run: Option<RunRecord>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct TipInventoryRow {
+    pub rack_slot: String,
+    pub tip_type: String,
+    pub capacity: i32,
+    pub used_tips: i32,
+    pub used_cols: i32,
+    pub last_run_id: Option<i64>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TipRackSummary {
+    pub rack_slot: String,
+    pub tip_type: String,
+    pub capacity: i32,
+    pub used_tips: i32,
+    pub remaining_tips: i32,
+    pub used_cols: i32,
+    pub remaining_cols: i32,
+    pub needed_tips: i32,
+    pub needed_cols: i32,
+    pub needs_spare_or_refill: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TipStatusResponse {
+    pub kit: String,
+    pub sample_count: i32,
+    pub elution_volume_ul: i32,
+    pub d2_1000: TipRackSummary,
+    pub a2_200: TipRackSummary,
+    pub b4_spare_required: bool,
+    pub recommendation_ko: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TipStatusQuery {
+    #[serde(default)]
+    pub kit: Option<String>,
+    #[serde(default)]
+    pub sample_count: Option<i32>,
+    #[serde(default)]
+    pub elution_volume_ul: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TipResetInput {
+    pub rack_slot: String, // "D2_1000" | "A2_200" | "ALL"
+}
+

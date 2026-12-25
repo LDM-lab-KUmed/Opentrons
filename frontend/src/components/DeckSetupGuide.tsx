@@ -1,5 +1,6 @@
-import React from 'react';
-import type { AssayType } from '../types';
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../api';
+import type { AssayType, TipStatusResponse } from '../types';
 
 export type GuideKitKey = 'maglisto' | 'dabead' | 'pcr' | 'gel' | 'midiprep';
 
@@ -8,6 +9,7 @@ interface Props {
   sampleCount: number;
   elutionVolumeUl?: number;
   compact?: boolean;
+  adminPin?: string;
 }
 
 type SlotIconKind =
@@ -293,24 +295,24 @@ const SlotIcon: React.FC<{ icon: SlotIconKind; isMaglisto?: boolean }> = ({ icon
 };
 
 const MAGLISTO_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'A1 6열(D6~B6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~B6) PM1 1.7 mL 튜브를 500/650 µL/s 고압 제트 재현탁한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁하여 C2 96 딥웰로 옮깁니다. (19~32개는 18번 후 A1 랙 1회 교체)', timeHint: '약 1~3분' },
-  { step: 2, title: 'P2 용균 (200 µL · D1 직접 이동·1000 rpm)', detail: '플레이트를 D1 Heater-Shaker(96웰 어댑터)로 바로 올려 P2 비접촉 분주 후 1000 rpm × 30초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 40초' },
-  { step: 3, title: 'PC 중화 (200 µL · D1 즉시 중화 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 PC를 분주해 알칼리 노출(gDNA 오염)을 최소화하고 1000 rpm × 30초 혼합 후 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 40초' },
-  { step: 4, title: '2중 자석 정제 (Debris 제거)', detail: 'C1에서 90초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 60초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 3.5분' },
-  { step: 5, title: 'PB + A1:A6 NanoBeads (D1 직접 이동 · 좌 1채널 A2 200 µL 팁) · 1000 rpm', detail: 'C1→D1 직접 이동 후 PB(1000 µL 팁)와 A1:A6 NanoBeads(50 µL, A2 고정 200 µL 팁 1개로 10회 고압 재현탁)를 분주하고 D1에서 1000 rpm × 60초 결합합니다.', timeHint: '약 3분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 19↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 980 µL(+20 µL 에어갭) 동적 수위 추적 분주 → D1 1000 rpm × 30초 진탕 → C1 45초 포집. (2차 세척 직후 60°C 예열 시작)', timeHint: '약 3분' },
-  { step: 7, title: 'WE 세척 (700 µL) + 파이프라인 잔량 제거 + 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 30초 대기 → 전체 열 720 µL 1차 폐기 + 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 3.5분' },
-  { step: 8, title: '60°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 90초 자석 정제 → A1 1.7 mL 튜브 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 60°C · 1200 rpm 1차 용출 → C1 90초 포집 + C2 내부 2차 자석 정제 → 8 µL/s 초저속 흡입·벽면 터치(touch_tip)로 A1 새 1.7 mL 튜브에 회수합니다.', timeHint: '약 3.5분' },
+  { step: 1, title: 'A1 6열(D6~B6) PM1 튜브 → 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 6열(D6~B6) PM1 1.7 mL 튜브를 500/650 µL/s 고압 제트 재현탁(마지막 저속 기포 제거)한 뒤 펠릿 튜브에 200 µL 분주·6회 고속 현탁·touch_tip 완전 배출로 C2 96 딥웰에 옮깁니다.', timeHint: '약 2분' },
+  { step: 2, title: 'P2 용균 (200 µL · D1 직접 이동·1000 rpm × 25초)', detail: '플레이트를 D1 Heater-Shaker(96웰 어댑터)로 바로 올려 P2 비접촉 분주 후 1000 rpm × 25초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 35초' },
+  { step: 3, title: 'PC 중화 (200 µL · D1 즉시 중화 × 25초 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 PC를 분주해 알칼리 노출(gDNA 오염)을 최소화하고 1000 rpm × 25초 혼합 후 C1 Magnetic Block으로 옮깁니다.', timeHint: '약 35초' },
+  { step: 4, title: '2중 자석 정제 (Debris 제거 · 60초 + 45초)', detail: 'C1에서 60초 포집 → 상층액 550 µL를 4~6열(25↑: 5~8열)로, 45초 추가 포집 → 500 µL를 7~9열(25↑: 9~12열)로 옮깁니다.', timeHint: '약 2.5분' },
+  { step: 5, title: 'PB + A1:A6 NanoBeads (D1 직접 이동 · A2 고정 200 µL 팁) · 1000 rpm × 45초', detail: 'C1→D1 직접 이동 후 PB(1000 µL 팁)와 A1:A6 NanoBeads(50 µL, A2 고정 200 µL 팁 1개로 10회 고압 재현탁+저속 기포 제거)를 분주하고 D1에서 1000 rpm × 45초 결합 → C1 60초 포집합니다.', timeHint: '약 2.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 19↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 980 µL(+20 µL 에어갭) 동적 수위 추적 분주 → D1 1000 rpm × 20초 진탕 → C1 35초 포집. (2차 세척 직후 60°C 예열 시작)', timeHint: '약 2.5분' },
+  { step: 7, title: 'WE 세척 (700 µL · 20초) + 파이프라인 잔량 제거 + 75초 건조', detail: 'C1 위에서 WE 벽면 저속 분주 → 20초 대기 → 전체 열 720 µL 1차 폐기 + 15초 배수 후 초저속(25 µL/s) 80 µL 완전 잔량 제거 → 75초 건조(과건조 방지)합니다.', timeHint: '약 2.5분' },
+  { step: 8, title: '60°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 자석 정제(50+45초) → A1 1.7 mL 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 60°C · 1200 rpm × 60초 1차 용출 → C1 50초 포집 + C2 내부 45초 2차 자석 정제 → 8 µL/s 초저속 흡입·blow_out·touch_tip으로 A1 새 1.7 mL 튜브에 완전 회수합니다.', timeHint: '약 3분' },
 ];
 
 const DABEAD_STEPS: ProtocolStepInfo[] = [
-  { step: 1, title: 'C3:A1의 Buffer P1 → A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브에 Buffer P1 200 µL를 넣어 6회 현탁한 뒤 빈 C2 96 딥웰 플레이트로 자동 옮깁니다.', timeHint: '약 1~3분' },
-  { step: 2, title: 'Buffer P2 용균 (200 µL · D1 직접 이동·1000 rpm)', detail: '플레이트를 D1 Heater-Shaker로 바로 올려 P2 비접촉 분주 후 1000 rpm × 30초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 40초' },
-  { step: 3, title: 'Buffer N3 중화 (300 µL · D1 즉시 중화 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 N3를 분주해 gDNA 오염을 최소화하고 1000 rpm × 30초 혼합 후 C1에서 2분간 정제합니다.', timeHint: '약 3분' },
-  { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 1분' },
-  { step: 5, title: 'Binding + DaBead (D1 직접 이동 · A2 고정 200 µL 팁) · 1000 rpm', detail: 'C1→D1 직접 이동 후 Binding Buffer와 DaBead(30 µL, A2 고정 200 µL 팁으로 고압 재현탁)를 분주하고 D1 1000 rpm × 60초 결합 → C1 90초 포집 및 폐기합니다.', timeHint: '약 3분' },
-  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 23↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 800 µL(+20 µL 에어갭) 동적 수위 추적 분주 + D1 1000 rpm × 30초 진탕 · C1 45초 포집 2회(2차 직후 56°C 예열) → 80 µL 완전 잔량 제거 → 2분 건조합니다.', timeHint: '약 4.5분' },
-  { step: 7, title: '56°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 90초 자석 정제 → A1 1.7 mL 튜브 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 56°C · 1200 rpm 1차 용출 → C1 90초 포집 + C2 내부 2차 자석 정제 → 8 µL/s 초저속 흡입·벽면 터치(touch_tip)로 A1 새 1.7 mL 튜브에 회수합니다.', timeHint: '약 3.5분' },
+  { step: 1, title: 'C3:A1의 Buffer P1 → A1 1.7 mL 펠릿 현탁 → C2 자동 이송 (좌 1채널)', detail: '좌측 1채널로 A1 1.7 mL 튜브에 Buffer P1 200 µL를 넣어 6회 현탁·touch_tip 완전 배출로 빈 C2 96 딥웰 플레이트로 옮깁니다.', timeHint: '약 2분' },
+  { step: 2, title: 'Buffer P2 용균 (200 µL · D1 직접 이동·1000 rpm × 25초)', detail: '플레이트를 D1 Heater-Shaker로 바로 올려 P2 비접촉 분주 후 1000 rpm × 25초 부드럽게 흔듭니다. (플레이트 D1 유지)', timeHint: '약 35초' },
+  { step: 3, title: 'Buffer N3 중화 (300 µL · D1 즉시 중화 × 25초 → C1)', detail: 'D1에서 왕복 이동 없이 즉시 N3를 분주해 gDNA 오염을 최소화하고 1000 rpm × 25초 혼합 후 C1에서 90초 정제합니다.', timeHint: '약 2.5분' },
+  { step: 4, title: '상층액 이송 (600 µL)', detail: '새 1000 µL 팁으로 정제된 상층액 600 µL를 C2 5~8열(클린 웰)로 옮깁니다.', timeHint: '약 45초' },
+  { step: 5, title: 'Binding + DaBead (D1 직접 이동 · A2 고정 200 µL 팁) · 1000 rpm × 45초', detail: 'C1→D1 직접 이동 후 Binding Buffer와 DaBead(30 µL, A2 고정 200 µL 팁으로 고압 재현탁)를 분주하고 D1 1000 rpm × 45초 결합 → C1 60초 포집 및 폐기합니다.', timeHint: '약 2.5분' },
+  { step: 6, title: '80% EtOH 1·2차 세척 (A3 50 mL 튜브랙 · 프리웨팅 · D1 직접 이동)', detail: 'A3 50 mL 튜브(A1, 23↑ 시 A2 추가)에서 팁 1회 프리웨팅 후 800 µL(+20 µL 에어갭) 동적 수위 추적 분주 + D1 1000 rpm × 20초 진탕 · C1 35초 포집 2회(2차 직후 56°C 예열) → 15초 배수·80 µL 완전 잔량 제거 → 75초 건조합니다.', timeHint: '약 3.5분' },
+  { step: 7, title: '56°C 용출 (D1 직접 이동·멀티 분주) → C2 2중 자석 정제(50+45초) → A1 1.7 mL 회수', detail: 'C1→D1 직접 이동 후 A2 고정 200 µL 팁으로 용출 버퍼 멀티 분주 + 56°C · 1200 rpm × 60초 1차 용출 → C1 50초 포집 + C2 내부 45초 2차 자석 정제 → 8 µL/s 초저속 흡입·blow_out·touch_tip으로 A1 새 1.7 mL 튜브에 완전 회수합니다.', timeHint: '약 3분' },
 ];
 
 export const DeckSetupGuide: React.FC<Props> = ({
@@ -318,12 +320,40 @@ export const DeckSetupGuide: React.FC<Props> = ({
   sampleCount,
   elutionVolumeUl = 30,
   compact = false,
+  adminPin = '',
 }) => {
   const isMaglisto = kitKey === 'maglisto';
   const isDabead = kitKey === 'dabead';
   const isMiniprep = isMaglisto || isDabead;
 
   const nSamples = Math.max(1, Math.min(32, sampleCount));
+  const [tipStatus, setTipStatus] = useState<TipStatusResponse | null>(null);
+  const [tipResetBusy, setTipResetBusy] = useState(false);
+
+  const loadTipStatus = useCallback(() => {
+    if (!isMiniprep) return;
+    api
+      .getTipStatus(isDabead ? 'dabead' : 'maglisto', nSamples, elutionVolumeUl > 0 ? elutionVolumeUl : 30)
+      .then(setTipStatus)
+      .catch(() => {});
+  }, [isMiniprep, isDabead, nSamples, elutionVolumeUl]);
+
+  useEffect(() => {
+    loadTipStatus();
+  }, [loadTipStatus]);
+
+  const handleResetTips = async (slot: 'D2_1000' | 'A2_200' | 'ALL') => {
+    if (tipResetBusy) return;
+    setTipResetBusy(true);
+    try {
+      await api.resetTipInventory(slot, adminPin);
+      loadTipStatus();
+    } catch {
+      // PIN required or network issue; user can unlock PIN bar
+    } finally {
+      setTipResetBusy(false);
+    }
+  };
   const sampleWells = describeSampleWells(nSamples);
   const tubeCountInA1 = isMaglisto ? Math.min(18, nSamples) : Math.min(24, nSamples);
   const etohTubeLimit = isDabead ? 22 : 18;
@@ -383,7 +413,16 @@ export const DeckSetupGuide: React.FC<Props> = ({
       icon: 'tuberack',
       badge: isMaglisto ? '펠릿·비드·회수' : '펠릿·회수',
     },
-    { slot: 'A2', title: '200 µL 정밀 팁랙 (고정)', sub: '뚜껑 제거 · 좌 1채널 전용 (그리퍼 이동 없음!)', kind: 'tip200', icon: 'tip200', badge: '200µL 고정' },
+    {
+      slot: 'A2',
+      title: '200 µL 정밀 팁랙 (고정)',
+      sub: tipStatus
+        ? `잔여 ${tipStatus.a2_200.remaining_tips}/96개 (필요 ${tipStatus.a2_200.needed_tips}개 · 빈 칸 자동 건너뜀)`
+        : '뚜껑 제거 · 좌 1채널 전용 (그리퍼 이동 없음!)',
+      kind: 'tip200',
+      icon: 'tip200',
+      badge: tipStatus?.a2_200.needs_spare_or_refill ? '교체 필요!' : '200µL 고정',
+    },
     {
       slot: 'A3',
       title: '80% EtOH 50mL 튜브랙',
@@ -400,7 +439,16 @@ export const DeckSetupGuide: React.FC<Props> = ({
     { slot: 'B1', title: '반드시 비우기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '빈 통 올리기 (Waste)', kind: 'waste', icon: 'waste', badge: '폐액' },
     { slot: 'B3', title: '반드시 비우기', sub: 'C3 12-Well 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
-    { slot: 'B4', title: '예비 1000 µL 팁랙 #2', sub: '뚜껑 제거 · D2 소진 시 자동 교체', kind: 'staging', icon: 'tip1000', badge: 'Staging' },
+    {
+      slot: 'B4',
+      title: tipStatus?.b4_spare_required ? '★ 여분 1000 µL 팁랙 필수!' : '예비 1000 µL 팁랙 #2',
+      sub: tipStatus?.b4_spare_required
+        ? `D2 잔여(${tipStatus.d2_1000.remaining_cols}열) 부족 → 실행 중 B4에서 자동 스왑!`
+        : '뚜껑 제거 · D2 소진 시 자동 교체',
+      kind: tipStatus?.b4_spare_required ? 'reagent' : 'staging',
+      icon: 'tip1000',
+      badge: tipStatus?.b4_spare_required ? '자동 스왑 예정' : 'Staging',
+    },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`, kind: 'plate', icon: 'deepwell', badge: '작업용' },
@@ -408,7 +456,16 @@ export const DeckSetupGuide: React.FC<Props> = ({
     { slot: 'C4', title: '비워두기 (PCR 불필요)', sub: 'C2 딥웰 빈 열에서 2차 자석 정제 완료', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 / 용출 1200 rpm · 위 비움)', kind: 'module', icon: 'hs', badge: '진탕·가열' },
-    { slot: 'D2', title: '1000 µL 팁랙 #1 (활성)', sub: '뚜껑 제거 · 1채널+8채널 공용', kind: 'tip1000', icon: 'tip1000', badge: '1000µL' },
+    {
+      slot: 'D2',
+      title: '1000 µL 팁랙 #1 (활성)',
+      sub: tipStatus
+        ? `잔여 ${tipStatus.d2_1000.remaining_cols}/12열 (${tipStatus.d2_1000.remaining_tips}개 · 필요 ${tipStatus.d2_1000.needed_cols}열)`
+        : '뚜껑 제거 · 1채널+8채널 공용',
+      kind: 'tip1000',
+      icon: 'tip1000',
+      badge: '1000µL',
+    },
     { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', icon: 'trash', badge: '폐기' },
     { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty', icon: 'unused' },
   ];
@@ -432,7 +489,13 @@ export const DeckSetupGuide: React.FC<Props> = ({
     <div className="deck-guide-root">
       <div className="deck-guide-summary">
         <div>
-          <strong>{kitTitle}</strong> · 기준: <strong>{nSamples}개 샘플</strong> ·{' '}
+          <strong>{kitTitle}</strong> · 기준: <strong>{nSamples}개 샘플</strong>
+          {nSamples <= 4 && isMiniprep && (
+            <>
+              {' '}· 예상 소요: <strong>{isDabead ? '약 17.8분' : '약 19.0분'} (≤ 20분)</strong>
+            </>
+          )}{' '}
+          ·{' '}
           {twoStagePolish ? (
             <>
               1차 용출 <strong>{actualElutionAdd} µL</strong> → C2 내부 2차 자석 정제 → 최종{' '}
@@ -446,6 +509,48 @@ export const DeckSetupGuide: React.FC<Props> = ({
         </div>
         <span className="pill locked">{describePipettePlan(nSamples)}</span>
       </div>
+
+      {isMiniprep && tipStatus && (
+        <div
+          className={`banner ${
+            tipStatus.b4_spare_required || tipStatus.a2_200.needs_spare_or_refill ? 'warn' : 'ok'
+          }`}
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: 12,
+          }}
+        >
+          <div style={{ fontSize: 12.8 }}>
+            <strong>이전 실행 기반 팁 잔량 자동 탐색:</strong> {tipStatus.recommendation_ko}
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              disabled={tipResetBusy || !adminPin}
+              title={adminPin ? 'D2에 새 1000 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
+              onClick={() => handleResetTips('D2_1000')}
+            >
+              D2 새 팁랙 리셋 ({tipStatus.d2_1000.remaining_cols}/12열)
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              disabled={tipResetBusy || !adminPin}
+              title={adminPin ? 'A2에 새 200 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
+              onClick={() => handleResetTips('A2_200')}
+            >
+              A2 새 팁랙 리셋 ({tipStatus.a2_200.remaining_tips}/96개)
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* SECTION 1: Visual 4x4 Opentrons Flex Deck Diagram */}
       <div className="deck-section-title">1. Opentrons Flex 전체 덱 배치도 (장비 정면에서 바라본 모습)</div>

@@ -101,21 +101,22 @@ LOW_VOL_HEIGHT_MM = 0.8
 POLISH_FINAL_HEIGHT_MM = 0.6
 ELUTION_NONCONTACT_MM = 8.0
 
-# Timings & D1 Heater-Shaker Speeds (capped at 1000 rpm for zero splash)
-LYSIS_SHAKE_SEC = 30
+# Timings & D1 Heater-Shaker Speeds (capped at 1000 rpm for zero splash; 4 samples <= 19 min with full yield)
+LYSIS_SHAKE_SEC = 25
 BIND_SHAKE_RPM = 1000
-BIND_SHAKE_SEC = 60
+BIND_SHAKE_SEC = 45
 ETOH_SHAKE_RPM = 1000
-ETOH_SHAKE_SEC = 30
-DEBRIS_MAG_1_MIN = 1.5
-DEBRIS_MAG_2_MIN = 1.0
-BIND_MAG_MIN = 1.5
-ETOH_MAG_MIN = 0.75
-WE_MAG_MIN = 0.5
-ELUTION_60C_MIN = 1.5
+ETOH_SHAKE_SEC = 20
+DEBRIS_MAG_1_MIN = 1.0
+DEBRIS_MAG_2_MIN = 0.75
+BIND_MAG_MIN = 1.0
+ETOH_MAG_MIN = 0.58        # 35s in low-viscosity 80% EtOH (1.5 cP)
+WE_MAG_MIN = 0.33          # 20s wall-rinse contact on C1
+DRAIN_SEC = 15             # 15s wall drainage before 80 uL ultra-slow residual removal (<= 1.46 uL film)
+ELUTION_60C_MIN = 1.0      # 60s heated elution @ 60C, 1200 rpm (pre-warmed plate during dispense)
 ELUTION_SHAKE_RPM = 1200
-ELUTION_MAG_MIN = 1.5      # 90s primary separation on C1 after 60C elution (zero thermal convection bead drag)
-POLISH_MAG_MIN = 1.5       # 90s secondary V-bottom PCR separation on C1 (guaranteed bead-free final eluate)
+ELUTION_MAG_MIN = 0.83     # 50s primary separation on C1 (44 uL droplet ~1.5 mm tall on magnet)
+POLISH_MAG_MIN = 0.75      # 45s secondary in-plate magnetic polish on C1 (guaranteed bead-free final eluate)
 
 PARTIAL_NOZZLE_MAP: dict[int, tuple[str, str]] = {
     1: ("H1", "A"),
@@ -182,11 +183,29 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     parameters.add_float(
         variable_name="air_dry_minutes",
         display_name="Ethanol Air-Dry Time",
-        description="Air-dry duration on Magnetic Block after final wash (default 2.0 min for 1.46 uL film).",
-        default=2.0,
+        description="Air-dry time on MagBlock (default 1.25 min = 75s for 1.46 uL film).",
+        default=1.25,
         minimum=0.0,
         maximum=10.0,
         unit="min",
+    )
+    parameters.add_int(
+        variable_name="d2_used_cols",
+        display_name="D2 1000uL Pre-Used Cols",
+        description="Pre-used D2 1000uL cols from prior runs (auto-swaps B4 when low).",
+        default=0,
+        minimum=0,
+        maximum=12,
+        unit="cols",
+    )
+    parameters.add_int(
+        variable_name="a2_used_tips",
+        display_name="A2 200uL Pre-Used Tips",
+        description="Pre-used A2 200uL tips from prior runs (auto-filled by server).",
+        default=0,
+        minimum=0,
+        maximum=95,
+        unit="tips",
     )
     parameters.add_bool(
         variable_name="wet_run_confirmed",
@@ -316,19 +335,33 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p8.flow_rate.blow_out = 120
 
     # ======================== TIP ENGINE (1ch + 8ch 1000uL on D2 + Permanent 200uL on A2) ========================
-    # On D2 1000uL rack: Step 1 (Left 1ch) + Right 8ch ALL pick left-to-right (Col 1..);
-    # Right 8ch PARTIAL picks right-to-left (Col 12..) so they never overlap!
+    # Respect pre-used tips from previous runs (tracked by server DB) so partially used racks are reused cleanly!
+    # If D2 does not have enough free columns even for Step 1, immediately swap in B4 spare 1000 uL rack.
+    init_d2_used = max(0, min(12, int(p.d2_used_cols)))
+    init_a2_used = max(0, min(95, int(p.a2_used_tips)))
     step1_cols = math.ceil(n_samples / 8)
-    p1_tip_queue = [w for col in range(step1_cols) for w in tiprack_1000_d2.columns()[col]]
+    if init_d2_used + step1_cols > 12 and staging_1000_racks:
+        next_rack, origin = staging_1000_racks.pop(0)
+        protocol.move_labware(tiprack_1000_d2, "A4", use_gripper=True)
+        protocol.move_labware(next_rack, "D2", use_gripper=True)
+        protocol.move_labware(tiprack_1000_d2, origin, use_gripper=True)
+        tiprack_1000_d2 = next_rack
+        init_d2_used = 0
 
-    full_1000_cols_avail = list(range(step1_cols, 12))
+    p1_tip_queue = [
+        w
+        for col in range(init_d2_used, init_d2_used + step1_cols)
+        for w in tiprack_1000_d2.columns()[col]
+    ]
+
+    full_1000_cols_avail = list(range(init_d2_used + step1_cols, 12))
     full_1000_queue: list[protocol_api.Well] = [tiprack_1000_d2.rows()[0][c] for c in full_1000_cols_avail]
     partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=True) if rem_samples > 0 else []
     used_partial_cols_on_d2: set[int] = set()
-    used_full_cols_on_d2: set[int] = set(range(step1_cols))
+    used_full_cols_on_d2: set[int] = set(range(init_d2_used + step1_cols))
 
-    # Permanent 200uL rack on A2: accessed ONLY by Left 1ch (p1) -> ZERO Gripper swaps, ZERO alignment drift!
-    p1_200_queue: list[protocol_api.Well] = [w for col in tiprack_200.columns() for w in col]
+    # Permanent 200uL rack on A2: accessed ONLY by Left 1ch (p1) -> skips init_a2_used tips from prior runs!
+    p1_200_queue: list[protocol_api.Well] = [w for col in tiprack_200.columns() for w in col][init_a2_used:]
 
     current_layout = "ALL"
     tips_1000_used = 0
@@ -628,7 +661,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             reps = 6 if (local_idx % 6) == 0 else 3
             p1.flow_rate.aspirate = PM1_BEAD_MIX_ASPIRATE_RATE
             p1.flow_rate.dispense = PM1_BEAD_MIX_DISPENSE_RATE
-            for _ in range(reps):
+            for r_pm1 in range(reps):
+                if r_pm1 == reps - 1:
+                    p1.flow_rate.aspirate = 120
+                    p1.flow_rate.dispense = 120
                 p1.aspirate(300, pm1_src.bottom(TUBE_ASPIRATE_MM))
                 p1.dispense(300, pm1_src.bottom(0.6))
             p1.flow_rate.aspirate = MIX_ASPIRATE_RATE
@@ -670,7 +706,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1.aspirate(PM1_UL + 5, src_tube.bottom(TUBE_FINAL_ASPIRATE_MM))
         p1.flow_rate.dispense = MIX_DISPENSE_RATE
         p1.dispense(PM1_UL + 5, dst_well.bottom(2.0))
+        protocol.delay(seconds=0.3)
         p1.blow_out()
+        p1.touch_tip(dst_well, radius=0.75, v_offset=-3.0, speed=25.0)
         p1.drop_tip(trash)
 
     # ======================== STEP 2: P2 LYSIS (DIRECT D1 HEATER-SHAKER @ 1000 RPM) ========================
@@ -882,7 +920,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
                     if wash_num == 2:
                         if p.skip_we_wash:
-                            protocol.delay(seconds=20, msg="EtOH drainage before secondary residual removal")
+                            protocol.delay(seconds=DRAIN_SEC, msg="EtOH drainage before secondary residual removal")
                             waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
                         drop_8ch()
                         held_partial_waste = False
@@ -931,21 +969,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
         partial_indices = [i for i, t in enumerate(targets) if t[0] == "PARTIAL"]
 
-        # Handle PARTIAL first while it already holds the WE tip (bulk -> 20s drain -> 25 uL -> drop)
+        # Handle PARTIAL first while it already holds the WE tip (bulk -> 15s drain -> 80 uL -> drop)
         for i in partial_indices:
             clean = targets[i][3]
             waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
-            protocol.delay(seconds=20, msg="Residual wall drainage before ultra-slow aspiration")
+            protocol.delay(seconds=DRAIN_SEC, msg="Residual wall drainage before ultra-slow aspiration")
             waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
             drop_8ch()
 
-        # Pipelined ALL discard using parked_waste (zero new tips, saves 20*(k-1)s of serial waiting!)
+        # Pipelined ALL discard using parked_waste (zero new tips, saves 15*(k-1)s of serial waiting!)
         if len(all_indices) == 1:
             i = all_indices[0]
             clean = targets[i][3]
             repick("ALL", parked_waste[i])
             waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
-            protocol.delay(seconds=20, msg="Residual wall drainage before ultra-slow aspiration")
+            protocol.delay(seconds=DRAIN_SEC, msg="Residual wall drainage before ultra-slow aspiration")
             waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
             drop_8ch()
         elif len(all_indices) > 1:
@@ -955,20 +993,20 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 repick("ALL", parked_waste[i])
                 waste_target(clean, WE_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
                 parked_waste[i] = park_tip()
-            # By now column 0 already drained >= (len-1)*~9s; add short safety buffer so every col gets >= 20s
-            rem_drain_s = max(5, 20 - 8 * (len(all_indices) - 1))
+            # By now column 0 already drained >= (len-1)*~9s; add short safety buffer so every col gets >= 15s
+            rem_drain_s = max(5, DRAIN_SEC - 8 * (len(all_indices) - 1))
             protocol.delay(seconds=rem_drain_s, msg="Pipelined wall drainage before ultra-slow residual removal")
-            # Pass 2: 25 uL ultra-slow residual across all ALL columns, then drop
+            # Pass 2: 80 uL ultra-slow residual across all ALL columns, then drop
             for i in all_indices:
                 clean = targets[i][3]
                 repick("ALL", parked_waste[i])
                 waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
                 drop_8ch()
     else:
-        # WE skipped: PARTIAL already did 25 uL residual above; ALL reuses parked_waste for 25 uL residual!
+        # WE skipped: PARTIAL already did 80 uL residual above; ALL reuses parked_waste for 80 uL residual!
         all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
         if all_indices:
-            protocol.delay(seconds=20, msg="EtOH drainage before secondary residual removal")
+            protocol.delay(seconds=DRAIN_SEC, msg="EtOH drainage before secondary residual removal")
             for i in all_indices:
                 clean = targets[i][3]
                 repick("ALL", parked_waste[i])
@@ -1057,12 +1095,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.aspirate(stage1_transfer_ul, clean_sample_wells[s].bottom(LOW_VOL_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
                 protocol.delay(seconds=1)
                 p1.dispense(stage1_transfer_ul, polish_sample_wells[s].bottom(1.0))
+                protocol.delay(seconds=0.3)
                 p1.blow_out()
+                p1.touch_tip(polish_sample_wells[s], radius=0.75, v_offset=-3.0, speed=20.0)
                 p1.drop_tip(trash)
         finally:
             p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
 
-        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (90s, Cols 10-12)")
+        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (45s, Cols 10-12)")
 
         # Stage 10b: Left 1ch with fresh 200uL tips @ 8 uL/s ultra-gentle, z=0.6mm -> clean 1.7mL output tubes in A1!
         src_wells = polish_sample_wells
@@ -1101,6 +1141,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             )
             protocol.delay(seconds=1)
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
+            protocol.delay(seconds=0.3)
             p1.blow_out()
             p1.touch_tip(dst_tube, radius=0.75, v_offset=-3.0, speed=20.0)
             p1.drop_tip(trash)

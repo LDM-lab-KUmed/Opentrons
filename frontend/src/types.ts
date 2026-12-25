@@ -114,3 +114,28 @@ export interface MetaResponse {
   robot_url: string;
   active_protocols: Protocol[];
 }
+
+export interface TipRackSummary {
+  rack_slot: string;
+  tip_type: string;
+  capacity: number;
+  used_tips: number;
+  remaining_tips: number;
+  used_cols: number;
+  remaining_cols: number;
+  needed_tips: number;
+  needed_cols: number;
+  needs_spare_or_refill: boolean;
+  updated_at: string;
+}
+
+export interface TipStatusResponse {
+  kit: string;
+  sample_count: number;
+  elution_volume_ul: number;
+  d2_1000: TipRackSummary;
+  a2_200: TipRackSummary;
+  b4_spare_required: boolean;
+  recommendation_ko: string;
+}
+

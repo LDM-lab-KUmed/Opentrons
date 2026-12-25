@@ -20,9 +20,9 @@ use uuid::Uuid;
 use crate::models::{
     Batch, BatchDetailResponse, CreateSampleRequestInput, CreateSampleRequestResponse,
     DeleteSampleRequestQuery, MaintenanceModeInput, Protocol, QuickRunInput, RegisterProtocolInput,
-    RobotLog, RunActionInput, RunRecord, SampleRequest, SseEvent, TriggerRunInput,
-    UpdateGapPolicyInput, UpdateRequestStatusInput, UpdateSampleRequestInput,
-    WellAssignmentWithRequester,
+    RobotLog, RunActionInput, RunRecord, SampleRequest, SseEvent, TipInventoryRow, TipRackSummary,
+    TipResetInput, TipStatusQuery, TipStatusResponse, TriggerRunInput, UpdateGapPolicyInput,
+    UpdateRequestStatusInput, UpdateSampleRequestInput, WellAssignmentWithRequester,
 };
 use crate::poller::{ensure_today_batches, record_system_error, sync_run_errors_from_robot, AppState};
 use crate::well_mapper::assign_wells;
@@ -32,6 +32,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/meta", get(meta))
         .route("/api/events", get(sse_events))
+        // Tip inventory tracking & auto-offset planning
+        .route("/api/tips/status", get(get_tip_status))
+        .route("/api/tips/reset", post(reset_tip_inventory))
         // Batches & Reservation Tab
         .route("/api/batches/today", get(get_today_batches))
         .route("/api/batches", get(list_batches))
@@ -1183,12 +1186,19 @@ async fn trigger_run(
         (json!({}), None)
     };
 
+    let (d2_used_cols_now, a2_used_tips_now) = load_tip_offsets(&state.pool).await;
     let mut rt_params = json!({
         "batch_mode": batch.mode,
         "sample_count": effective_sample_count,
     });
     if let Some(elution_ul) = input.elution_volume_ul {
         rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
+    if protocol_text.contains("d2_used_cols") {
+        rt_params["d2_used_cols"] = json!(d2_used_cols_now);
+    }
+    if protocol_text.contains("a2_used_tips") {
+        rt_params["a2_used_tips"] = json!(a2_used_tips_now);
     }
     if protocol_text.contains("wet_run_confirmed") {
         rt_params["wet_run_confirmed"] = json!(true);
@@ -1247,6 +1257,13 @@ async fn trigger_run(
     .fetch_one(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let kit_key = detect_kit_key(&protocol_filename, &protocol_name);
+    let eff_elution = input
+        .elution_volume_ul
+        .filter(|&v| v > 0)
+        .unwrap_or(if batch.mode == "MORNING_OV" { 30 } else { 15 });
+    record_tip_consumption(&state.pool, run_record.id, kit_key, effective_sample_count, eff_elution).await;
 
     let _ = sqlx::query(
         r#"
@@ -1394,12 +1411,19 @@ async fn trigger_quick_run(
         }
     };
 
+    let (d2_used_cols_now, a2_used_tips_now) = load_tip_offsets(&state.pool).await;
     let mut rt_params = json!({
         "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
         "sample_count": input.sample_count,
     });
     if let Some(elution_ul) = input.elution_volume_ul.filter(|v| (0..=100).contains(v)) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
+    if protocol_text.contains("d2_used_cols") {
+        rt_params["d2_used_cols"] = json!(d2_used_cols_now);
+    }
+    if protocol_text.contains("a2_used_tips") {
+        rt_params["a2_used_tips"] = json!(a2_used_tips_now);
     }
     if protocol_text.contains("wet_run_confirmed") {
         rt_params["wet_run_confirmed"] = json!(true);
@@ -1456,6 +1480,10 @@ async fn trigger_quick_run(
     .fetch_one(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let kit_key = detect_kit_key(&protocol_filename, &protocol_name);
+    let eff_elution = input.elution_volume_ul.filter(|&v| v > 0).unwrap_or(30);
+    record_tip_consumption(&state.pool, run_record.id, kit_key, input.sample_count, eff_elution).await;
 
     let _ = sqlx::query(
         r#"
@@ -1903,9 +1931,265 @@ async fn set_maintenance_mode(
     Ok(Json(json!({ "ok": true, "maintenance_mode": input.enabled })))
 }
 
+fn detect_kit_key(file_path: &str, name: &str) -> &'static str {
+    let lower = format!("{} {}", file_path.to_lowercase(), name.to_lowercase());
+    if lower.contains("dabead") {
+        "dabead"
+    } else {
+        "maglisto"
+    }
+}
+
+/// Exact 1000 uL (columns, tips) and 200 uL (tips) consumption matching MagListo v27 & DaBead v1.
+pub fn estimate_tip_usage(kit: &str, sample_count: i32, elution_ul: i32) -> (i32, i32, i32) {
+    let n = sample_count.clamp(1, 32);
+    let full_cols = n / 8;
+    let rem = n % 8;
+    let step1_cols = (n + 7) / 8;
+    let is_dabead = kit.eq_ignore_ascii_case("dabead");
+
+    // 1000 uL columns reserved on D2 (conservative exact upper bound matching protocol column allocator)
+    let all_cols = if full_cols > 0 {
+        let base_steps = if is_dabead { 3 } else { 4 }; // P2, PC/N3, Clear, PB, (+WE for MagListo)
+        base_steps + 2 * full_cols
+    } else {
+        0
+    };
+    let partial_cols = if rem > 0 {
+        let p_picks = if full_cols == 0 {
+            if is_dabead { 5 } else { 6 }
+        } else if is_dabead {
+            7
+        } else {
+            9
+        };
+        let picks_per_col = (8 / rem).max(1);
+        (p_picks + picks_per_col - 1) / picks_per_col
+    } else {
+        0
+    };
+    // p1 EtOH tip uses leftover from step1_cols if rem > 0, else 1 extra col
+    let etoh_col = if rem == 0 { 1 } else { 0 };
+    let needed_1000_cols = (step1_cols + all_cols + partial_cols + etoh_col).max(1);
+    let needed_1000_tips = needed_1000_cols * 8;
+
+    // 200 uL tips on permanent A2:
+    // 1 (NanoBeads/DaBead) + 1 (Elution multi-dispense) + n*(2 if 2-stage polish else 1)
+    let can_polish = is_dabead || n <= 24;
+    let two_stage = elution_ul <= 30 && can_polish;
+    let needed_200_tips = 2 + n * (if two_stage { 2 } else { 1 });
+
+    (needed_1000_cols, needed_1000_tips, needed_200_tips)
+}
+
+async fn load_tip_offsets(pool: &sqlx::PgPool) -> (i32, i32) {
+    let rows = sqlx::query_as::<_, TipInventoryRow>(
+        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, last_run_id, updated_at FROM tip_inventory",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+
+    let mut d2_cols = 0;
+    let mut a2_tips = 0;
+    for r in rows {
+        if r.rack_slot == "D2_1000" {
+            d2_cols = r.used_cols.clamp(0, 12);
+        } else if r.rack_slot == "A2_200" {
+            a2_tips = r.used_tips.clamp(0, 95);
+        }
+    }
+    (d2_cols, a2_tips)
+}
+
+async fn record_tip_consumption(
+    pool: &sqlx::PgPool,
+    run_id: i64,
+    kit: &str,
+    sample_count: i32,
+    elution_ul: i32,
+) {
+    let (need_cols, need_1000_tips, need_200_tips) = estimate_tip_usage(kit, sample_count, elution_ul);
+    let (cur_d2_cols, cur_a2_tips) = load_tip_offsets(pool).await;
+
+    // If D2 overflows 12 columns during the run, the protocol swaps in the B4 spare rack:
+    let (next_d2_cols, next_d2_tips) = if cur_d2_cols + need_cols > 12 {
+        let rem_from_b4 = (cur_d2_cols + need_cols - 12).min(12);
+        (rem_from_b4, (rem_from_b4 * 8).min(96))
+    } else {
+        let next_c = (cur_d2_cols + need_cols).min(12);
+        let next_t = ((cur_d2_cols * 8) + need_1000_tips).min(96);
+        (next_c, next_t)
+    };
+    let next_a2_tips = (cur_a2_tips + need_200_tips).min(96);
+
+    let _ = sqlx::query(
+        r#"
+        UPDATE tip_inventory
+        SET used_cols = $1, used_tips = $2, last_run_id = $3, updated_at = NOW()
+        WHERE rack_slot = 'D2_1000'
+        "#,
+    )
+    .bind(next_d2_cols)
+    .bind(next_d2_tips)
+    .bind(run_id)
+    .execute(pool)
+    .await;
+
+    let _ = sqlx::query(
+        r#"
+        UPDATE tip_inventory
+        SET used_tips = $1, last_run_id = $2, updated_at = NOW()
+        WHERE rack_slot = 'A2_200'
+        "#,
+    )
+    .bind(next_a2_tips)
+    .bind(run_id)
+    .execute(pool)
+    .await;
+}
+
+async fn get_tip_status(
+    State(state): State<AppState>,
+    Query(q): Query<TipStatusQuery>,
+) -> Result<Json<TipStatusResponse>, (StatusCode, Json<Value>)> {
+    let kit = q.kit.unwrap_or_else(|| "maglisto".to_string());
+    let sample_count = q.sample_count.unwrap_or(4).clamp(1, 32);
+    let elution_ul = q.elution_volume_ul.unwrap_or(30).clamp(15, 100);
+    let (need_cols, need_1000_tips, need_200_tips) = estimate_tip_usage(&kit, sample_count, elution_ul);
+
+    let rows = sqlx::query_as::<_, TipInventoryRow>(
+        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, last_run_id, updated_at FROM tip_inventory",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let now = Utc::now();
+    let d2_row = rows.iter().find(|r| r.rack_slot == "D2_1000");
+    let a2_row = rows.iter().find(|r| r.rack_slot == "A2_200");
+
+    let d2_used_cols = d2_row.map(|r| r.used_cols.clamp(0, 12)).unwrap_or(0);
+    let d2_used_tips = d2_row.map(|r| r.used_tips.clamp(0, 96)).unwrap_or(0);
+    let d2_rem_cols = (12 - d2_used_cols).max(0);
+    let d2_rem_tips = (96 - d2_used_tips).max(0);
+    let b4_spare_required = d2_rem_cols < need_cols;
+
+    let a2_used_tips = a2_row.map(|r| r.used_tips.clamp(0, 96)).unwrap_or(0);
+    let a2_rem_tips = (96 - a2_used_tips).max(0);
+    let a2_needs_refill = a2_rem_tips < need_200_tips;
+
+    let recommendation_ko = if a2_needs_refill && b4_spare_required {
+        format!(
+            "D2 1000 µL({}열 남음 < 필요 {}열) → B4 여분 1000 µL 팁랙 필수 배치(자동 스왑) & A2 200 µL({}개 남음 < 필요 {}개) → 새 200 µL 팁랙 교체 후 리셋하세요.",
+            d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
+        )
+    } else if b4_spare_required {
+        format!(
+            "D2 1000 µL 남은 팁({}열)이 이번 실행({}열 필요)보다 부족합니다 → B4에 새 1000 µL 여분 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
+            d2_rem_cols, need_cols
+        )
+    } else if a2_needs_refill {
+        format!(
+            "A2 200 µL 남은 팁({}개)이 이번 실행({}개 필요)보다 부족합니다 → A2에 새 200 µL 팁랙을 올리고 [A2 리셋]을 눌러주세요.",
+            a2_rem_tips, need_200_tips
+        )
+    } else {
+        format!(
+            "현재 장착된 팁랙만으로 충분합니다 (D2 {}열 남음 / {}열 필요 · A2 {}개 남음 / {}개 필요). 빈 칸은 자동으로 건너뜁니다.",
+            d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
+        )
+    };
+
+    Ok(Json(TipStatusResponse {
+        kit,
+        sample_count,
+        elution_volume_ul: elution_ul,
+        d2_1000: TipRackSummary {
+            rack_slot: "D2_1000".to_string(),
+            tip_type: "1000ul".to_string(),
+            capacity: 96,
+            used_tips: d2_used_tips,
+            remaining_tips: d2_rem_tips,
+            used_cols: d2_used_cols,
+            remaining_cols: d2_rem_cols,
+            needed_tips: need_1000_tips,
+            needed_cols: need_cols,
+            needs_spare_or_refill: b4_spare_required,
+            updated_at: d2_row.map(|r| r.updated_at).unwrap_or(now),
+        },
+        a2_200: TipRackSummary {
+            rack_slot: "A2_200".to_string(),
+            tip_type: "200ul".to_string(),
+            capacity: 96,
+            used_tips: a2_used_tips,
+            remaining_tips: a2_rem_tips,
+            used_cols: a2_used_tips / 8,
+            remaining_cols: a2_rem_tips / 8,
+            needed_tips: need_200_tips,
+            needed_cols: (need_200_tips + 7) / 8,
+            needs_spare_or_refill: a2_needs_refill,
+            updated_at: a2_row.map(|r| r.updated_at).unwrap_or(now),
+        },
+        b4_spare_required,
+        recommendation_ko,
+    }))
+}
+
+async fn reset_tip_inventory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<TipResetInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    let slot = input.rack_slot.trim().to_uppercase();
+    match slot.as_str() {
+        "D2_1000" | "A2_200" => {
+            sqlx::query(
+                "UPDATE tip_inventory SET used_tips = 0, used_cols = 0, updated_at = NOW() WHERE rack_slot = $1",
+            )
+            .bind(&slot)
+            .execute(&state.pool)
+            .await
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        }
+        "ALL" => {
+            sqlx::query("UPDATE tip_inventory SET used_tips = 0, used_cols = 0, updated_at = NOW()")
+                .execute(&state.pool)
+                .await
+                .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        }
+        _ => {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "rack_slot은 D2_1000, A2_200, ALL 중 하나여야 합니다.",
+            ));
+        }
+    }
+    Ok(Json(json!({ "ok": true, "reset": slot })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_estimate_tip_usage_maglisto_and_dabead() {
+        // n=4, elu=30 (2-stage polish): 2 + 4*2 = 10x 200uL tips; D2 cols <= 5
+        let (c4, _, t200_4) = estimate_tip_usage("maglisto", 4, 30);
+        assert!(c4 >= 3 && c4 <= 6, "n=4 cols={}", c4);
+        assert_eq!(t200_4, 10);
+
+        // n=4 DaBead, elu=30: 2 + 4*2 = 10x 200uL tips
+        let (dc4, _, dt200_4) = estimate_tip_usage("dabead", 4, 30);
+        assert!(dc4 >= 3 && dc4 <= 6, "dabead n=4 cols={}", dc4);
+        assert_eq!(dt200_4, 10);
+
+        // n=32 MagListo, elu=30 (no in-plate polish): 2 + 32*1 = 34x 200uL tips
+        let (c32, _, t200_32) = estimate_tip_usage("maglisto", 32, 30);
+        assert!(c32 > 12, "n=32 needs B4 spare rack: cols={}", c32);
+        assert_eq!(t200_32, 34);
+    }
 
     #[test]
     fn test_constant_time_eq() {

@@ -1629,6 +1629,7 @@ export const App: React.FC = () => {
                     kitKey={appliedBatchGuide.kitKey}
                     sampleCount={appliedBatchGuide.sampleCount}
                     elutionVolumeUl={appliedBatchGuide.elutionUl}
+                    adminPin={adminPin}
                   />
                 )}
               </div>
@@ -1931,6 +1932,7 @@ export const App: React.FC = () => {
                 kitKey={appliedQrGuide.kitKey}
                 sampleCount={appliedQrGuide.sampleCount}
                 elutionVolumeUl={appliedQrGuide.elutionUl}
+                adminPin={adminPin}
               />
             )}
           </div>
@@ -2133,6 +2135,7 @@ export const App: React.FC = () => {
               kitKey={appliedGuide.kitKey}
               sampleCount={appliedGuide.sampleCount}
               elutionVolumeUl={appliedGuide.elutionUl}
+              adminPin={adminPin}
             />
           </div>
         </div>

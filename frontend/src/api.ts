@@ -167,4 +167,15 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) },
       adminPin,
     ),
+  getTipStatus: (kit: string, sampleCount: number, elutionVolumeUl: number) =>
+    apiFetch<import('./types').TipStatusResponse>(
+      `/api/tips/status?kit=${encodeURIComponent(kit)}&sample_count=${sampleCount}&elution_volume_ul=${elutionVolumeUl}`,
+    ),
+  resetTipInventory: (rackSlot: 'D2_1000' | 'A2_200' | 'ALL', adminPin: string) =>
+    apiFetch<{ ok: boolean; reset: string }>(
+      '/api/tips/reset',
+      { method: 'POST', body: JSON.stringify({ rack_slot: rackSlot }) },
+      adminPin,
+    ),
 };
+
