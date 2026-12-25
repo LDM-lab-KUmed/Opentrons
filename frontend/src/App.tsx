@@ -244,6 +244,29 @@ export const App: React.FC = () => {
   }>({ kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
   const [showBatchDeckGuide, setShowBatchDeckGuide] = useState<boolean>(true);
   const [showQuickDeckGuide, setShowQuickDeckGuide] = useState<boolean>(true);
+  const [deckFlash, setDeckFlash] = useState<'batch' | 'quick' | 'guide' | null>(null);
+  const batchDeckRef = useRef<HTMLDivElement | null>(null);
+  const quickDeckRef = useRef<HTMLDivElement | null>(null);
+  const guideDeckRef = useRef<HTMLDivElement | null>(null);
+
+  const triggerDeckScrollAndFlash = useCallback(
+    (target: 'batch' | 'quick' | 'guide') => {
+      setDeckFlash(target);
+      window.setTimeout(() => {
+        const el =
+          target === 'batch'
+            ? batchDeckRef.current
+            : target === 'quick'
+              ? quickDeckRef.current
+              : guideDeckRef.current;
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+      window.setTimeout(() => {
+        setDeckFlash((prev) => (prev === target ? null : prev));
+      }, 1600);
+    },
+    [],
+  );
 
   // Live protocols/*.py file linkage & code viewer
   const [protocolFiles, setProtocolFiles] = useState<
@@ -312,7 +335,15 @@ export const App: React.FC = () => {
       if (syncSampleCount) {
         const assigned = d.wells.filter((w) => w.slot_type === 'sample').length;
         const fallbackCount = assigned > 0 ? assigned : Math.max(1, d.batch.total_samples);
-        setRunSampleCount(Math.min(32, Math.max(1, fallbackCount)));
+        const clamped = Math.min(32, Math.max(1, fallbackCount));
+        const defaultElu = d.batch.mode === 'MORNING_OV' ? 30 : 15;
+        setRunSampleCount(clamped);
+        setRunElutionUl(defaultElu);
+        setAppliedBatchGuide((prev) => ({
+          ...prev,
+          sampleCount: clamped,
+          elutionUl: defaultElu,
+        }));
       }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : '배치 정보를 불러오지 못했습니다.');
@@ -1415,42 +1446,18 @@ export const App: React.FC = () => {
                 )}
               </div>
 
+              {/* STEP 3: Kit, Sample Count & Elution Config -> Apply to update Deck below */}
               <div className="card">
                 <div className="card-header">
-                  <h2>실행 전 덱 배치도 & 시약량 확인</h2>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => setShowBatchDeckGuide((v) => !v)}
-                  >
-                    {showBatchDeckGuide ? '배치도 접기' : '배치도 · 프로토콜 펼치기'}
-                  </button>
-                </div>
-                {showBatchDeckGuide && (
-                  <DeckSetupGuide
-                    kitKey={appliedBatchGuide.kitKey}
-                    sampleCount={appliedBatchGuide.sampleCount}
-                    elutionVolumeUl={appliedBatchGuide.elutionUl}
-                  />
-                )}
-              </div>
-
-              <div className="card">
-                <div className="card-header">
-                  <h2>STEP 3. 미니프렙 키트 선택 & 오픈트론 시작</h2>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => toggleAll(allChecked, setChecklist)}
-                  >
-                    {allChecked ? '체크 모두 해제' : '준비 항목 전체 확인 ✓'}
-                  </button>
+                  <h2>STEP 3. 미니프렙 키트 · 샘플 수 · 용출량 설정</h2>
+                  <span style={{ fontSize: 12.5, color: '#64748b' }}>
+                    샘플 수와 용출량을 고른 뒤 <strong>[반영하기]</strong>를 누르면 아래 덱 배치도·시약량이 바로 업데이트됩니다
+                  </span>
                 </div>
 
-                <div className="grid-2">
-                  <div>
-                    <div className="run-config-box">
-                      <div className="run-config-title">키트 · 샘플 수 · 용출량 설정</div>
+                <div className="run-config-box" style={{ marginBottom: 0 }}>
+                  <div className="grid-2" style={{ gap: 16 }}>
+                    <div>
                       <div className="form-row">
                         <label>사용할 미니프렙 키트</label>
                         <select
@@ -1468,7 +1475,35 @@ export const App: React.FC = () => {
                         </select>
                       </div>
 
-                      <div className="form-row">
+                      <div className="form-row" style={{ marginBottom: 0 }}>
+                        <label>용출 버퍼 양 (DW / EA · µL)</label>
+                        <div className="quick-counts" style={{ marginBottom: 0 }}>
+                          {[15, 30, 50, 100].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              className={`chip-btn ${runElutionUl === v ? 'active' : ''}`}
+                              onClick={() => setRunElutionUl(v)}
+                            >
+                              {v} µL
+                            </button>
+                          ))}
+                          <input
+                            type="number"
+                            min={15}
+                            max={100}
+                            value={runElutionUl}
+                            onChange={(e) =>
+                              setRunElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
+                            }
+                            style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="form-row" style={{ marginBottom: 0 }}>
                         <label>실행 샘플 수 · 1~32개 전체 선택 (배정됨: {detail.batch.total_samples}개)</label>
                         {detail.batch.total_samples > 32 && (
                           <div className="banner warn" style={{ marginBottom: 8, fontSize: 12.5 }}>
@@ -1519,82 +1554,99 @@ export const App: React.FC = () => {
                           </span>
                         </div>
                       </div>
-
-                      <div className="form-row" style={{ marginBottom: 0 }}>
-                        <label>용출 버퍼 양 (DW / EA · µL)</label>
-                        <div className="quick-counts" style={{ marginBottom: 0 }}>
-                          {[15, 30, 50, 100].map((v) => (
-                            <button
-                              key={v}
-                              type="button"
-                              className={`chip-btn ${runElutionUl === v ? 'active' : ''}`}
-                              onClick={() => setRunElutionUl(v)}
-                            >
-                              {v} µL
-                            </button>
-                          ))}
-                          <input
-                            type="number"
-                            min={15}
-                            max={100}
-                            value={runElutionUl}
-                            onChange={(e) =>
-                              setRunElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
-                            }
-                            style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
-                          />
-                        </div>
-                      </div>
-
-                      {(() => {
-                        const draftKit = resolveGuideKitKey(
-                          'miniprep',
-                          miniprepProtocols.find((p) => p.id === batchProtocolId)?.file_path,
-                          miniprepProtocols.find((p) => p.id === batchProtocolId)?.name,
-                        );
-                        const draftElu =
-                          runElutionUl > 0
-                            ? runElutionUl
-                            : detail.batch.mode === 'MORNING_OV'
-                              ? 30
-                              : 15;
-                        const isDirty =
-                          appliedBatchGuide.kitKey !== draftKit ||
-                          appliedBatchGuide.sampleCount !== runSampleCount ||
-                          appliedBatchGuide.elutionUl !== draftElu;
-                        return (
-                          <div className="btn-row" style={{ marginTop: 12 }}>
-                            <button
-                              type="button"
-                              className={`btn ${isDirty ? 'primary' : ''}`}
-                              onClick={() => {
-                                setAppliedBatchGuide({
-                                  kitKey: draftKit,
-                                  sampleCount: runSampleCount,
-                                  elutionUl: draftElu,
-                                });
-                                setShowBatchDeckGuide(true);
-                              }}
-                            >
-                              {isDirty
-                                ? `덱 구성 · 시약량 업데이트 (${runSampleCount}개 · ${draftElu} µL)`
-                                : `덱 구성 반영됨 (${appliedBatchGuide.sampleCount}개 · ${appliedBatchGuide.elutionUl} µL)`}
-                            </button>
-                          </div>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="form-row">
-                      <label>실행 담당자 이름 *</label>
-                      <input
-                        value={operatorName}
-                        onChange={(e) => setOperatorName(e.target.value)}
-                        placeholder="담당자 성함"
-                      />
                     </div>
                   </div>
 
+                  {(() => {
+                    const draftKit = resolveGuideKitKey(
+                      'miniprep',
+                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.file_path,
+                      miniprepProtocols.find((p) => p.id === batchProtocolId)?.name,
+                    );
+                    const draftElu =
+                      runElutionUl > 0
+                        ? runElutionUl
+                        : detail.batch.mode === 'MORNING_OV'
+                          ? 30
+                          : 15;
+                    const isDirty =
+                      appliedBatchGuide.kitKey !== draftKit ||
+                      appliedBatchGuide.sampleCount !== runSampleCount ||
+                      appliedBatchGuide.elutionUl !== draftElu;
+                    return (
+                      <div className="apply-bar">
+                        <button
+                          type="button"
+                          className={`btn ${isDirty ? 'btn-primary' : 'btn-success'}`}
+                          style={{ padding: '10px 18px', fontSize: 14 }}
+                          onClick={() => {
+                            setAppliedBatchGuide({
+                              kitKey: draftKit,
+                              sampleCount: runSampleCount,
+                              elutionUl: draftElu,
+                            });
+                            setShowBatchDeckGuide(true);
+                            triggerDeckScrollAndFlash('batch');
+                          }}
+                        >
+                          {isDirty
+                            ? `반영하기 → 아래 덱 배치도 업데이트 (${runSampleCount}개 · ${draftElu} µL)`
+                            : `반영됨 ✓ (${appliedBatchGuide.sampleCount}개 · ${appliedBatchGuide.elutionUl} µL) · 덱 배치도 보기 ↓`}
+                        </button>
+                        {isDirty && (
+                          <span className="apply-hint">
+                            설정이 변경되었습니다. [반영하기]를 눌러 아래 덱 배치도와 시약량을 업데이트하세요.
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {/* STEP 4: Deck Setup Guide (immediately below settings, auto-scrolled on Apply) */}
+              <div
+                ref={batchDeckRef}
+                className={`card ${deckFlash === 'batch' ? 'deck-card-flash' : ''}`}
+              >
+                <div className="card-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <h2>STEP 4. 실행 전 덱 배치도 & 시약량 확인</h2>
+                    <span className="applied-pill">
+                      반영 기준: {appliedBatchGuide.sampleCount}개 · 용출 {appliedBatchGuide.elutionUl} µL
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setShowBatchDeckGuide((v) => !v)}
+                  >
+                    {showBatchDeckGuide ? '배치도 접기' : '배치도 · 프로토콜 펼치기'}
+                  </button>
+                </div>
+                {showBatchDeckGuide && (
+                  <DeckSetupGuide
+                    kitKey={appliedBatchGuide.kitKey}
+                    sampleCount={appliedBatchGuide.sampleCount}
+                    elutionVolumeUl={appliedBatchGuide.elutionUl}
+                  />
+                )}
+              </div>
+
+              {/* STEP 5: Pre-Run Checklist & Launch */}
+              <div className="card">
+                <div className="card-header">
+                  <h2>STEP 5. 준비 확인 체크리스트 & 오픈트론 시작</h2>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => toggleAll(allChecked, setChecklist)}
+                  >
+                    {allChecked ? '체크 모두 해제' : '준비 항목 전체 확인 ✓'}
+                  </button>
+                </div>
+
+                <div className="grid-2">
                   <div>
                     <div className="checklist" style={{ marginTop: 0 }}>
                       {CHECKLIST_ITEMS.map((item) => {
@@ -1618,6 +1670,17 @@ export const App: React.FC = () => {
                           </label>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="form-row">
+                      <label>실행 담당자 이름 *</label>
+                      <input
+                        value={operatorName}
+                        onChange={(e) => setOperatorName(e.target.value)}
+                        placeholder="담당자 성함"
+                      />
                     </div>
 
                     {renderRobotTargetBanner()}
@@ -1665,11 +1728,12 @@ export const App: React.FC = () => {
         <>
           {renderPinBar()}
 
+          {/* STEP 1: Assay, Kit, Sample Count & Elution Config -> Apply to update Deck below */}
           <div className="card">
             <div className="card-header">
-              <h2>1. 어떤 실험을 바로 돌릴까요?</h2>
+              <h2>STEP 1. 실험 · 키트 · 샘플 수 설정</h2>
               <span style={{ fontSize: 12.5, color: '#64748b' }}>
-                오전/오후 예약 없이 원하는 실험과 샘플 수를 바로 선택해 실행합니다
+                실험과 샘플 수를 고른 뒤 <strong>[반영하기]</strong>를 누르면 아래 덱 배치도·시약량이 바로 업데이트됩니다
               </span>
             </div>
 
@@ -1697,20 +1761,20 @@ export const App: React.FC = () => {
               })}
             </div>
 
-            <div className="run-config-title" style={{ marginTop: 12 }}>
-              2. 키트 / 프로토콜 선택
+            <div className="run-config-title" style={{ marginTop: 14 }}>
+              키트 / 프로토콜 선택
             </div>
             {qrMatchingProtocols.length === 0 ? (
-              <div className="banner warn" style={{ marginBottom: 0 }}>
+              <div className="banner warn" style={{ marginBottom: 12 }}>
                 <span>
                   <strong>{assayLabelKo(qrAssay)}</strong> 프로토콜(.py)이 아직 등록되지 않았습니다.
                   {isMockEnv
                     ? ' (현재 가상 로봇 테스트 모드에서는 테스트 실행이 가능합니다)'
-                    : ' 탭 3에서 .py 파일을 등록해 주세요.'}
+                    : ' 탭 4에서 .py 파일을 등록해 주세요.'}
                 </span>
               </div>
             ) : (
-              <div className="kit-list">
+              <div className="kit-list" style={{ marginBottom: 14 }}>
                 {qrMatchingProtocols.map((p) => (
                   <button
                     key={p.id}
@@ -1726,11 +1790,134 @@ export const App: React.FC = () => {
                 ))}
               </div>
             )}
+
+            <div className="run-config-box" style={{ marginBottom: 0 }}>
+              <div className="grid-2" style={{ gap: 16 }}>
+                <div className="form-row" style={{ marginBottom: 0 }}>
+                  <label>샘플 개수 (1~32개 전체 선택 · 8개=1열 기준)</label>
+                  <div className="sample-count-grid">
+                    {ALL_SAMPLE_COUNTS.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={`chip-btn ${qrSampleCount === n ? 'active' : ''}`}
+                        onClick={() => setQrSampleCount(n)}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="counter-group">
+                    <button
+                      type="button"
+                      className="counter-btn"
+                      onClick={() => setQrSampleCount((c) => Math.max(1, c - 1))}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={32}
+                      value={qrSampleCount}
+                      onChange={(e) =>
+                        setQrSampleCount(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
+                      }
+                      style={{ width: 84, textAlign: 'center', fontWeight: 800 }}
+                    />
+                    <button
+                      type="button"
+                      className="counter-btn"
+                      onClick={() => setQrSampleCount((c) => Math.min(32, c + 1))}
+                    >
+                      +
+                    </button>
+                    <span style={{ fontSize: 12.5, color: '#0369a1', fontWeight: 700 }}>
+                      {describePipettePlan(qrSampleCount)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="form-row" style={{ marginBottom: 0 }}>
+                  <label>용출 버퍼 양 (DW / EA · µL)</label>
+                  <div className="quick-counts" style={{ marginBottom: 10 }}>
+                    {[15, 30, 50, 100].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={`chip-btn ${qrElutionUl === v ? 'active' : ''}`}
+                        onClick={() => setQrElutionUl(v)}
+                      >
+                        {v} µL
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      min={15}
+                      max={100}
+                      value={qrElutionUl}
+                      onChange={(e) =>
+                        setQrElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
+                      }
+                      style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
+                    />
+                  </div>
+
+                  {(() => {
+                    const draftKit = resolveGuideKitKey(
+                      qrAssay,
+                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.file_path,
+                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.name,
+                    );
+                    const isDirty =
+                      appliedQrGuide.kitKey !== draftKit ||
+                      appliedQrGuide.sampleCount !== qrSampleCount ||
+                      appliedQrGuide.elutionUl !== qrElutionUl;
+                    return (
+                      <div className="apply-bar" style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className={`btn ${isDirty ? 'btn-primary' : 'btn-success'}`}
+                          style={{ padding: '10px 18px', fontSize: 14 }}
+                          onClick={() => {
+                            setAppliedQrGuide({
+                              kitKey: draftKit,
+                              sampleCount: qrSampleCount,
+                              elutionUl: qrElutionUl,
+                            });
+                            setShowQuickDeckGuide(true);
+                            triggerDeckScrollAndFlash('quick');
+                          }}
+                        >
+                          {isDirty
+                            ? `반영하기 → 아래 덱 배치도 업데이트 (${qrSampleCount}개 · ${qrElutionUl} µL)`
+                            : `반영됨 ✓ (${appliedQrGuide.sampleCount}개 · ${appliedQrGuide.elutionUl} µL) · 덱 배치도 보기 ↓`}
+                        </button>
+                        {isDirty && (
+                          <span className="apply-hint">
+                            설정이 변경되었습니다. [반영하기]를 눌러 아래 덱 배치도와 시약량을 업데이트하세요.
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div className="card">
+          {/* STEP 2: Deck Setup Guide (immediately below settings, auto-scrolled on Apply) */}
+          <div
+            ref={quickDeckRef}
+            className={`card ${deckFlash === 'quick' ? 'deck-card-flash' : ''}`}
+          >
             <div className="card-header">
-              <h2>실행 전 덱 배치도 · 시약량 · 프로토콜 확인</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <h2>STEP 2. 실행 전 덱 배치도 · 시약량 · 프로토콜 확인</h2>
+                <span className="applied-pill">
+                  반영 기준: {appliedQrGuide.sampleCount}개 · 용출 {appliedQrGuide.elutionUl} µL
+                </span>
+              </div>
               <button
                 type="button"
                 className="btn"
@@ -1748,9 +1935,10 @@ export const App: React.FC = () => {
             )}
           </div>
 
+          {/* STEP 3: Pre-Run Checklist & Launch */}
           <div className="card">
             <div className="card-header">
-              <h2>3. 샘플 수 설정 & 준비 확인 후 바로 실행</h2>
+              <h2>STEP 3. 준비 확인 체크리스트 & 바로 실행</h2>
               <button
                 type="button"
                 className="btn"
@@ -1761,133 +1949,6 @@ export const App: React.FC = () => {
             </div>
 
             <div className="grid-2">
-              <div>
-                <div className="run-config-box">
-                  <div className="form-row">
-                    <label>샘플 개수 (1~32개 전체 선택 · 8개=1열 기준)</label>
-                    <div className="sample-count-grid">
-                      {ALL_SAMPLE_COUNTS.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          className={`chip-btn ${qrSampleCount === n ? 'active' : ''}`}
-                          onClick={() => setQrSampleCount(n)}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="counter-group">
-                      <button
-                        type="button"
-                        className="counter-btn"
-                        onClick={() => setQrSampleCount((c) => Math.max(1, c - 1))}
-                      >
-                        −
-                      </button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={32}
-                        value={qrSampleCount}
-                        onChange={(e) =>
-                          setQrSampleCount(Math.max(1, Math.min(32, Number(e.target.value) || 1)))
-                        }
-                        style={{ width: 84, textAlign: 'center', fontWeight: 800 }}
-                      />
-                      <button
-                        type="button"
-                        className="counter-btn"
-                        onClick={() => setQrSampleCount((c) => Math.min(32, c + 1))}
-                      >
-                        +
-                      </button>
-                      <span style={{ fontSize: 12.5, color: '#0369a1', fontWeight: 700 }}>
-                        {describePipettePlan(qrSampleCount)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="form-row" style={{ marginBottom: 0 }}>
-                    <label>용출 버퍼 양 (DW / EA · µL)</label>
-                    <div className="quick-counts" style={{ marginBottom: 0 }}>
-                      {[15, 30, 50, 100].map((v) => (
-                        <button
-                          key={v}
-                          type="button"
-                          className={`chip-btn ${qrElutionUl === v ? 'active' : ''}`}
-                          onClick={() => setQrElutionUl(v)}
-                        >
-                          {v} µL
-                        </button>
-                      ))}
-                      <input
-                        type="number"
-                        min={15}
-                        max={100}
-                        value={qrElutionUl}
-                        onChange={(e) =>
-                          setQrElutionUl(Math.max(15, Math.min(100, Number(e.target.value) || 30)))
-                        }
-                        style={{ width: 76, textAlign: 'center', fontWeight: 700 }}
-                      />
-                    </div>
-                  </div>
-
-                  {(() => {
-                    const draftKit = resolveGuideKitKey(
-                      qrAssay,
-                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.file_path,
-                      qrMatchingProtocols.find((p) => p.id === qrProtocolId)?.name,
-                    );
-                    const isDirty =
-                      appliedQrGuide.kitKey !== draftKit ||
-                      appliedQrGuide.sampleCount !== qrSampleCount ||
-                      appliedQrGuide.elutionUl !== qrElutionUl;
-                    return (
-                      <div className="btn-row" style={{ marginTop: 12 }}>
-                        <button
-                          type="button"
-                          className={`btn ${isDirty ? 'primary' : ''}`}
-                          onClick={() => {
-                            setAppliedQrGuide({
-                              kitKey: draftKit,
-                              sampleCount: qrSampleCount,
-                              elutionUl: qrElutionUl,
-                            });
-                            setShowQuickDeckGuide(true);
-                          }}
-                        >
-                          {isDirty
-                            ? `덱 구성 · 시약량 업데이트 (${qrSampleCount}개 · ${qrElutionUl} µL)`
-                            : `덱 구성 반영됨 (${appliedQrGuide.sampleCount}개 · ${appliedQrGuide.elutionUl} µL)`}
-                        </button>
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                <div className="form-row">
-                  <label>실행 담당자 이름 *</label>
-                  <input
-                    value={operatorName}
-                    onChange={(e) => setOperatorName(e.target.value)}
-                    placeholder="담당자 성함"
-                  />
-                </div>
-
-                {isMockEnv && (
-                  <div className="form-row">
-                    <label>가상 로봇 테스트 시나리오</label>
-                    <select value={mockOutcome} onChange={(e) => setMockOutcome(e.target.value)}>
-                      <option value="succeed">정상 완료 테스트</option>
-                      <option value="fail">중간 에러 발생 테스트 (3003 · 팁 장착 실패)</option>
-                      <option value="awaiting_recovery">현장 확인 대기 테스트 (2017 · 시약 부족)</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-
               <div>
                 <div className="checklist" style={{ marginTop: 0 }}>
                   {CHECKLIST_ITEMS.map((item) => {
@@ -1909,6 +1970,28 @@ export const App: React.FC = () => {
                     );
                   })}
                 </div>
+              </div>
+
+              <div>
+                <div className="form-row">
+                  <label>실행 담당자 이름 *</label>
+                  <input
+                    value={operatorName}
+                    onChange={(e) => setOperatorName(e.target.value)}
+                    placeholder="담당자 성함"
+                  />
+                </div>
+
+                {isMockEnv && (
+                  <div className="form-row">
+                    <label>가상 로봇 테스트 시나리오</label>
+                    <select value={mockOutcome} onChange={(e) => setMockOutcome(e.target.value)}>
+                      <option value="succeed">정상 완료 테스트</option>
+                      <option value="fail">중간 에러 발생 테스트 (3003 · 팁 장착 실패)</option>
+                      <option value="awaiting_recovery">현장 확인 대기 테스트 (2017 · 시약 부족)</option>
+                    </select>
+                  </div>
+                )}
 
                 {renderRobotTargetBanner()}
 
@@ -2019,19 +2102,20 @@ export const App: React.FC = () => {
                     return (
                       <button
                         type="button"
-                        className={`btn ${isDirty ? 'primary' : ''}`}
-                        style={{ marginLeft: 8 }}
-                        onClick={() =>
+                        className={`btn ${isDirty ? 'btn-primary' : 'btn-success'}`}
+                        style={{ marginLeft: 8, padding: '8px 16px' }}
+                        onClick={() => {
                           setAppliedGuide({
                             kitKey: guideKit,
                             sampleCount: guideSamples,
                             elutionUl: guideElution,
-                          })
-                        }
+                          });
+                          triggerDeckScrollAndFlash('guide');
+                        }}
                       >
                         {isDirty
-                          ? `덱 구성 · 시약량 업데이트 (${guideSamples}개 · ${guideElution} µL)`
-                          : `반영됨 (${appliedGuide.sampleCount}개 · ${appliedGuide.elutionUl} µL)`}
+                          ? `반영하기 → 덱 배치도 업데이트 (${guideSamples}개 · ${guideElution} µL)`
+                          : `반영됨 ✓ (${appliedGuide.sampleCount}개 · ${appliedGuide.elutionUl} µL)`}
                       </button>
                     );
                   })()}
@@ -2040,11 +2124,17 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <DeckSetupGuide
-            kitKey={appliedGuide.kitKey}
-            sampleCount={appliedGuide.sampleCount}
-            elutionVolumeUl={appliedGuide.elutionUl}
-          />
+          <div
+            ref={guideDeckRef}
+            className={deckFlash === 'guide' ? 'deck-card-flash' : ''}
+            style={{ borderRadius: 12 }}
+          >
+            <DeckSetupGuide
+              kitKey={appliedGuide.kitKey}
+              sampleCount={appliedGuide.sampleCount}
+              elutionVolumeUl={appliedGuide.elutionUl}
+            />
+          </div>
         </div>
       )}
 

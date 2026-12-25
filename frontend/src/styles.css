@@ -1744,3 +1744,63 @@ tbody tr:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== APPLY BAR & DECK UPDATE HIGHLIGHT ==================== */
+.apply-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.apply-hint {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0369a1;
+}
+
+.applied-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+}
+
+.btn-success {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+  color: #065f46;
+}
+
+.btn-success:hover:not(:disabled) {
+  background: #d1fae5;
+  border-color: #34d399;
+}
+
+@keyframes deckCardFlash {
+  0% {
+    box-shadow: 0 0 0 0 rgba(14, 165, 233, 0.55);
+    border-color: #0ea5e9;
+  }
+  45% {
+    box-shadow: 0 0 0 6px rgba(14, 165, 233, 0.22);
+    border-color: #0284c7;
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(14, 165, 233, 0);
+  }
+}
+
+.deck-card-flash {
+  animation: deckCardFlash 1.4s ease-out;
+  scroll-margin-top: 16px;
+}
+
