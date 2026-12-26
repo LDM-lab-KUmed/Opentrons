@@ -21,8 +21,9 @@ use crate::models::{
     Batch, BatchDetailResponse, CreateSampleRequestInput, CreateSampleRequestResponse,
     DeleteSampleRequestQuery, MaintenanceModeInput, Protocol, QuickRunInput, RegisterProtocolInput,
     RobotLog, RunActionInput, RunRecord, SampleRequest, SseEvent, TipInventoryRow, TipRackSummary,
-    TipResetInput, TipStatusQuery, TipStatusResponse, TriggerRunInput, UpdateGapPolicyInput,
-    UpdateRequestStatusInput, UpdateSampleRequestInput, WellAssignmentWithRequester,
+    TipResetInput, TipSetInput, TipStatusQuery, TipStatusResponse, TriggerRunInput,
+    UpdateGapPolicyInput, UpdateRequestStatusInput, UpdateSampleRequestInput,
+    WellAssignmentWithRequester,
 };
 use crate::poller::{ensure_today_batches, record_system_error, sync_run_errors_from_robot, AppState};
 use crate::well_mapper::assign_wells;
@@ -35,6 +36,7 @@ pub fn build_router(state: AppState) -> Router {
         // Tip inventory tracking & auto-offset planning
         .route("/api/tips/status", get(get_tip_status))
         .route("/api/tips/reset", post(reset_tip_inventory))
+        .route("/api/tips/set", post(set_tip_inventory))
         // Batches & Reservation Tab
         .route("/api/batches/today", get(get_today_batches))
         .route("/api/batches", get(list_batches))
@@ -1999,7 +2001,12 @@ pub(crate) async fn record_tip_consumption(
         let next_t = ((cur_d2_cols * 8) + need_1000_tips).min(96);
         (next_c, next_t)
     };
-    let next_a2_tips = (cur_a2_tips + need_200_tips).min(96);
+    // If A2 overflows 96 tips during the run, the protocol swaps in the C4 spare 200 uL rack:
+    let next_a2_tips = if cur_a2_tips + need_200_tips > 96 {
+        (cur_a2_tips + need_200_tips - 96).min(96)
+    } else {
+        (cur_a2_tips + need_200_tips).min(96)
+    };
 
     let _ = sqlx::query(
         r#"
@@ -2055,26 +2062,26 @@ async fn get_tip_status(
 
     let a2_used_tips = a2_row.map(|r| r.used_tips.clamp(0, 96)).unwrap_or(0);
     let a2_rem_tips = (96 - a2_used_tips).max(0);
-    let a2_needs_refill = a2_rem_tips < need_200_tips;
+    let c4_spare_required = a2_rem_tips < need_200_tips;
 
-    let recommendation_ko = if a2_needs_refill && b4_spare_required {
+    let recommendation_ko = if c4_spare_required && b4_spare_required {
         format!(
-            "D2 1000 µL({}열 남음 < 필요 {}열) → B4 여분 1000 µL 팁랙 필수 배치(자동 스왑) & A2 200 µL({}개 남음 < 필요 {}개) → 새 200 µL 팁랙 교체 후 리셋하세요.",
+            "D2 1000 µL({}열 남음 < {}열) → B4 여분 1000 µL 필수 & A2 200 µL({}개 남음 < {}개) → C4 여분 200 µL 필수! (실행 중 자동 교체)",
             d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
         )
     } else if b4_spare_required {
         format!(
-            "D2 1000 µL 남은 팁({}열)이 이번 실행({}열 필요)보다 부족합니다 → B4에 새 1000 µL 여분 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
+            "D2 1000 µL({}열 남음 < {}열 필요) → B4에 여분 1000 µL 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
             d2_rem_cols, need_cols
         )
-    } else if a2_needs_refill {
+    } else if c4_spare_required {
         format!(
-            "A2 200 µL 남은 팁({}개)이 이번 실행({}개 필요)보다 부족합니다 → A2에 새 200 µL 팁랙을 올리고 [A2 리셋]을 눌러주세요.",
+            "A2 200 µL({}개 남음 < {}개 필요) → C4에 여분 200 µL 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
             a2_rem_tips, need_200_tips
         )
     } else {
         format!(
-            "현재 장착된 팁랙만으로 충분합니다 (D2 {}열 남음 / {}열 필요 · A2 {}개 남음 / {}개 필요). 빈 칸은 자동으로 건너뜁니다.",
+            "현재 활성 팁랙만으로 충분합니다 (D2 {}열 남음/{}열 필요 · A2 {}개 남음/{}개 필요). B4(1000 µL)·C4(200 µL)에 여분을 두면 소진 시 자동 교체됩니다.",
             d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
         )
     };
@@ -2106,12 +2113,44 @@ async fn get_tip_status(
             remaining_cols: a2_rem_tips / 8,
             needed_tips: need_200_tips,
             needed_cols: (need_200_tips + 7) / 8,
-            needs_spare_or_refill: a2_needs_refill,
+            needs_spare_or_refill: c4_spare_required,
             updated_at: a2_row.map(|r| r.updated_at).unwrap_or(now),
         },
         b4_spare_required,
+        c4_spare_required,
         recommendation_ko,
     }))
+}
+
+async fn set_tip_inventory(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<TipSetInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+    if let Some(cols) = input.d2_used_cols {
+        let clamped = cols.clamp(0, 12);
+        sqlx::query(
+            "UPDATE tip_inventory SET used_cols = $1, used_tips = $2, updated_at = NOW() WHERE rack_slot = 'D2_1000'",
+        )
+        .bind(clamped)
+        .bind(clamped * 8)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    if let Some(tips) = input.a2_used_tips {
+        let clamped = tips.clamp(0, 96);
+        sqlx::query(
+            "UPDATE tip_inventory SET used_tips = $1, used_cols = $2, updated_at = NOW() WHERE rack_slot = 'A2_200'",
+        )
+        .bind(clamped)
+        .bind(clamped / 8)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 async fn reset_tip_inventory(

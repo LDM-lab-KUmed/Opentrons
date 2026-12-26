@@ -349,7 +349,20 @@ export const DeckSetupGuide: React.FC<Props> = ({
       await api.resetTipInventory(slot, adminPin);
       loadTipStatus();
     } catch {
-      // PIN required or network issue; user can unlock PIN bar
+      // PIN required or network issue
+    } finally {
+      setTipResetBusy(false);
+    }
+  };
+
+  const handleSetTips = async (payload: { d2_used_cols?: number; a2_used_tips?: number }) => {
+    if (tipResetBusy || !adminPin) return;
+    setTipResetBusy(true);
+    try {
+      await api.setTipInventory(payload, adminPin);
+      loadTipStatus();
+    } catch {
+      // PIN required or network issue
     } finally {
       setTipResetBusy(false);
     }
@@ -415,13 +428,13 @@ export const DeckSetupGuide: React.FC<Props> = ({
     },
     {
       slot: 'A2',
-      title: '200 µL 정밀 팁랙 (고정)',
+      title: '200 µL 정밀 팁랙 #1 (활성)',
       sub: tipStatus
-        ? `잔여 ${tipStatus.a2_200.remaining_tips}/96개 (필요 ${tipStatus.a2_200.needed_tips}개 · 빈 칸 자동 건너뜀)`
-        : '뚜껑 제거 · 좌 1채널 전용 (그리퍼 이동 없음!)',
+        ? `잔여 ${tipStatus.a2_200.remaining_tips}/96개 (필요 ${tipStatus.a2_200.needed_tips}개 · 소진 시 C4 자동 교체)`
+        : '뚜껑 제거 · 좌 1채널 전용 (소진 시 C4에서 자동 스왑)',
       kind: 'tip200',
       icon: 'tip200',
-      badge: tipStatus?.a2_200.needs_spare_or_refill ? '교체 필요!' : '200µL 고정',
+      badge: tipStatus?.c4_spare_required ? 'C4 스왑 예정' : '200µL 활성',
     },
     {
       slot: 'A3',
@@ -434,26 +447,35 @@ export const DeckSetupGuide: React.FC<Props> = ({
       icon: 'etoh',
       badge: '50mL EtOH',
     },
-    { slot: 'A4', title: '반드시 비우기', sub: '1000 µL 팁 교체 시 그리퍼 임시 거치', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    { slot: 'A4', title: '반드시 비우기', sub: 'D2↔B4 · A2↔C4 팁랙 교체 시 임시 거치', kind: 'empty', icon: 'empty_guard', badge: '스왑 버퍼' },
     // Row B
     { slot: 'B1', title: '반드시 비우기', sub: 'C1 자석 블록 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     { slot: 'B2', title: '액체 폐액통 (195 mL)', sub: '빈 통 올리기 (Waste)', kind: 'waste', icon: 'waste', badge: '폐액' },
     { slot: 'B3', title: '반드시 비우기', sub: 'C3 12-Well 부분 노즐 충돌 방지', kind: 'empty', icon: 'empty_guard', badge: '비움' },
     {
       slot: 'B4',
-      title: tipStatus?.b4_spare_required ? '★ 여분 1000 µL 팁랙 필수!' : '예비 1000 µL 팁랙 #2',
+      title: tipStatus?.b4_spare_required ? '★ 여분 1000 µL 팁랙 필수!' : '여분 1000 µL 팁랙 #2',
       sub: tipStatus?.b4_spare_required
         ? `D2 잔여(${tipStatus.d2_1000.remaining_cols}열) 부족 → 실행 중 B4에서 자동 스왑!`
-        : '뚜껑 제거 · D2 소진 시 자동 교체',
+        : '뚜껑 제거 · D2 1000 µL 소진 시 자동 교체',
       kind: tipStatus?.b4_spare_required ? 'reagent' : 'staging',
       icon: 'tip1000',
-      badge: tipStatus?.b4_spare_required ? '자동 스왑 예정' : 'Staging',
+      badge: tipStatus?.b4_spare_required ? '자동 스왑 예정' : '1000µL 여분',
     },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
     { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`, kind: 'plate', icon: 'deepwell', badge: '작업용' },
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A1~A10 채우기 (A5 비움 · PM1/비드 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
-    { slot: 'C4', title: '비워두기 (PCR 불필요)', sub: 'C2 딥웰 빈 열에서 2차 자석 정제 완료', kind: 'empty', icon: 'empty_guard', badge: '비움' },
+    {
+      slot: 'C4',
+      title: tipStatus?.c4_spare_required ? '★ 여분 200 µL 팁랙 필수!' : '여분 200 µL 팁랙 #2',
+      sub: tipStatus?.c4_spare_required
+        ? `A2 잔여(${tipStatus.a2_200.remaining_tips}개) 부족 → 실행 중 C4에서 자동 스왑!`
+        : '뚜껑 제거 · A2 200 µL 소진 시 자동 교체',
+      kind: tipStatus?.c4_spare_required ? 'reagent' : 'tip200',
+      icon: 'tip200',
+      badge: tipStatus?.c4_spare_required ? '자동 스왑 예정' : '200µL 여분',
+    },
     // Row D
     { slot: 'D1', title: 'Heater-Shaker GEN1', sub: '96-Well 어댑터 장착 (1000 / 용출 1200 rpm · 위 비움)', kind: 'module', icon: 'hs', badge: '진탕·가열' },
     {
@@ -464,7 +486,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
         : '뚜껑 제거 · 1채널+8채널 공용',
       kind: 'tip1000',
       icon: 'tip1000',
-      badge: '1000µL',
+      badge: '1000µL 활성',
     },
     { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', icon: 'trash', badge: '폐기' },
     { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty', icon: 'unused' },
@@ -511,43 +533,144 @@ export const DeckSetupGuide: React.FC<Props> = ({
       </div>
 
       {isMiniprep && tipStatus && (
-        <div
-          className={`banner ${
-            tipStatus.b4_spare_required || tipStatus.a2_200.needs_spare_or_refill ? 'warn' : 'ok'
-          }`}
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 10,
-            flexWrap: 'wrap',
-            marginBottom: 12,
-          }}
-        >
-          <div style={{ fontSize: 12.8 }}>
-            <strong>이전 실행 기반 팁 잔량 자동 탐색:</strong> {tipStatus.recommendation_ko}
+        <div className="tip-inventory-box">
+          <div
+            className={`banner ${
+              tipStatus.b4_spare_required || tipStatus.c4_spare_required ? 'warn' : 'ok'
+            }`}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              marginBottom: 10,
+            }}
+          >
+            <div style={{ fontSize: 12.8 }}>
+              <strong>이전 실행 기반 팁 잔량 자동 탐색:</strong> {tipStatus.recommendation_ko}
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                disabled={tipResetBusy || !adminPin}
+                title={adminPin ? 'D2에 새 1000 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
+                onClick={() => handleResetTips('D2_1000')}
+              >
+                D2 새 팁랙 (12/12열)
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                disabled={tipResetBusy || !adminPin}
+                title={adminPin ? 'A2에 새 200 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
+                onClick={() => handleResetTips('A2_200')}
+              >
+                A2 새 팁랙 (96/96개)
+              </button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              disabled={tipResetBusy || !adminPin}
-              title={adminPin ? 'D2에 새 1000 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
-              onClick={() => handleResetTips('D2_1000')}
-            >
-              D2 새 팁랙 리셋 ({tipStatus.d2_1000.remaining_cols}/12열)
-            </button>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: '4px 10px', fontSize: 12 }}
-              disabled={tipResetBusy || !adminPin}
-              title={adminPin ? 'A2에 새 200 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
-              onClick={() => handleResetTips('A2_200')}
-            >
-              A2 새 팁랙 리셋 ({tipStatus.a2_200.remaining_tips}/96개)
-            </button>
+
+          <div className="tip-map-grid">
+            {/* D2 1000 uL 12-Column Visual Map */}
+            <div className="tip-map-card">
+              <div className="tip-map-header">
+                <strong>D2 1000 µL 팁랙 잔여 위치 (여분: B4)</strong>
+                <span>
+                  남음 <strong>{tipStatus.d2_1000.remaining_cols}/12열</strong> · 이번 필요{' '}
+                  <strong>{tipStatus.d2_1000.needed_cols}열</strong>
+                </span>
+              </div>
+              <div className="tip-cols-strip">
+                {Array.from({ length: 12 }, (_, c) => {
+                  const isUsed = c < tipStatus.d2_1000.used_cols;
+                  const isPlanned =
+                    !isUsed && c < tipStatus.d2_1000.used_cols + tipStatus.d2_1000.needed_cols;
+                  const cls = isUsed ? 'used' : isPlanned ? 'planned' : 'avail';
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`tip-col-cell ${cls}`}
+                      disabled={tipResetBusy || !adminPin}
+                      title={
+                        adminPin
+                          ? `클릭 시 1~${c + 1}열을 '사용됨'으로 보정 (현재 ${c + 1}열: ${isUsed ? '비어있음' : isPlanned ? '이번 실행 사용 예정' : '여유'})`
+                          : '상단 담당자 PIN 입력 후 클릭해 실제 팁랙과 동기화 가능'
+                      }
+                      onClick={() => handleSetTips({ d2_used_cols: isUsed ? c : c + 1 })}
+                    >
+                      <span>{c + 1}</span>
+                      <small>{isUsed ? '✕' : isPlanned ? '▶' : '●'}</small>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="tip-map-legend">
+                <span><i className="dot used" />비어있음</span>
+                <span><i className="dot planned" />이번 실행 사용</span>
+                <span><i className="dot avail" />남아있음</span>
+                <span style={{ marginLeft: 'auto', color: '#64748b' }}>
+                  {adminPin ? '열 클릭으로 실제 랙과 보정' : 'PIN 해제 시 수동 보정'}
+                </span>
+              </div>
+            </div>
+
+            {/* A2 200 uL 96-Well Visual Map */}
+            <div className="tip-map-card">
+              <div className="tip-map-header">
+                <strong>A2 200 µL 팁랙 잔여 위치 (여분: C4)</strong>
+                <span>
+                  남음 <strong>{tipStatus.a2_200.remaining_tips}/96개</strong> · 이번 필요{' '}
+                  <strong>{tipStatus.a2_200.needed_tips}개</strong>
+                </span>
+              </div>
+              <div className="tip-96-mini">
+                {Array.from({ length: 8 }, (_, r) =>
+                  Array.from({ length: 12 }, (_, c) => {
+                    const idx = c * 8 + r; // column-major order matching protocol p1_200_queue!
+                    const isUsed = idx < tipStatus.a2_200.used_tips;
+                    const isPlanned =
+                      !isUsed && idx < tipStatus.a2_200.used_tips + tipStatus.a2_200.needed_tips;
+                    const cls = isUsed ? 'used' : isPlanned ? 'planned' : 'avail-200';
+                    return (
+                      <span
+                        key={`${r}-${c}`}
+                        className={`tip-mini-dot ${cls}`}
+                        title={`${String.fromCharCode(65 + r)}${c + 1} (${isUsed ? '비어있음' : isPlanned ? '이번 실행 사용 예정' : '남아있음'})`}
+                      />
+                    );
+                  }),
+                )}
+              </div>
+              <div className="tip-map-legend">
+                <span><i className="dot used" />비어있음({tipStatus.a2_200.used_tips})</span>
+                <span><i className="dot planned" />이번 사용({tipStatus.a2_200.needed_tips})</span>
+                <span><i className="dot avail-200" />남음({tipStatus.a2_200.remaining_tips})</span>
+                {adminPin && (
+                  <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    비어있는 칸:
+                    <input
+                      type="number"
+                      min={0}
+                      max={96}
+                      value={tipStatus.a2_200.used_tips}
+                      disabled={tipResetBusy}
+                      onChange={(e) =>
+                        handleSetTips({ a2_used_tips: Math.max(0, Math.min(96, Number(e.target.value) || 0)) })
+                      }
+                      style={{ width: 52, padding: '2px 4px', fontSize: 11.5, textAlign: 'center' }}
+                    />
+                  </label>
+                )}
+              </div>
+            </div>
+          </div>
+          <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 6 }}>
+            ※ Opentrons Flex에는 팁랙 카메라 스캔 기능이 없어, 서버 DB가 완료된 실행 기록을 자동 추적합니다. 수동으로 팁을 빼거나 교체했다면 위 지도에서 클릭해 바로 동기화하세요.
           </div>
         </div>
       )}

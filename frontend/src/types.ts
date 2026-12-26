@@ -136,6 +136,7 @@ export interface TipStatusResponse {
   d2_1000: TipRackSummary;
   a2_200: TipRackSummary;
   b4_spare_required: boolean;
+  c4_spare_required: boolean;
   recommendation_ko: string;
 }
 

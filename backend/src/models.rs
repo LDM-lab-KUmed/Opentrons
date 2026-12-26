@@ -237,6 +237,7 @@ pub struct TipStatusResponse {
     pub d2_1000: TipRackSummary,
     pub a2_200: TipRackSummary,
     pub b4_spare_required: bool,
+    pub c4_spare_required: bool,
     pub recommendation_ko: String,
 }
 
@@ -253,5 +254,11 @@ pub struct TipStatusQuery {
 #[derive(Debug, Deserialize)]
 pub struct TipResetInput {
     pub rack_slot: String, // "D2_1000" | "A2_200" | "ALL"
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TipSetInput {
+    pub d2_used_cols: Option<i32>, // 0..=12
+    pub a2_used_tips: Option<i32>, // 0..=96
 }
 

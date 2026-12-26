@@ -5,15 +5,15 @@ Physical Lab Workflow & Collision-Free Flex Deck Layout (NO Temperature Module, 
       PM1 tubes (D6..B6, 6 samples/tube), NanoBeads (A6, +D5 if >24), and for n<=8 clean output tubes in Cols 4-5 (A4-D5).
 - A2: Permanent 200 uL Filter Tip Rack (lid OFF; Left 1ch p1 only — ZERO Gripper moves, ZERO alignment drift!)
 - A3: Dedicated 80% EtOH 50 mL Conical Tube Rack (opentrons_6_tuberack_falcon_50ml_conical — A1 45-50 mL, +A2 if >18, lids OPEN)
-- A4: EMPTY (Gripper swap buffer for D2 <-> B4 1000 uL tip rack replenishment)
+- A4: EMPTY (Gripper swap buffer for D2 <-> B4 1000 uL & A2 <-> C4 200 uL tip rack replenishment)
 - B1: EMPTY (north of C1 Magnetic Block clearance for PARTIAL_COLUMN overhang)
 - B2: Liquid Waste Reservoir (nest_1_reservoir_195ml, empty)
 - B3: EMPTY (north of C3 12-well reservoir clearance for PARTIAL_COLUMN overhang)
-- B4: Staging — 1000 uL Filter Tip Rack #2 (auto-swapped into D2 when needed, lid OFF)
+- B4: Staging — Spare 1000 uL Filter Tip Rack #2 (auto-swapped into D2 when needed, lid OFF)
 - C1: Magnetic Block GEN1 (96-well)
 - C2: Empty Working 96 Deep-Well Plate (Cols 1-3 crude, 4-6 inter, 7-9 clean, 10-12 2nd magnetic polish for n<=24; 4-col stride for 25-32)
 - C3: Opentrons Tough 22 mL 12-Well Reagent Reservoir (A1=P2, A2=PC, A3-A4=PB, A5=EMPTY, A6-A9=WE, A10=DW/EA; +3.0 mL dead vol)
-- C4: EMPTY (2nd magnetic polish runs in-plate on C2 Cols 10-12)
+- C4: Staging — Spare 200 uL Filter Tip Rack #2 (auto-swapped into A2 when A2 runs empty, lid OFF)
 - D1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter (1000 rpm splash-free shaking & 60C elution)
 - D2: Active 1000 uL Filter Tip Rack #1 (Left 1ch + Right 8ch ALL/PARTIAL_COLUMN, lid OFF)
 - D3: Trash Bin
@@ -311,12 +311,16 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     # A1: 24-well 1.7 mL Tube Rack with spun-down bacterial pellets (lids OPEN)
     tube_rack = protocol.load_labware(TUBE_RACK_24_LABWARE, "A1", label="1.7mL Pellet Tubes (1-24)")
 
-    # Tip racks: D2 (1000uL #1 Active), B4 (Staging 1000uL #2), A2 (200uL Precision PERMANENT — ZERO Gripper moves!)
-    # A4, B1, B3, C4 are EMPTY!
+    # Tip racks:
+    # - 1000uL: D2 (Active #1), B4 (Spare #2, auto-swapped via A4 buffer)
+    # - 200uL : A2 (Active #1, p1-only), C4 (Spare #2, auto-swapped via A4 buffer only when A2 runs empty!)
+    # - A4, B1, B3 are EMPTY!
     tiprack_1000_d2 = protocol.load_labware(TIPRACK_1000_LABWARE, "D2", label="1000uL Tips #1 (Active)")
-    tiprack_200 = protocol.load_labware(TIPRACK_200_LABWARE, "A2", label="200uL Precision Tips (Permanent A2)")
-    tiprack_1000_b4 = protocol.load_labware(TIPRACK_1000_LABWARE, "B4", label="Staging 1000uL Tips #2")
+    tiprack_200 = protocol.load_labware(TIPRACK_200_LABWARE, "A2", label="200uL Precision Tips #1 (Active A2)")
+    tiprack_1000_b4 = protocol.load_labware(TIPRACK_1000_LABWARE, "B4", label="Spare 1000uL Tips #2 (B4)")
+    tiprack_200_c4 = protocol.load_labware(TIPRACK_200_LABWARE, "C4", label="Spare 200uL Tips #2 (C4)")
     staging_1000_racks: list[tuple[protocol_api.Labware, str]] = [(tiprack_1000_b4, "B4")]
+    staging_200_racks: list[tuple[protocol_api.Labware, str]] = [(tiprack_200_c4, "C4")]
 
     # Working labware (A4, B1, B3, C4 EMPTY — B3 empty gives C3 PARTIAL_COLUMN full north clearance above tall A3 50mL rack!)
     waste = protocol.load_labware(SINGLE_RES_LABWARE, "B2", label="Liquid Waste (195 mL)")["A1"]
@@ -472,11 +476,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         tips_1000_used += 1
 
     def pick_200_1ch() -> None:
-        """Pick 1x 200 uL precision tip directly from permanent A2 rack (ZERO Gripper moves!)."""
-        nonlocal tips_200_used, p1_200_queue
+        """Pick 1x 200 uL precision tip from A2; if A2 is empty, auto-swap spare 200 uL rack from C4 via A4!"""
+        nonlocal tiprack_200, tips_200_used, p1_200_queue
         if not p1_200_queue:
-            protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at A2 with a FULL 200 uL rack, then Resume.")
-            tiprack_200.reset()
+            if staging_200_racks:
+                next_200, origin = staging_200_racks.pop(0)
+                protocol.move_labware(tiprack_200, "A4", use_gripper=True)
+                protocol.move_labware(next_200, "A2", use_gripper=True)
+                protocol.move_labware(tiprack_200, origin, use_gripper=True)
+                tiprack_200 = next_200
+            else:
+                protocol.pause("TIP REFILL: Replace EMPTY 200 uL tip rack at A2 with a FULL 200 uL rack, then Resume.")
+                tiprack_200.reset()
             p1_200_queue = [w for col in tiprack_200.columns() for w in col]
         p1.pick_up_tip(p1_200_queue.pop(0))
         tips_200_used += 1

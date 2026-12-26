@@ -177,5 +177,14 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ rack_slot: rackSlot }) },
       adminPin,
     ),
+  setTipInventory: (
+    payload: { d2_used_cols?: number; a2_used_tips?: number },
+    adminPin: string,
+  ) =>
+    apiFetch<{ ok: boolean }>(
+      '/api/tips/set',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
 };
 
