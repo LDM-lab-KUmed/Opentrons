@@ -1842,77 +1842,14 @@ tbody tr:hover {
   flex-wrap: wrap;
 }
 
-.tip-cols-strip {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.tip-col-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 2px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.tip-col-cell:disabled {
-  cursor: default;
-}
-
-.tip-col-cell.used {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-  color: #94a3b8;
-}
-
-.tip-col-cell.planned {
-  background: #dbeafe;
-  border-color: #3b82f6;
-  color: #1d4ed8;
-}
-
-.tip-col-cell.avail {
-  background: #dcfce7;
-  border-color: #22c55e;
-  color: #166534;
-}
-
-.tip-96-mini {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  gap: 3px;
-  padding: 4px;
-  background: #f8fafc;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-}
-
-.tip-mini-dot {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  max-width: 14px;
-  margin: 0 auto;
-  border-radius: 50%;
-  display: block;
-}
-
-.tip-mini-dot.used,
 .tip-map-legend .dot.used {
   background: #cbd5e1;
 }
 
-.tip-mini-dot.planned,
 .tip-map-legend .dot.planned {
   background: #3b82f6;
 }
 
-.tip-mini-dot.avail-200,
 .tip-map-legend .dot.avail-200 {
   background: #eab308;
 }
@@ -1957,6 +1894,7 @@ tbody tr:hover {
   border: 1px solid #cbd5e1;
   border-radius: 10px;
   user-select: none;
+  touch-action: manipulation;
 }
 
 .tip-96-corner {

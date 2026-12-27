@@ -48,6 +48,7 @@ export interface RunRecord {
   assay_type: AssayType | string;
   protocol_name: string;
   sample_count: number;
+  elution_volume_ul?: number;
   commit_hash: string;
   opentrons_run_id: string;
   status: string;

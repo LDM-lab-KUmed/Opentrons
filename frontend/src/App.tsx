@@ -414,6 +414,7 @@ export const App: React.FC = () => {
     });
   }, [protocols]);
 
+  const [tipRefreshKey, setTipRefreshKey] = useState(0);
   const selectedBatchIdRef = useRef<number | null>(selectedBatchId);
   selectedBatchIdRef.current = selectedBatchId;
   const refreshHistoryRef = useRef(refreshHistory);
@@ -425,6 +426,13 @@ export const App: React.FC = () => {
       refreshCore();
       const bid = selectedBatchIdRef.current;
       if (bid) refreshDetail(bid);
+    };
+    const onRunOrTipChange = () => {
+      onEvent();
+      setTipRefreshKey((k) => k + 1);
+    };
+    const onTipsOnly = () => {
+      setTipRefreshKey((k) => k + 1);
     };
     const onRobotError = () => {
       onEvent();
@@ -439,9 +447,10 @@ export const App: React.FC = () => {
         .catch(() => {});
       refreshHistoryRef.current();
     };
-    es.addEventListener('run_staged', onEvent);
+    es.addEventListener('run_staged', onRunOrTipChange);
     es.addEventListener('run_started', onEvent);
-    es.addEventListener('run_status', onEvent);
+    es.addEventListener('run_status', onRunOrTipChange);
+    es.addEventListener('tips_updated', onTipsOnly);
     es.addEventListener('robot_error', onRobotError);
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);
@@ -1630,6 +1639,7 @@ export const App: React.FC = () => {
                     sampleCount={appliedBatchGuide.sampleCount}
                     elutionVolumeUl={appliedBatchGuide.elutionUl}
                     adminPin={adminPin}
+                    refreshKey={tipRefreshKey}
                   />
                 )}
               </div>
@@ -1933,6 +1943,7 @@ export const App: React.FC = () => {
                 sampleCount={appliedQrGuide.sampleCount}
                 elutionVolumeUl={appliedQrGuide.elutionUl}
                 adminPin={adminPin}
+                refreshKey={tipRefreshKey}
               />
             )}
           </div>
@@ -2136,6 +2147,7 @@ export const App: React.FC = () => {
               sampleCount={appliedGuide.sampleCount}
               elutionVolumeUl={appliedGuide.elutionUl}
               adminPin={adminPin}
+              refreshKey={tipRefreshKey}
             />
           </div>
         </div>

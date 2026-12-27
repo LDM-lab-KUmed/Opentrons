@@ -11,6 +11,7 @@ interface Props {
   elutionVolumeUl?: number;
   compact?: boolean;
   adminPin?: string;
+  refreshKey?: number;
 }
 
 type SlotIconKind =
@@ -322,6 +323,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
   elutionVolumeUl = 30,
   compact = false,
   adminPin = '',
+  refreshKey = 0,
 }) => {
   const isMaglisto = kitKey === 'maglisto';
   const isDabead = kitKey === 'dabead';
@@ -340,7 +342,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
 
   useEffect(() => {
     loadTipStatus();
-  }, [loadTipStatus]);
+  }, [loadTipStatus, refreshKey]);
   const sampleWells = describeSampleWells(nSamples);
   const tubeCountInA1 = isMaglisto ? Math.min(18, nSamples) : Math.min(24, nSamples);
   const etohTubeLimit = isDabead ? 22 : 18;

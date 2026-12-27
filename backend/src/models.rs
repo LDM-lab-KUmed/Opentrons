@@ -65,6 +65,7 @@ pub struct RunRecord {
     pub assay_type: String,
     pub protocol_name: String,
     pub sample_count: i32,
+    pub elution_volume_ul: i32,
     pub commit_hash: String,
     pub opentrons_run_id: String,
     pub status: String,

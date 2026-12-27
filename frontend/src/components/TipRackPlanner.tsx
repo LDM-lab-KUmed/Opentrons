@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import type { TipStatusResponse } from '../types';
 
@@ -72,10 +72,8 @@ function buildRecommendedD2Template(kit: 'maglisto' | 'dabead', nSamples: number
     colCursor++;
   }
 
-  // 3) Place p1 (Step 1 + EtOH) single tips cleanly into remaining empty slots (bottom of partial cols or next cols)
+  // 3) Place p1 (Step 1 + EtOH) single tips cleanly into remaining empty slots
   let s1Rem = p1Picks;
-  // First fill leftover bottom slots of columns that already have PARTIAL tips (picked after PARTIAL or before via top-clear)
-  // Better: put p1 tips in fresh columns first so they NEVER block PARTIAL above them!
   for (let c = colCursor; c < 12 && s1Rem > 0; c++) {
     for (let r = 0; r < 8 && s1Rem > 0; r++) {
       grid[c][r] = true;
@@ -83,7 +81,6 @@ function buildRecommendedD2Template(kit: 'maglisto' | 'dabead', nSamples: number
       s1Rem--;
     }
   }
-  // If rack is tight, also fill bottom leftovers of partial columns (below partial blocks -> zero collision!)
   for (let c = 0; c < colCursor && s1Rem > 0; c++) {
     for (let r = 0; r < 8 && s1Rem > 0; r++) {
       if (!grid[c][r]) {
@@ -105,8 +102,8 @@ function buildRecommendedD2Template(kit: 'maglisto' | 'dabead', nSamples: number
 
 type D2WellSimRole = 'none' | 'sim_all' | 'sim_partial' | 'sim_1ch' | 'blocked';
 
-function partialTopRow(grid: boolean[][], c: number, rem: number): number | null {
-  if (rem <= 0) return null;
+function partialTopRow(grid: boolean[][], parked: boolean[], c: number, rem: number): number | null {
+  if (rem <= 0 || parked[c]) return null;
   let topR = -1;
   for (let r = 0; r < 8; r++) {
     if (grid[c][r]) {
@@ -122,87 +119,111 @@ function partialTopRow(grid: boolean[][], c: number, rem: number): number | null
 }
 
 /**
- * Runs the EXACT same collision-free bitmask allocator as the Opentrons Flex Python protocol
- * on the user's checked D2 96-well mask, reporting live per-well assignments & any conflicts.
+ * Runs the EXACT step-by-step collision-free bitmask allocator (including parked columns
+ * and Step 4 / Step 5d pre-reserves) matching Python Flex protocols and Rust backend bit-for-bit.
  */
 function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: boolean[]) {
-  const { n, rem, allPicks, partialPicks } = getD2PickCounts(kit, nSamples);
+  const { n, fullCols, rem } = getD2PickCounts(kit, nSamples);
+  const isDabead = kit === 'dabead';
   const grid = Array.from({ length: 12 }, (_, c) =>
     Array.from({ length: 8 }, (_, r) => Boolean(bits[c * 8 + r])),
   );
+  const parked = new Array<boolean>(12).fill(false);
   const simRole = new Array<D2WellSimRole>(96).fill('none');
 
-  const findAll = (): number | null => {
+  const findAll = (g: boolean[][]): number | null => {
     for (let c = 0; c < 12; c++) {
-      if (grid[c].every(Boolean)) return c;
+      if (!parked[c] && g[c].every(Boolean)) return c;
     }
     return null;
   };
-  const findPartial = (): [number, number] | null => {
+  const findPartial = (g: boolean[][]): [number, number] | null => {
     for (const preferPartial of [true, false]) {
       for (let c = 0; c < 12; c++) {
-        const isFull = grid[c].every(Boolean);
+        const isFull = g[c].every(Boolean);
         if (preferPartial && isFull) continue;
-        const tr = partialTopRow(grid, c, rem);
+        const tr = partialTopRow(g, parked, c, rem);
         if (tr !== null) return [c, tr];
       }
     }
     return null;
   };
-  const find1ch = (): [number, number] | null => {
+  const find1ch = (g: boolean[][]): [number, number] | null => {
     for (let c = 0; c < 12; c++) {
-      const anyT = grid[c].some(Boolean);
-      const allT = grid[c].every(Boolean);
+      if (parked[c]) continue;
+      const anyT = g[c].some(Boolean);
+      const allT = g[c].every(Boolean);
       if (!anyT || allT) continue;
-      if (rem === 0 || partialTopRow(grid, c, rem) === null) {
-        const r = grid[c].findIndex(Boolean);
+      if (rem === 0 || partialTopRow(g, parked, c, rem) === null) {
+        const r = g[c].findIndex(Boolean);
         return [c, r];
       }
     }
     for (let c = 0; c < 12; c++) {
-      const anyT = grid[c].some(Boolean);
-      const allT = grid[c].every(Boolean);
+      if (parked[c]) continue;
+      const anyT = g[c].some(Boolean);
+      const allT = g[c].every(Boolean);
       if (anyT && !allT) {
-        const r = grid[c].findIndex(Boolean);
+        const r = g[c].findIndex(Boolean);
         return [c, r];
       }
     }
     for (let c = 0; c < 12; c++) {
-      const r = grid[c].findIndex(Boolean);
+      if (parked[c]) continue;
+      const r = g[c].findIndex(Boolean);
       if (r >= 0) return [c, r];
     }
     return null;
   };
 
+  const canServe = (needAll: number, needPartial: number, need1ch: number): boolean => {
+    const sim = grid.map((col) => [...col]);
+    for (let i = 0; i < needAll; i++) {
+      const c = findAll(sim);
+      if (c === null) return false;
+      for (let r = 0; r < 8; r++) sim[c][r] = false;
+    }
+    for (let i = 0; i < needPartial; i++) {
+      const hit = findPartial(sim);
+      if (!hit) return false;
+      for (let r = hit[1]; r < hit[1] + rem; r++) sim[hit[0]][r] = false;
+    }
+    for (let i = 0; i < need1ch; i++) {
+      const hit = find1ch(sim);
+      if (!hit) return false;
+      sim[hit[0]][hit[1]] = false;
+    }
+    return true;
+  };
+
   let missing1ch = 0;
   let missingAll = 0;
   let missingPartial = 0;
+  let needsPreReserveSwap = false;
 
-  // Step 1: n single tips
-  for (let i = 0; i < n; i++) {
-    const hit = find1ch();
+  const take1ch = () => {
+    const hit = find1ch(grid);
     if (hit) {
       grid[hit[0]][hit[1]] = false;
       simRole[hit[0] * 8 + hit[1]] = 'sim_1ch';
     } else {
       missing1ch++;
     }
-  }
-  // Multi-channel ALL
-  for (let i = 0; i < allPicks; i++) {
-    const c = findAll();
+  };
+  const takeAll = (): number | null => {
+    const c = findAll(grid);
     if (c !== null) {
       for (let r = 0; r < 8; r++) {
         grid[c][r] = false;
         simRole[c * 8 + r] = 'sim_all';
       }
-    } else {
-      missingAll++;
+      return c;
     }
-  }
-  // Multi-channel PARTIAL
-  for (let i = 0; i < partialPicks; i++) {
-    const hit = findPartial();
+    missingAll++;
+    return null;
+  };
+  const takePartial = () => {
+    const hit = findPartial(grid);
     if (hit) {
       const [c, tr] = hit;
       for (let r = tr; r < tr + rem; r++) {
@@ -212,15 +233,76 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
     } else {
       missingPartial++;
     }
+  };
+
+  // Step 1: n single tips
+  for (let i = 0; i < n; i++) take1ch();
+
+  // Step 2 (P2) & Step 3 (PC/N3)
+  for (let step = 0; step < 2; step++) {
+    if (fullCols > 0) takeAll();
+    if (rem > 0) takePartial();
   }
-  // EtOH 1ch
-  const etohHit = find1ch();
-  if (etohHit) {
-    grid[etohHit[0]][etohHit[1]] = false;
-    simRole[etohHit[0] * 8 + etohHit[1]] = 'sim_1ch';
+
+  // Step 4: Clarification
+  if (isDabead) {
+    for (let i = 0; i < fullCols; i++) takeAll();
+    if (rem > 0) takePartial();
   } else {
-    missing1ch++;
+    if (fullCols > 0 && !canServe(fullCols, rem > 0 ? 1 : 0, 0)) {
+      needsPreReserveSwap = true;
+    }
+    const parkedClear: number[] = [];
+    for (let i = 0; i < fullCols; i++) {
+      const c = takeAll();
+      if (c !== null) {
+        parked[c] = true;
+        parkedClear.push(c);
+      }
+    }
+    if (rem > 0) takePartial();
+    for (const c of parkedClear) parked[c] = false;
+    if (rem > 0 && fullCols > 0) takePartial();
   }
+
+  // Step 5: PB / Binding Buffer
+  if (fullCols > 0) takeAll();
+  if (rem > 0) takePartial();
+
+  // Step 5d pre-reserve check (before parking waste tips across EtOH/WE)
+  const allPost = fullCols > 0 ? fullCols + (isDabead ? 0 : 1) : 0;
+  const partialPost = rem > 0 ? (fullCols === 0 ? 1 : 3) + (isDabead ? 0 : 1) : 0;
+  if (fullCols > 0 && !canServe(allPost, partialPost, 1)) {
+    needsPreReserveSwap = true;
+  }
+
+  // Step 5d: Binding waste (parked ALL cols)
+  const parkedWaste: number[] = [];
+  for (let i = 0; i < fullCols; i++) {
+    const c = takeAll();
+    if (c !== null) {
+      parked[c] = true;
+      parkedWaste.push(c);
+    }
+  }
+  if (rem > 0) takePartial();
+
+  // Step 6: EtOH 1ch
+  take1ch();
+
+  // Step 7: EtOH wash #1 & #2 waste
+  if (rem > 0 && fullCols > 0) {
+    takePartial();
+    takePartial();
+  }
+
+  // Step 8 (MagListo only): WE wash dispense
+  if (!isDabead) {
+    if (fullCols > 0) takeAll();
+    if (rem > 0) takePartial();
+  }
+
+  for (const c of parkedWaste) parked[c] = false;
 
   // Flag any leftover blocking tip sitting above a contiguous rem-tip block
   let blockedCount = 0;
@@ -228,8 +310,7 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
     for (let c = 0; c < 12; c++) {
       if (grid[c].every(Boolean) || !grid[c].some(Boolean)) continue;
       const topR = grid[c].findIndex(Boolean);
-      if (partialTopRow(grid, c, rem) === null) {
-        // Check if there is a contiguous rem block below topR that is blocked!
+      if (partialTopRow(grid, parked, c, rem) === null) {
         for (let start = topR + 1; start + rem <= 8; start++) {
           let ok = true;
           for (let r = start; r < start + rem; r++) {
@@ -245,7 +326,8 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
     }
   }
 
-  const readyOnD2 = missingAll === 0 && missingPartial === 0 && missing1ch === 0;
+  const readyOnD2 =
+    missingAll === 0 && missingPartial === 0 && missing1ch === 0 && !needsPreReserveSwap;
   return { simRole, readyOnD2, missingAll, missingPartial, missing1ch, blockedCount };
 }
 
@@ -274,29 +356,32 @@ export const TipRackPlanner: React.FC<Props> = ({
     setA2Bits(maskToBits(tipStatus.a2_200.present_mask));
   }, [tipStatus.d2_1000.present_mask, tipStatus.a2_200.present_mask]);
 
-  const persistMasks = async (nextD2: boolean[], nextA2: boolean[], msg = '팁 위치가 서버에 저장되었습니다 ✓') => {
-    if (!adminPin) return;
-    setSaving(true);
-    try {
-      await api.setTipInventory(
-        {
-          d2_present_mask: bitsToMask(nextD2),
-          a2_present_mask: bitsToMask(nextA2),
-        },
-        adminPin,
-      );
-      setSavedNotice(msg);
-      onUpdated();
-      window.setTimeout(() => setSavedNotice(null), 2200);
-    } catch {
-      setSavedNotice('저장 실패 (담당자 PIN을 확인하세요)');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const persistMasks = useCallback(
+    async (nextD2: boolean[], nextA2: boolean[], msg = '팁 위치가 서버에 저장되었습니다 ✓') => {
+      if (!adminPin) return;
+      setSaving(true);
+      try {
+        await api.setTipInventory(
+          {
+            d2_present_mask: bitsToMask(nextD2),
+            a2_present_mask: bitsToMask(nextA2),
+          },
+          adminPin,
+        );
+        setSavedNotice(msg);
+        onUpdated();
+        window.setTimeout(() => setSavedNotice(null), 2200);
+      } catch {
+        setSavedNotice('저장 실패 (담당자 PIN을 확인하세요)');
+      } finally {
+        setSaving(false);
+      }
+    },
+    [adminPin, onUpdated],
+  );
 
   useEffect(() => {
-    const onMouseUp = () => {
+    const onPointerUp = () => {
       if (!dragRef.current) return;
       const finishedRack = dragRef.current.rack;
       dragRef.current = null;
@@ -308,9 +393,13 @@ export const TipRackPlanner: React.FC<Props> = ({
         );
       }
     };
-    window.addEventListener('mouseup', onMouseUp);
-    return () => window.removeEventListener('mouseup', onMouseUp);
-  }, [adminPin]);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, [adminPin, persistMasks]);
 
   const recD2 = useMemo(() => buildRecommendedD2Template(kit, sampleCount), [kit, sampleCount]);
   const simD2 = useMemo(() => simulateUserD2Mask(kit, sampleCount, d2Bits), [kit, sampleCount, d2Bits]);
@@ -520,7 +609,7 @@ export const TipRackPlanner: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="tip-96-editor" onMouseLeave={() => {}}>
+          <div className="tip-96-editor">
             <div className="tip-96-corner" />
             {Array.from({ length: 12 }, (_, c) => (
               <button
@@ -565,11 +654,11 @@ export const TipRackPlanner: React.FC<Props> = ({
                       type="button"
                       className={`tip-96-well ${stateCls} ${reqRing}`}
                       disabled={!adminPin}
-                      onMouseDown={(e) => {
+                      onPointerDown={(e) => {
                         e.preventDefault();
                         toggleCell('d2', idx, true);
                       }}
-                      onMouseEnter={() => paintCell('d2', idx)}
+                      onPointerEnter={() => paintCell('d2', idx)}
                       title={`${rowChar}${c + 1} | ${
                         present ? '팁 있음' : '비어있음'
                       }${
@@ -690,11 +779,11 @@ export const TipRackPlanner: React.FC<Props> = ({
                       type="button"
                       className={`tip-96-well ${stateCls} ${reqRing}`}
                       disabled={!adminPin}
-                      onMouseDown={(e) => {
+                      onPointerDown={(e) => {
                         e.preventDefault();
                         toggleCell('a2', idx, true);
                       }}
-                      onMouseEnter={() => paintCell('a2', idx)}
+                      onPointerEnter={() => paintCell('a2', idx)}
                       title={`${rowChar}${c + 1} | ${
                         present ? (isPlanned ? '팁 있음 → 이번 실행 사용' : '여유 팁 있음') : '비어있음'
                       }`}

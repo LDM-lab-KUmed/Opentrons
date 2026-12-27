@@ -1,4 +1,4 @@
-"""BioFACT DaBead™ Plasmid Miniprep — Opentrons Flex v1 (1.7mL Tubes + Permanent A2 200uL + A3 50mL EtOH + D1 HS 1000rpm).
+"""BioFACT DaBead™ Plasmid Miniprep — Opentrons Flex v1 (1.7mL Tubes + A2/C4 200uL + D2/B4 1000uL + A3 50mL EtOH + D1 HS 1000rpm).
 
 Physical Lab Workflow & Collision-Free Flex Deck Layout (identical to MagListo v27):
 - A1: 24-Well 1.7 mL Tube Rack (spun-down bacterial pellets, supernatant discarded, lids OPEN; <=12: Cols 4-6 clean output tubes)
@@ -203,32 +203,15 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
     )
 
 
-def _build_partial_tip_queue(
-    rack: protocol_api.Labware, rem: int, reverse_cols: bool = False
-) -> list[protocol_api.Well]:
-    rows = ["A", "B", "C", "D", "E", "F", "G", "H"]
-    pick_rows: list[str] = []
-    idx = rem - 1
-    while idx < 8:
-        pick_rows.append(rows[idx])
-        idx += rem
-    col_order = list(range(11, -1, -1)) if reverse_cols else list(range(12))
-    queue: list[protocol_api.Well] = []
-    for col in col_order:
-        for r in pick_rows:
-            queue.append(rack.rows_by_name()[r][col])
-    return queue
-
-
 def run(protocol: protocol_api.ProtocolContext) -> None:
     p = protocol.params
 
     if not protocol.is_simulating() and not p.wet_run_confirmed:
         raise RuntimeError(
             "SAFETY LOCK: Verify BioFACT DaBead buffer volumes and deck layout "
-            "(A1 1.7mL Pellet Tubes, A2 Permanent 200uL Tips, A3 50mL EtOH Rack, "
+            "(A1 1.7mL Pellet Tubes, A2/C4 200uL Tips, A3 50mL EtOH Rack, "
             "B2 Waste, C1 MagBlock, C2 Empty DeepWell, C3 Opentrons Tough 22mL Reagents, "
-            "D1 Heater-Shaker + 96-well adapter, D2/B4 1000uL Tips, D3 Trash; A4/B1/B3/C4 EMPTY) "
+            "D1 Heater-Shaker + 96-well adapter, D2/B4 1000uL Tips, D3 Trash; A4/B1/B3 EMPTY) "
             "before setting wet_run_confirmed=True."
         )
 
@@ -645,9 +628,9 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
     protocol.pause(
-        f"[BioFACT DaBead v1 | 1.7mL Tubes + A2 Permanent 200uL Tips + A3 50mL EtOH | {n_samples} samples ({mode_desc})] "
-        "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A4, B1, B3, C4 EMPTY; "
-        "(3) A2 200uL (Permanent) + D2/B4 1000uL tip lids REMOVED; "
+        f"[BioFACT DaBead v1 | 1.7mL Tubes + A2/C4 200uL + D2/B4 1000uL + A3 50mL EtOH | {n_samples} samples ({mode_desc})] "
+        "VERIFY: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A4, B1, B3 EMPTY; "
+        "(3) A2/C4 200uL + D2/B4 1000uL tip lids REMOVED; "
         "(4) A3 80% EtOH 50mL Conical Rack (A1 45-50mL, +A2 if >22, lids OPEN), B2 Empty Waste, C1 MagBlock, C2 EMPTY Deep-Well, C3 Opentrons Tough 22mL Reagents (A1-A7, A10, +3mL dead vol), D1 HS (1000 rpm), D3 Trash."
     )
 
@@ -886,7 +869,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if p.air_dry_minutes > 0:
         protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying DaBeads ({p.air_dry_minutes} min)")
 
-    # Step 8: 56C Elution with Permanent A2 200uL Precision Tips (p1, ZERO Gripper swaps!)
+    # Step 8: 56C Elution with A2/C4 200uL Precision Tips (p1, auto-swaps C4 only when A2 empty)
     if p.use_heater_shaker and hs is not None and hs_adapter is not None:
         hs.open_labware_latch()
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
@@ -950,7 +933,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final DaBead magnetic separation (90s zero-bead settle)")
 
-    # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (Permanent A2 200uL Precision)
+    # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (A2/C4 200uL Precision)
     if two_stage_polish:
         polish_sample_wells = [plate.columns()[8 + (s // 8)][s % 8] for s in range(n_samples)]
         prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
@@ -1013,7 +996,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     tube_loc = "A1 Cols 4-6 (right half)" if n_samples <= 12 else "A1 clean 1.7mL tubes"
     protocol.comment(
-        f"DONE [BioFACT DaBead v1 | 1.7mL -> 1.7mL | Permanent A2 200uL | {n_samples} samples ({mode_desc})]: "
+        f"DONE [BioFACT DaBead v1 | 1.7mL -> 1.7mL | A2/C4 200uL | {n_samples} samples ({mode_desc})]: "
         f"Clean DNA in {tube_loc} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "
         f"Total tips used: {tips_1000_used}x 1000uL + {tips_200_used}x 200uL = {tips_1000_used + tips_200_used}."
     )

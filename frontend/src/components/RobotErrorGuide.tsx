@@ -119,13 +119,13 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
     titleKo: '그리퍼 이동 중 장애물 충돌 또는 플레이트 잡기 실패',
     shortSummary: '플레이트/팁랙을 옮기던 그리퍼 또는 갠트리가 저항/충돌을 감지해 안전 정지했습니다.',
     causeKo:
-      'A4·B1·B3·C4 비움 슬롯에 물건이 놓여 있거나, D1 Heater-Shaker 래치가 닫혀 있거나, 팁랙/플레이트가 삐딱하게 올려졌을 때 발생합니다.',
+      'A4·B1·B3 비움 슬롯에 물건이 놓여 있거나, D1 Heater-Shaker 래치가 닫혀 있거나, 팁랙/플레이트가 삐딱하게 올려졌을 때 발생합니다.',
     stepsKo: [
-      'A4, B1, B3, C4 슬롯이 완전히 비어 있는지 확인합니다 (부분 노즐·그리퍼 버퍼 전용).',
+      'A4, B1, B3 슬롯이 완전히 비어 있는지 확인합니다 (부분 노즐·그리퍼 스왑 버퍼 전용, C4는 200 µL 여분 팁랙).',
       'D1 Heater-Shaker 래치가 열려 있고 96-Well 어댑터 위에 플레이트가 수평으로 놓였는지 확인합니다.',
       '그리퍼에 플레이트가 걸려 있으면 두 손으로 안전하게 받친 뒤 정지(Stop) → 홈(Home) 후 재시작하세요.',
     ],
-    preventTipKo: 'A4·B1·B3·C4 슬롯에는 절대 팁랙이나 튜브랙을 올려두지 마세요.',
+    preventTipKo: 'A4·B1·B3 슬롯에는 절대 팁랙이나 튜브랙을 올려두지 마세요.',
   },
   {
     key: 'door_estop',
@@ -313,7 +313,7 @@ export const ErrorIllustration: React.FC<{ category: ErrorCategoryKey }> = ({ ca
           <rect x="82" y="14" width="16" height="36" rx="3" fill="#334155" />
           <polygon points="85,50 95,50 92,60 88,60" fill="#64748b" />
           <text x="114" y="34" fontSize="10.5" fontWeight="800" fill="#b45309">팁 없음 / 뚜껑</text>
-          <text x="114" y="48" fontSize="9.5" fill="#92400e">A2·D2·B4 확인</text>
+          <text x="114" y="48" fontSize="9.5" fill="#92400e">A2·C4·D2·B4 확인</text>
         </svg>
       );
     case 'liquid_missing':
@@ -344,7 +344,7 @@ export const ErrorIllustration: React.FC<{ category: ErrorCategoryKey }> = ({ ca
           <rect x="58" y="64" width="64" height="24" rx="4" fill="#cbd5e1" stroke="#475569" strokeWidth="2" transform="rotate(-7 90 76)" />
           {/* Collision spark */}
           <path d="M44 68 L52 74 L44 80 M136 68 L128 74 L136 80" fill="none" stroke="#e11d48" strokeWidth="2.5" strokeLinecap="round" />
-          <text x="42" y="108" fontSize="10" fontWeight="800" fill="#be123c">A4·B1·B3·C4 비움 / 래치</text>
+          <text x="48" y="108" fontSize="10" fontWeight="800" fill="#be123c">A4·B1·B3 비움 / 래치</text>
         </svg>
       );
     case 'door_estop':

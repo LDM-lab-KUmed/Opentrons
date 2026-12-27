@@ -285,8 +285,8 @@ async fn get_batch_detail(
     let latest_run = sqlx::query_as::<_, RunRecord>(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-               error_summary, started_at, ended_at
+               elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+               checklist_snapshot, error_summary, started_at, ended_at
         FROM runs
         WHERE batch_id = $1
         ORDER BY started_at DESC
@@ -1245,14 +1245,25 @@ async fn trigger_run(
 
     // Do NOT auto-send "play": leave the run staged ("idle") on Flex so the operator
     // can review deck/parameters on the touchscreen or Opentrons App before starting.
+    let effective_elution_ul = match input.elution_volume_ul {
+        Some(v) if v > 0 => v.clamp(15, 100),
+        _ => {
+            if batch.mode == "MORNING_OV" {
+                30
+            } else {
+                15
+            }
+        }
+    };
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-                          commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
-        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, 'idle', $8, $9)
+                          elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+                          checklist_snapshot)
+        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, $8, 'idle', $9, $10)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-                  commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-                  error_summary, started_at, ended_at
+                  elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+                  checklist_snapshot, error_summary, started_at, ended_at
         "#,
     )
     .bind(batch_id)
@@ -1260,6 +1271,7 @@ async fn trigger_run(
     .bind(&assay_type)
     .bind(&protocol_name)
     .bind(effective_sample_count)
+    .bind(effective_elution_ul)
     .bind(&commit_hash)
     .bind(&opentrons_run_id)
     .bind(input.triggered_by.trim())
@@ -1280,7 +1292,7 @@ async fn trigger_run(
         run_record.triggered_by,
         protocol_name,
         effective_sample_count,
-        input.elution_volume_ul.unwrap_or(0)
+        effective_elution_ul
     ))
     .bind(json!({"protocol_id": remote_protocol_id, "data_file_id": data_file_id}))
     .execute(&state.pool)
@@ -1470,20 +1482,32 @@ async fn trigger_quick_run(
     }
 
     // Stage only ("idle"): operator reviews settings on Flex/App before pressing Play.
+    let effective_elution_ul = match input.elution_volume_ul {
+        Some(v) if v > 0 => v.clamp(15, 100),
+        _ => {
+            if input.batch_mode.as_deref() == Some("AFTERNOON_FAST") {
+                15
+            } else {
+                30
+            }
+        }
+    };
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-                          commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot)
-        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, 'idle', $7, $8)
+                          elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+                          checklist_snapshot)
+        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, $7, 'idle', $8, $9)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-                  commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-                  error_summary, started_at, ended_at
+                  elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+                  checklist_snapshot, error_summary, started_at, ended_at
         "#,
     )
     .bind(protocol_id)
     .bind(&input.assay_type)
     .bind(&protocol_name)
     .bind(input.sample_count)
+    .bind(effective_elution_ul)
     .bind(&commit_hash)
     .bind(&opentrons_run_id)
     .bind(input.triggered_by.trim())
@@ -1504,7 +1528,7 @@ async fn trigger_quick_run(
         run_record.triggered_by,
         protocol_name,
         input.sample_count,
-        input.elution_volume_ul.unwrap_or(0)
+        effective_elution_ul
     ))
     .bind(json!({"protocol_id": remote_protocol_id, "assay_type": input.assay_type}))
     .execute(&state.pool)
@@ -1528,8 +1552,8 @@ async fn list_recent_runs(
     let runs = sqlx::query_as::<_, RunRecord>(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-               error_summary, started_at, ended_at
+               elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+               checklist_snapshot, error_summary, started_at, ended_at
         FROM runs
         ORDER BY started_at DESC
         LIMIT 30
@@ -1556,8 +1580,8 @@ async fn issue_run_action(
     let run = sqlx::query_as::<_, RunRecord>(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-               commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-               error_summary, started_at, ended_at
+               elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+               checklist_snapshot, error_summary, started_at, ended_at
         FROM runs WHERE id = $1
         "#,
     )
@@ -2021,33 +2045,45 @@ fn mask_count_full_cols(mask: &str) -> i32 {
         .count() as i32
 }
 
-fn partial_top_row_grid(grid: &[[bool; 8]; 12], c: usize, rem: usize) -> Option<usize> {
-    if rem == 0 {
+fn partial_top_row_grid(
+    grid: &[[bool; 8]; 12],
+    parked: &[bool; 12],
+    c: usize,
+    rem: usize,
+) -> Option<usize> {
+    if rem == 0 || parked[c] {
         return None;
     }
-    let top_r = (0..8).find(|&r| grid[c][r])?;
+    let top_r = grid[c].iter().position(|&x| x)?;
     if top_r + rem > 8 {
         return None;
     }
-    if (top_r..top_r + rem).all(|r| grid[c][r]) {
+    if grid[c][top_r..top_r + rem].iter().all(|&x| x) {
         Some(top_r)
     } else {
         None
     }
 }
 
-fn find_all_col_grid(grid: &[[bool; 8]; 12]) -> Option<usize> {
-    (0..12).find(|&c| grid[c].iter().all(|&x| x))
+fn find_all_col_grid(grid: &[[bool; 8]; 12], parked: &[bool; 12]) -> Option<usize> {
+    grid.iter()
+        .enumerate()
+        .find(|&(c, col)| !parked[c] && col.iter().all(|&x| x))
+        .map(|(c, _)| c)
 }
 
-fn find_partial_pick_grid(grid: &[[bool; 8]; 12], rem: usize) -> Option<(usize, usize)> {
+fn find_partial_pick_grid(
+    grid: &[[bool; 8]; 12],
+    parked: &[bool; 12],
+    rem: usize,
+) -> Option<(usize, usize)> {
     for prefer_partial in [true, false] {
-        for c in 0..12 {
-            let is_full = grid[c].iter().all(|&x| x);
+        for (c, col) in grid.iter().enumerate() {
+            let is_full = col.iter().all(|&x| x);
             if prefer_partial && is_full {
                 continue;
             }
-            if let Some(top_r) = partial_top_row_grid(grid, c, rem) {
+            if let Some(top_r) = partial_top_row_grid(grid, parked, c, rem) {
                 return Some((c, top_r));
             }
         }
@@ -2055,41 +2091,90 @@ fn find_partial_pick_grid(grid: &[[bool; 8]; 12], rem: usize) -> Option<(usize, 
     None
 }
 
-fn find_1ch_pick_grid(grid: &[[bool; 8]; 12], rem: usize) -> Option<(usize, usize)> {
-    // Priority 1: scattered / non-8ch-usable tips first
-    for c in 0..12 {
-        let any_t = grid[c].iter().any(|&x| x);
-        let all_t = grid[c].iter().all(|&x| x);
+fn find_1ch_pick_grid(
+    grid: &[[bool; 8]; 12],
+    parked: &[bool; 12],
+    rem: usize,
+) -> Option<(usize, usize)> {
+    // Priority 1: scattered / non-8ch-usable tips first (unblocks PARTIAL underneath)
+    for (c, col) in grid.iter().enumerate() {
+        if parked[c] {
+            continue;
+        }
+        let any_t = col.iter().any(|&x| x);
+        let all_t = col.iter().all(|&x| x);
         if !any_t || all_t {
             continue;
         }
-        if rem == 0 || partial_top_row_grid(grid, c, rem).is_none() {
-            if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+        if rem == 0 || partial_top_row_grid(grid, parked, c, rem).is_none() {
+            if let Some(r) = col.iter().position(|&x| x) {
                 return Some((c, r));
             }
         }
     }
     // Priority 2: any partial col
-    for c in 0..12 {
-        let any_t = grid[c].iter().any(|&x| x);
-        let all_t = grid[c].iter().all(|&x| x);
+    for (c, col) in grid.iter().enumerate() {
+        if parked[c] {
+            continue;
+        }
+        let any_t = col.iter().any(|&x| x);
+        let all_t = col.iter().all(|&x| x);
         if any_t && !all_t {
-            if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+            if let Some(r) = col.iter().position(|&x| x) {
                 return Some((c, r));
             }
         }
     }
     // Priority 3: any col
-    for c in 0..12 {
-        if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+    for (c, col) in grid.iter().enumerate() {
+        if parked[c] {
+            continue;
+        }
+        if let Some(r) = col.iter().position(|&x| x) {
             return Some((c, r));
         }
     }
     None
 }
 
-/// Simulates exact D2 1000 uL tip consumption (Step 1 1ch + p8 ALL + p8 PARTIAL + EtOH 1ch)
-/// matching MagListo v27 & DaBead v1. Returns (b4_spare_required, resulting_96_mask).
+fn can_serve_on_d2_grid(
+    grid: &[[bool; 8]; 12],
+    parked: &[bool; 12],
+    rem: usize,
+    need_all: usize,
+    need_partial: usize,
+    need_1ch: usize,
+) -> bool {
+    let mut sim = *grid;
+    for _ in 0..need_all {
+        if let Some(c) = find_all_col_grid(&sim, parked) {
+            sim[c] = [false; 8];
+        } else {
+            return false;
+        }
+    }
+    for _ in 0..need_partial {
+        if let Some((c, top_r)) = find_partial_pick_grid(&sim, parked, rem) {
+            for cell in sim[c].iter_mut().skip(top_r).take(rem) {
+                *cell = false;
+            }
+        } else {
+            return false;
+        }
+    }
+    for _ in 0..need_1ch {
+        if let Some((c, r)) = find_1ch_pick_grid(&sim, parked, rem) {
+            sim[c][r] = false;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Simulates exact step-by-step D2 1000 uL tip consumption (including parked columns and
+/// Step 4 / Step 5d pre-reserve swaps) matching MagListo v27 & DaBead v1 bit-for-bit.
+/// Returns (b4_spare_required, resulting_96_mask).
 pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str) -> (bool, String) {
     let n = sample_count.clamp(1, 32) as usize;
     let full_cols = n / 8;
@@ -2097,88 +2182,174 @@ pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str)
     let is_dabead = kit.eq_ignore_ascii_case("dabead");
 
     let norm = normalize_mask_96(initial_mask);
+    let norm_bytes = norm.as_bytes();
     let mut grid = [[false; 8]; 12];
-    for c in 0..12 {
-        for r in 0..8 {
-            grid[c][r] = norm.as_bytes()[c * 8 + r] == b'1';
+    for (c, col) in grid.iter_mut().enumerate() {
+        for (r, cell) in col.iter_mut().enumerate() {
+            *cell = norm_bytes[c * 8 + r] == b'1';
         }
     }
 
+    let mut parked = [false; 12];
     let mut swapped_b4 = false;
-    let reset_b4 = |g: &mut [[bool; 8]; 12], sw: &mut bool| {
+
+    let replenish = |g: &mut [[bool; 8]; 12], p: &mut [bool; 12], sw: &mut bool| {
         *sw = true;
         *g = [[true; 8]; 12];
+        *p = [false; 12];
     };
 
-    // Exact sequence of picks matching MagListo v27 / DaBead v1 (HS=True)
-    // 1) Step 1: n single tips
+    let pick_1ch = |g: &mut [[bool; 8]; 12], p: &mut [bool; 12], sw: &mut bool| {
+        if let Some((c, r)) = find_1ch_pick_grid(g, p, rem) {
+            g[c][r] = false;
+        } else {
+            replenish(g, p, sw);
+            if let Some((c, r)) = find_1ch_pick_grid(g, p, rem) {
+                g[c][r] = false;
+            }
+        }
+    };
+
+    let pick_all = |g: &mut [[bool; 8]; 12], p: &mut [bool; 12], sw: &mut bool| -> usize {
+        let c = if let Some(c) = find_all_col_grid(g, p) {
+            c
+        } else {
+            replenish(g, p, sw);
+            find_all_col_grid(g, p).unwrap_or(0)
+        };
+        g[c] = [false; 8];
+        c
+    };
+
+    let pick_partial = |g: &mut [[bool; 8]; 12], p: &mut [bool; 12], sw: &mut bool| {
+        let hit = if let Some(h) = find_partial_pick_grid(g, p, rem) {
+            Some(h)
+        } else {
+            replenish(g, p, sw);
+            find_partial_pick_grid(g, p, rem)
+        };
+        if let Some((c, top_r)) = hit {
+            for cell in g[c].iter_mut().skip(top_r).take(rem) {
+                *cell = false;
+            }
+        }
+    };
+
+    // Step 1: n single 1000 uL tips (PM1/P1 resuspension)
     for _ in 0..n {
-        if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
-            grid[c][r] = false;
-        } else {
-            reset_b4(&mut grid, &mut swapped_b4);
-            if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
-                grid[c][r] = false;
-            }
+        pick_1ch(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 2: P2 Lysis (dispense_above_all)
+    if full_cols > 0 {
+        pick_all(&mut grid, &mut parked, &mut swapped_b4);
+    }
+    if rem > 0 {
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 3: PC / N3 Neutralization (dispense_above_all)
+    if full_cols > 0 {
+        pick_all(&mut grid, &mut parked, &mut swapped_b4);
+    }
+    if rem > 0 {
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 4: Clarification
+    if is_dabead {
+        for _ in 0..full_cols {
+            pick_all(&mut grid, &mut parked, &mut swapped_b4);
+        }
+        if rem > 0 {
+            pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+        }
+    } else {
+        // MagListo dual clarification with Step 4a pre-reserve & parked ALL tips
+        if full_cols > 0
+            && !can_serve_on_d2_grid(&grid, &parked, rem, full_cols, usize::from(rem > 0), 0)
+        {
+            replenish(&mut grid, &mut parked, &mut swapped_b4);
+        }
+        let mut parked_clear = Vec::with_capacity(full_cols);
+        for _ in 0..full_cols {
+            let c = pick_all(&mut grid, &mut parked, &mut swapped_b4);
+            parked[c] = true;
+            parked_clear.push(c);
+        }
+        if rem > 0 {
+            pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+        }
+        // Step 4b: repick parked ALL tips (unparks them), plus fresh PARTIAL if full_cols > 0
+        for c in parked_clear {
+            parked[c] = false;
+        }
+        if rem > 0 && full_cols > 0 {
+            pick_partial(&mut grid, &mut parked, &mut swapped_b4);
         }
     }
 
-    // 2) Multi-channel steps (ALL + PARTIAL) + EtOH 1ch
-    let all_picks = if full_cols > 0 {
-        if is_dabead { 3 + 2 * full_cols } else { 4 + 2 * full_cols }
-    } else {
-        0
-    };
-    let partial_picks = if rem > 0 {
-        if full_cols == 0 {
-            if is_dabead { 5 } else { 6 }
-        } else if is_dabead {
-            7
-        } else {
-            9
-        }
-    } else {
-        0
-    };
+    // Step 5: PB / Binding Buffer (dispense_above_all)
+    if full_cols > 0 {
+        pick_all(&mut grid, &mut parked, &mut swapped_b4);
+    }
+    if rem > 0 {
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+    }
 
-    for _ in 0..all_picks {
-        if let Some(c) = find_all_col_grid(&grid) {
-            grid[c] = [false; 8];
-        } else {
-            reset_b4(&mut grid, &mut swapped_b4);
-            if let Some(c) = find_all_col_grid(&grid) {
-                grid[c] = [false; 8];
-            }
-        }
-    }
-    for _ in 0..partial_picks {
-        if let Some((c, top_r)) = find_partial_pick_grid(&grid, rem) {
-            for r in top_r..top_r + rem {
-                grid[c][r] = false;
-            }
-        } else {
-            reset_b4(&mut grid, &mut swapped_b4);
-            if let Some((c, top_r)) = find_partial_pick_grid(&grid, rem) {
-                for r in top_r..top_r + rem {
-                    grid[c][r] = false;
-                }
-            }
-        }
-    }
-    // EtOH 1ch tip
-    if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
-        grid[c][r] = false;
+    // Step 5d pre-reserve (before parking waste tips for EtOH + WE)
+    let all_post = if full_cols > 0 {
+        full_cols + usize::from(!is_dabead)
     } else {
-        reset_b4(&mut grid, &mut swapped_b4);
-        if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
-            grid[c][r] = false;
+        0
+    };
+    let partial_post = if rem > 0 {
+        (if full_cols == 0 { 1 } else { 3 }) + usize::from(!is_dabead)
+    } else {
+        0
+    };
+    if full_cols > 0 && !can_serve_on_d2_grid(&grid, &parked, rem, all_post, partial_post, 1) {
+        replenish(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 5d: Binding waste (ALL cols parked until end of EtOH/WE)
+    let mut parked_waste = Vec::with_capacity(full_cols);
+    for _ in 0..full_cols {
+        let c = pick_all(&mut grid, &mut parked, &mut swapped_b4);
+        parked[c] = true;
+        parked_waste.push(c);
+    }
+    if rem > 0 {
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 6: 80% EtOH single 1000 uL tip
+    pick_1ch(&mut grid, &mut parked, &mut swapped_b4);
+
+    // Step 7: EtOH wash #1 & #2 waste (PARTIAL picks new tips when full_cols > 0; ALL reuses parked_waste)
+    if rem > 0 && full_cols > 0 {
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+        pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+    }
+
+    // Step 8 (MagListo only): WE wash dispense
+    if !is_dabead {
+        if full_cols > 0 {
+            pick_all(&mut grid, &mut parked, &mut swapped_b4);
         }
+        if rem > 0 {
+            pick_partial(&mut grid, &mut parked, &mut swapped_b4);
+        }
+    }
+
+    for c in parked_waste {
+        parked[c] = false;
     }
 
     let mut out = String::with_capacity(96);
-    for c in 0..12 {
-        for r in 0..8 {
-            out.push(if grid[c][r] { '1' } else { '0' });
+    for col in &grid {
+        for &present in col {
+            out.push(if present { '1' } else { '0' });
         }
     }
     (swapped_b4, out)
@@ -2427,6 +2598,14 @@ async fn set_tip_inventory(
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "tips_updated".to_string(),
+        batch_id: None,
+        run_id: None,
+        status: None,
+        message: Some("팁랙 배치 정보 업데이트됨".to_string()),
+        timestamp: Utc::now(),
+    });
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2465,6 +2644,14 @@ async fn reset_tip_inventory(
             ));
         }
     }
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "tips_updated".to_string(),
+        batch_id: None,
+        run_id: None,
+        status: None,
+        message: Some(format!("팁랙 초기화됨 ({})", slot)),
+        timestamp: Utc::now(),
+    });
     Ok(Json(json!({ "ok": true, "reset": slot })))
 }
 
@@ -2487,19 +2674,34 @@ mod tests {
         let chk: String = (0..96).map(|i| if i % 2 == 0 { '1' } else { '0' }).collect();
         let (swapped_chk, _) = simulate_d2_bitmask_run("maglisto", 4, &chk);
         assert!(swapped_chk, "checkerboard cannot do 4-tip PARTIAL -> must need B4");
+
+        // Exact step-by-step parity check: MagListo n=12 on a full rack triggers Step 5d pre-reserve B4 swap
+        // (leaving 63 tips on the fresh B4 rack: 96 - 1*8 - 1*4 - 1 - 2*4 - 1*8 - 1*4 = 63)
+        let (swapped_12, after_12) = simulate_d2_bitmask_run("maglisto", 12, &full);
+        assert!(swapped_12, "MagListo n=12 must trigger Step 5d pre-reserve swap onto B4");
+        assert_eq!(mask_count_present(&after_12), 63);
+
+        // Exact step-by-step parity check: MagListo n=16 fits on 1 rack with 15 tips left (96 - 16 - 64 - 1 = 15)
+        let (swapped_16, after_16) = simulate_d2_bitmask_run("maglisto", 16, &full);
+        assert!(!swapped_16, "MagListo n=16 fits on 1 full D2 rack without swap");
+        assert_eq!(mask_count_present(&after_16), 15);
     }
 
     #[test]
     fn test_estimate_tip_usage_maglisto_and_dabead() {
         // n=4, elu=30 (2-stage polish): 2 + 4*2 = 10x 200uL tips; D2 cols <= 5
         let (c4, _, t200_4) = estimate_tip_usage("maglisto", 4, 30);
-        assert!(c4 >= 3 && c4 <= 6, "n=4 cols={}", c4);
+        assert!((3..=6).contains(&c4), "n=4 cols={}", c4);
         assert_eq!(t200_4, 10);
 
         // n=4 DaBead, elu=30: 2 + 4*2 = 10x 200uL tips
         let (dc4, _, dt200_4) = estimate_tip_usage("dabead", 4, 30);
-        assert!(dc4 >= 3 && dc4 <= 6, "dabead n=4 cols={}", dc4);
+        assert!((3..=6).contains(&dc4), "dabead n=4 cols={}", dc4);
         assert_eq!(dt200_4, 10);
+
+        // n=4, elu=50 (single-stage, no 2nd polish): 2 + 4*1 = 6x 200uL tips
+        let (_, _, t200_4_50) = estimate_tip_usage("maglisto", 4, 50);
+        assert_eq!(t200_4_50, 6);
 
         // n=32 MagListo, elu=30 (no in-plate polish): 2 + 32*1 = 34x 200uL tips
         let (c32, _, t200_32) = estimate_tip_usage("maglisto", 32, 30);

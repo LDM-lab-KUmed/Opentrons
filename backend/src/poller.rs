@@ -390,8 +390,8 @@ pub fn spawn_background_poller(state: AppState) {
             let active_runs: Vec<RunRecord> = match sqlx::query_as::<_, RunRecord>(
                 r#"
                 SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
-                       commit_hash, opentrons_run_id, status, triggered_by, checklist_snapshot,
-                       error_summary, started_at, ended_at
+                       elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
+                       checklist_snapshot, error_summary, started_at, ended_at
                 FROM runs
                 WHERE status NOT IN ('succeeded', 'failed', 'stopped')
                 ORDER BY started_at DESC
@@ -463,7 +463,7 @@ pub fn spawn_background_poller(state: AppState) {
                         && update_res.as_ref().map(|r| r.rows_affected()).unwrap_or(0) > 0
                     {
                         let kit_key = crate::routes::detect_kit_key("", &run.protocol_name);
-                        let eff_elution = if run.run_mode == "AFTERNOON_FAST" { 15 } else { 30 };
+                        let eff_elution = run.elution_volume_ul.clamp(15, 100);
                         crate::routes::record_tip_consumption(
                             &state.pool,
                             run.id,
