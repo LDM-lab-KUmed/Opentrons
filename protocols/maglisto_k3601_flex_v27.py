@@ -207,6 +207,25 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         maximum=96,
         unit="tips",
     )
+    for idx in range(4):
+        c_start = idx * 3 + 1
+        c_end = idx * 3 + 3
+        parameters.add_int(
+            variable_name=f"d2_mask_{idx}",
+            display_name=f"D2 Tips C{c_start}-C{c_end}",
+            description=f"24-bit D2 1000uL tip mask Col {c_start}-{c_end} (auto-filled by server).",
+            default=16777215,
+            minimum=0,
+            maximum=16777215,
+        )
+        parameters.add_int(
+            variable_name=f"a2_mask_{idx}",
+            display_name=f"A2 Tips C{c_start}-C{c_end}",
+            description=f"24-bit A2 200uL tip mask Col {c_start}-{c_end} (auto-filled by server).",
+            default=16777215,
+            minimum=0,
+            maximum=16777215,
+        )
     parameters.add_bool(
         variable_name="wet_run_confirmed",
         display_name="Wet Run Safety Confirmed",
@@ -338,36 +357,39 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     p8.flow_rate.dispense = BULK_DISPENSE_RATE
     p8.flow_rate.blow_out = 120
 
-    # ======================== TIP ENGINE (1ch + 8ch 1000uL on D2 + Permanent 200uL on A2) ========================
-    # Respect pre-used tips from previous runs (tracked by server DB) so partially used racks are reused cleanly!
-    # If D2 does not have enough free columns even for Step 1, immediately swap in B4 spare 1000 uL rack.
-    init_d2_used = max(0, min(12, int(p.d2_used_cols)))
-    init_a2_used = max(0, min(96, int(p.a2_used_tips)))
-    step1_cols = math.ceil(n_samples / 8)
-    if init_d2_used + step1_cols > 12 and staging_1000_racks:
-        next_rack, origin = staging_1000_racks.pop(0)
-        protocol.move_labware(tiprack_1000_d2, "A4", use_gripper=True)
-        protocol.move_labware(next_rack, "D2", use_gripper=True)
-        protocol.move_labware(tiprack_1000_d2, origin, use_gripper=True)
-        tiprack_1000_d2 = next_rack
-        init_d2_used = 0
+    # ======================== 96-WELL BITMASK TIP ENGINE (D2 1000uL + A2 200uL, B4/C4 AUTO-SWAP) ========================
+    # Decodes 4x 24-bit masks from web dashboard (default 0xFFFFFF = full rack). Backward-compatible with d2_used_cols/a2_used_tips.
+    d2_masks = [int(p.d2_mask_0), int(p.d2_mask_1), int(p.d2_mask_2), int(p.d2_mask_3)]
+    a2_masks = [int(p.a2_mask_0), int(p.a2_mask_1), int(p.a2_mask_2), int(p.a2_mask_3)]
 
-    p1_tip_queue = [
-        w
-        for col in range(init_d2_used, init_d2_used + step1_cols)
-        for w in tiprack_1000_d2.columns()[col]
+    d2_present: list[list[bool]] = [
+        [bool((d2_masks[c // 3] >> ((c % 3) * 8 + r)) & 1) for r in range(8)]
+        for c in range(12)
+    ]
+    init_d2_used = max(0, min(12, int(p.d2_used_cols)))
+    if all(m == 16777215 for m in d2_masks) and init_d2_used > 0:
+        for c in range(init_d2_used):
+            for r in range(8):
+                d2_present[c][r] = False
+
+    a2_present: list[bool] = [
+        bool((a2_masks[c // 3] >> ((c % 3) * 8 + r)) & 1)
+        for c in range(12)
+        for r in range(8)
+    ]
+    init_a2_used = max(0, min(96, int(p.a2_used_tips)))
+    if all(m == 16777215 for m in a2_masks) and init_a2_used > 0:
+        for idx_i in range(init_a2_used):
+            a2_present[idx_i] = False
+
+    p1_200_queue: list[protocol_api.Well] = [
+        tiprack_200.columns()[c][r]
+        for c in range(12)
+        for r in range(8)
+        if a2_present[c * 8 + r]
     ]
 
-    full_1000_cols_avail = list(range(init_d2_used + step1_cols, 12))
-    full_1000_queue: list[protocol_api.Well] = [tiprack_1000_d2.rows()[0][c] for c in full_1000_cols_avail]
-    # Monotonic left-to-right consumption for BOTH ALL and PARTIAL so consecutive runs leave [0..k-1] used & [k..11] 100% fresh!
-    partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=False) if rem_samples > 0 else []
-    used_partial_cols_on_d2: set[int] = set()
-    used_full_cols_on_d2: set[int] = set(range(init_d2_used + step1_cols))
-
-    # Permanent 200uL rack on A2: accessed ONLY by Left 1ch (p1) -> skips init_a2_used tips from prior runs!
-    p1_200_queue: list[protocol_api.Well] = [w for col in tiprack_200.columns() for w in col][init_a2_used:]
-
+    parked_cols_on_d2: set[int] = set()
     current_layout = "ALL"
     tips_1000_used = 0
     tips_200_used = 0
@@ -395,8 +417,11 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             )
         current_layout = mode
 
+    def _well_col_idx(w: protocol_api.Well) -> int:
+        return int(w.well_name[1:]) - 1
+
     def _replenish_d2_1000() -> None:
-        nonlocal tiprack_1000_d2, full_1000_queue, partial_1000_queue, p1_tip_queue
+        nonlocal tiprack_1000_d2, d2_present
         if staging_1000_racks:
             next_rack, origin = staging_1000_racks.pop(0)
             protocol.move_labware(tiprack_1000_d2, "A4", use_gripper=True)
@@ -408,71 +433,124 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 "TIP REFILL: Replace the EMPTY 1000 uL tip rack at D2 with a FULL rack (lid OFF), then Resume."
             )
             tiprack_1000_d2.reset()
-        used_full_cols_on_d2.clear()
-        used_partial_cols_on_d2.clear()
-        p1_tip_queue = []
-        full_1000_queue = list(tiprack_1000_d2.rows()[0])
-        partial_1000_queue = _build_partial_tip_queue(tiprack_1000_d2, rem_samples, reverse_cols=False) if rem_samples > 0 else []
+        parked_cols_on_d2.clear()
+        d2_present = [[True for _ in range(8)] for _ in range(12)]
 
-    def _well_col_idx(w: protocol_api.Well) -> int:
-        return int(w.well_name[1:]) - 1
+    def _partial_top_row(grid: list[list[bool]], c: int) -> int | None:
+        """Collision-free PARTIAL_COLUMN pickup: topmost present row with rem_samples contiguous tips & 0 tips above."""
+        if rem_samples <= 0 or c in parked_cols_on_d2:
+            return None
+        col_bits = grid[c]
+        top_r = next((r for r in range(8) if col_bits[r]), None)
+        if top_r is None or top_r + rem_samples > 8:
+            return None
+        if all(col_bits[r] for r in range(top_r, top_r + rem_samples)):
+            return top_r
+        return None
 
-    def _avail_full_1000() -> list[protocol_api.Well]:
-        return [w for w in full_1000_queue if _well_col_idx(w) not in used_partial_cols_on_d2]
+    def _find_all_col(grid: list[list[bool]]) -> int | None:
+        for c in range(12):
+            if c not in parked_cols_on_d2 and all(grid[c]):
+                return c
+        return None
 
-    def _avail_partial_1000() -> list[protocol_api.Well]:
-        return [w for w in partial_1000_queue if _well_col_idx(w) not in used_full_cols_on_d2]
+    def _find_partial_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
+        # Prefer already-partial columns first so intact 8-tip columns are preserved for ALL!
+        for prefer_partial in (True, False):
+            for c in range(12):
+                is_full = all(grid[c])
+                if prefer_partial and is_full:
+                    continue
+                top_r = _partial_top_row(grid, c)
+                if top_r is not None:
+                    return (c, top_r)
+        return None
 
-    def reserve_1000(mode: str, k: int) -> None:
-        if k <= 0:
-            return
-        if mode == "ALL":
-            if len(_avail_full_1000()) < k:
-                _replenish_d2_1000()
-        else:
-            if len(_avail_partial_1000()) < k:
-                _replenish_d2_1000()
+    def _find_1ch_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
+        # Priority 1: scattered / non-8ch-usable tips first (topmost row so picking can unblock a PARTIAL block underneath!)
+        for c in range(12):
+            if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
+                continue
+            if rem_samples == 0 or _partial_top_row(grid, c) is None:
+                r = next(i for i in range(8) if grid[c][i])
+                return (c, r)
+        # Priority 2: already-partial columns
+        for c in range(12):
+            if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
+                continue
+            r = next(i for i in range(8) if grid[c][i])
+            return (c, r)
+        # Priority 3: any remaining full column
+        for c in range(12):
+            if c in parked_cols_on_d2 or not any(grid[c]):
+                continue
+            r = next(i for i in range(8) if grid[c][i])
+            return (c, r)
+        return None
+
+    def _can_serve_on_d2(need_all: int, need_partial: int, need_1ch: int) -> bool:
+        sim = [list(col) for col in d2_present]
+        for _ in range(need_all):
+            c = _find_all_col(sim)
+            if c is None:
+                return False
+            for r in range(8):
+                sim[c][r] = False
+        for _ in range(need_partial):
+            hit = _find_partial_pick(sim)
+            if hit is None:
+                return False
+            c, top_r = hit
+            for r in range(top_r, top_r + rem_samples):
+                sim[c][r] = False
+        for _ in range(need_1ch):
+            hit = _find_1ch_pick(sim)
+            if hit is None:
+                return False
+            c, r = hit
+            sim[c][r] = False
+        return True
 
     def pick_1000(mode: str) -> protocol_api.Well:
-        nonlocal tips_1000_used, last_pick, full_1000_queue, partial_1000_queue
+        nonlocal tips_1000_used, last_pick
         ensure_layout(mode)
         if mode == "ALL":
-            avail = _avail_full_1000()
-            if not avail:
+            c = _find_all_col(d2_present)
+            if c is None:
                 _replenish_d2_1000()
-                avail = _avail_full_1000()
-            w = avail[0]
-            full_1000_queue.remove(w)
-            used_full_cols_on_d2.add(_well_col_idx(w))
+                c = _find_all_col(d2_present)
+            assert c is not None
+            for r in range(8):
+                d2_present[c][r] = False
+            w = tiprack_1000_d2.rows()[0][c]
             last_pick = w
             tips_1000_used += 8
         else:
-            avail = _avail_partial_1000()
-            if not avail:
+            hit = _find_partial_pick(d2_present)
+            if hit is None:
                 _replenish_d2_1000()
-                avail = _avail_partial_1000()
-            w = avail[0]
-            partial_1000_queue.remove(w)
-            used_partial_cols_on_d2.add(_well_col_idx(w))
+                hit = _find_partial_pick(d2_present)
+            assert hit is not None
+            c, top_r = hit
+            for r in range(top_r, top_r + rem_samples):
+                d2_present[c][r] = False
+            w = tiprack_1000_d2.rows()[top_r + rem_samples - 1][c]
             last_pick = w
             tips_1000_used += rem_samples
         p8.pick_up_tip(last_pick)
         return last_pick
 
     def pick_1000_1ch() -> None:
-        """Pick 1x 1000 uL tip for p1 (uses leftover Step 1 queue first, else claims 1 free column on D2)."""
-        nonlocal tips_1000_used, p1_tip_queue
-        if not p1_tip_queue:
-            avail = _avail_full_1000()
-            if not avail:
-                _replenish_d2_1000()
-                avail = _avail_full_1000()
-            w = avail[0]
-            full_1000_queue.remove(w)
-            col_i = _well_col_idx(w)
-            used_full_cols_on_d2.add(col_i)
-            p1_tip_queue = list(tiprack_1000_d2.columns()[col_i])
-        p1.pick_up_tip(p1_tip_queue.pop(0))
+        """Pick 1x 1000 uL tip for p1 (prioritizes scattered/leftover tips first; auto-swaps B4 if D2 is empty)."""
+        nonlocal tips_1000_used
+        hit = _find_1ch_pick(d2_present)
+        if hit is None:
+            _replenish_d2_1000()
+            hit = _find_1ch_pick(d2_present)
+        assert hit is not None
+        c, r = hit
+        d2_present[c][r] = False
+        p1.pick_up_tip(tiprack_1000_d2.columns()[c][r])
         tips_1000_used += 1
 
     def pick_200_1ch() -> None:
@@ -495,12 +573,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     def park_tip() -> protocol_api.Well:
         assert last_pick is not None
         well = last_pick
+        parked_cols_on_d2.add(_well_col_idx(well))
         p8.return_tip()
         return well
 
     def repick(mode: str, well: protocol_api.Well) -> None:
         nonlocal last_pick
         ensure_layout(mode)
+        parked_cols_on_d2.discard(_well_col_idx(well))
         last_pick = well
         p8.pick_up_tip(well)
 
@@ -661,9 +741,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
         """Multi-dispense 200 uL PM1 from A1 D6..B6 1.7mL conical tubes (+40 uL disposal vol, vigorous jet-mix)."""
-        p1.pick_up_tip(p1_tip_queue.pop(0))
-        nonlocal tips_1000_used
-        tips_1000_used += 1
+        pick_1000_1ch()
         idx = start_idx
         while idx < end_idx:
             local_idx = idx - start_idx
@@ -702,8 +780,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             )
             _batch_dispense_pm1(18, n_samples)
         else:
-            p1.pick_up_tip(p1_tip_queue.pop(0))
-            tips_1000_used += 1
+            pick_1000_1ch()
 
         src_tube = tube_wells_ordered[s % 18]
         dst_well = plate_sample_wells[s]
@@ -752,11 +829,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         protocol.move_labware(plate, mag, use_gripper=True)
 
     # ======================== STEP 4: DUAL MAGNETIC CLARIFICATION (4a -> 4b PARKED ALL TIPS) ========================
-    # Pre-reserve enough untouched columns on D2 for Step 4a so ALL tips parked in 4a never move before 4b.
-    # Step 4b processes ALL targets first (repicking & dropping all parked tips on Rack #1), then PARTIAL
-    # cleanly triggers Rack #2 replenishment if Rack #1 is now 12/12 full (eliminates refill pause on n=29..31!).
-    need_step4_cols = full_cols + (1 if rem_samples > 0 else 0)
-    if 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2) < need_step4_cols:
+    # Pre-reserve enough ALL cols & PARTIAL blocks on D2 for Step 4a so ALL tips parked in 4a never move before 4b!
+    if full_cols > 0 and not _can_serve_on_d2(full_cols, 1 if rem_samples > 0 else 0, 0):
         _replenish_d2_1000()
 
     protocol.delay(minutes=DEBRIS_MAG_1_MIN, msg="First debris magnetic clearing on C1")
@@ -842,14 +916,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     protocol.delay(minutes=BIND_MAG_MIN, msg="DNA binding bead collection on C1")
 
-    # Pre-reserve exact untouched columns on D2 AFTER Step 5 mixing so parked waste tips NEVER move!
-    # With p1 dispensing EtOH from A3 50mL tubes, p8 needs 0 EtOH dispense cols; when full_cols==0 PARTIAL holds its 5d waste tip!
+    # Pre-reserve exact ALL cols + PARTIAL blocks + 1ch EtOH tip on D2 BEFORE parking waste tips so parked tips NEVER move!
     all_post_pb = (full_cols + (0 if p.skip_we_wash else 1)) if full_cols > 0 else 0
     partial_post_pb = ((1 if full_cols == 0 else 3) + (0 if p.skip_we_wash else 1)) if rem_samples > 0 else 0
-    p1_etoh_col = 1 if len(p1_tip_queue) == 0 else 0
-    need_cols = all_post_pb + partial_post_pb + p1_etoh_col
-    free_d2_cols = 12 - len(used_full_cols_on_d2 | used_partial_cols_on_d2)
-    if free_d2_cols < need_cols:
+    if full_cols > 0 and not _can_serve_on_d2(all_post_pb, partial_post_pb, 1):
         _replenish_d2_1000()
 
     parked_waste: dict[int, protocol_api.Well] = {}

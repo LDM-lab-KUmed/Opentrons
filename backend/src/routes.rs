@@ -1188,7 +1188,7 @@ async fn trigger_run(
         (json!({}), None)
     };
 
-    let (d2_used_cols_now, a2_used_tips_now) = load_tip_offsets(&state.pool).await;
+    let (d2_used_cols_now, a2_used_tips_now, d2_mask_now, a2_mask_now) = load_tip_state(&state.pool).await;
     let mut rt_params = json!({
         "batch_mode": batch.mode,
         "sample_count": effective_sample_count,
@@ -1201,6 +1201,14 @@ async fn trigger_run(
     }
     if protocol_text.contains("a2_used_tips") {
         rt_params["a2_used_tips"] = json!(a2_used_tips_now);
+    }
+    if protocol_text.contains("d2_mask_0") {
+        let d2m = encode_mask_4x24(&d2_mask_now);
+        let a2m = encode_mask_4x24(&a2_mask_now);
+        for k in 0..4 {
+            rt_params[format!("d2_mask_{}", k)] = json!(d2m[k]);
+            rt_params[format!("a2_mask_{}", k)] = json!(a2m[k]);
+        }
     }
     if protocol_text.contains("wet_run_confirmed") {
         rt_params["wet_run_confirmed"] = json!(true);
@@ -1406,7 +1414,7 @@ async fn trigger_quick_run(
         }
     };
 
-    let (d2_used_cols_now, a2_used_tips_now) = load_tip_offsets(&state.pool).await;
+    let (d2_used_cols_now, a2_used_tips_now, d2_mask_now, a2_mask_now) = load_tip_state(&state.pool).await;
     let mut rt_params = json!({
         "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
         "sample_count": input.sample_count,
@@ -1419,6 +1427,14 @@ async fn trigger_quick_run(
     }
     if protocol_text.contains("a2_used_tips") {
         rt_params["a2_used_tips"] = json!(a2_used_tips_now);
+    }
+    if protocol_text.contains("d2_mask_0") {
+        let d2m = encode_mask_4x24(&d2_mask_now);
+        let a2m = encode_mask_4x24(&a2_mask_now);
+        for k in 0..4 {
+            rt_params[format!("d2_mask_{}", k)] = json!(d2m[k]);
+            rt_params[format!("a2_mask_{}", k)] = json!(a2m[k]);
+        }
     }
     if protocol_text.contains("wet_run_confirmed") {
         rt_params["wet_run_confirmed"] = json!(true);
@@ -1962,9 +1978,233 @@ pub fn estimate_tip_usage(kit: &str, sample_count: i32, elution_ul: i32) -> (i32
     (needed_1000_cols, needed_1000_tips, needed_200_tips)
 }
 
-async fn load_tip_offsets(pool: &sqlx::PgPool) -> (i32, i32) {
+fn full_mask_96() -> String {
+    "1".repeat(96)
+}
+
+pub fn normalize_mask_96(raw: &str) -> String {
+    let mut out = String::with_capacity(96);
+    for ch in raw.chars().take(96) {
+        out.push(if ch == '0' { '0' } else { '1' });
+    }
+    while out.len() < 96 {
+        out.push('1');
+    }
+    out
+}
+
+pub fn encode_mask_4x24(mask: &str) -> [i32; 4] {
+    let norm = normalize_mask_96(mask);
+    let bytes = norm.as_bytes();
+    let mut out = [0i32; 4];
+    for k in 0..4 {
+        let mut val = 0i32;
+        for b in 0..24 {
+            if bytes[k * 24 + b] == b'1' {
+                val |= 1 << b;
+            }
+        }
+        out[k] = val;
+    }
+    out
+}
+
+fn mask_count_present(mask: &str) -> i32 {
+    normalize_mask_96(mask).bytes().filter(|&b| b == b'1').count() as i32
+}
+
+fn mask_count_full_cols(mask: &str) -> i32 {
+    let norm = normalize_mask_96(mask);
+    let b = norm.as_bytes();
+    (0..12)
+        .filter(|&c| (0..8).all(|r| b[c * 8 + r] == b'1'))
+        .count() as i32
+}
+
+fn partial_top_row_grid(grid: &[[bool; 8]; 12], c: usize, rem: usize) -> Option<usize> {
+    if rem == 0 {
+        return None;
+    }
+    let top_r = (0..8).find(|&r| grid[c][r])?;
+    if top_r + rem > 8 {
+        return None;
+    }
+    if (top_r..top_r + rem).all(|r| grid[c][r]) {
+        Some(top_r)
+    } else {
+        None
+    }
+}
+
+fn find_all_col_grid(grid: &[[bool; 8]; 12]) -> Option<usize> {
+    (0..12).find(|&c| grid[c].iter().all(|&x| x))
+}
+
+fn find_partial_pick_grid(grid: &[[bool; 8]; 12], rem: usize) -> Option<(usize, usize)> {
+    for prefer_partial in [true, false] {
+        for c in 0..12 {
+            let is_full = grid[c].iter().all(|&x| x);
+            if prefer_partial && is_full {
+                continue;
+            }
+            if let Some(top_r) = partial_top_row_grid(grid, c, rem) {
+                return Some((c, top_r));
+            }
+        }
+    }
+    None
+}
+
+fn find_1ch_pick_grid(grid: &[[bool; 8]; 12], rem: usize) -> Option<(usize, usize)> {
+    // Priority 1: scattered / non-8ch-usable tips first
+    for c in 0..12 {
+        let any_t = grid[c].iter().any(|&x| x);
+        let all_t = grid[c].iter().all(|&x| x);
+        if !any_t || all_t {
+            continue;
+        }
+        if rem == 0 || partial_top_row_grid(grid, c, rem).is_none() {
+            if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+                return Some((c, r));
+            }
+        }
+    }
+    // Priority 2: any partial col
+    for c in 0..12 {
+        let any_t = grid[c].iter().any(|&x| x);
+        let all_t = grid[c].iter().all(|&x| x);
+        if any_t && !all_t {
+            if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+                return Some((c, r));
+            }
+        }
+    }
+    // Priority 3: any col
+    for c in 0..12 {
+        if let Some(r) = (0..8).find(|&i| grid[c][i]) {
+            return Some((c, r));
+        }
+    }
+    None
+}
+
+/// Simulates exact D2 1000 uL tip consumption (Step 1 1ch + p8 ALL + p8 PARTIAL + EtOH 1ch)
+/// matching MagListo v27 & DaBead v1. Returns (b4_spare_required, resulting_96_mask).
+pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str) -> (bool, String) {
+    let n = sample_count.clamp(1, 32) as usize;
+    let full_cols = n / 8;
+    let rem = n % 8;
+    let is_dabead = kit.eq_ignore_ascii_case("dabead");
+
+    let norm = normalize_mask_96(initial_mask);
+    let mut grid = [[false; 8]; 12];
+    for c in 0..12 {
+        for r in 0..8 {
+            grid[c][r] = norm.as_bytes()[c * 8 + r] == b'1';
+        }
+    }
+
+    let mut swapped_b4 = false;
+    let reset_b4 = |g: &mut [[bool; 8]; 12], sw: &mut bool| {
+        *sw = true;
+        *g = [[true; 8]; 12];
+    };
+
+    // Exact sequence of picks matching MagListo v27 / DaBead v1 (HS=True)
+    // 1) Step 1: n single tips
+    for _ in 0..n {
+        if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
+            grid[c][r] = false;
+        } else {
+            reset_b4(&mut grid, &mut swapped_b4);
+            if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
+                grid[c][r] = false;
+            }
+        }
+    }
+
+    // 2) Multi-channel steps (ALL + PARTIAL) + EtOH 1ch
+    let all_picks = if full_cols > 0 {
+        if is_dabead { 3 + 2 * full_cols } else { 4 + 2 * full_cols }
+    } else {
+        0
+    };
+    let partial_picks = if rem > 0 {
+        if full_cols == 0 {
+            if is_dabead { 5 } else { 6 }
+        } else if is_dabead {
+            7
+        } else {
+            9
+        }
+    } else {
+        0
+    };
+
+    for _ in 0..all_picks {
+        if let Some(c) = find_all_col_grid(&grid) {
+            grid[c] = [false; 8];
+        } else {
+            reset_b4(&mut grid, &mut swapped_b4);
+            if let Some(c) = find_all_col_grid(&grid) {
+                grid[c] = [false; 8];
+            }
+        }
+    }
+    for _ in 0..partial_picks {
+        if let Some((c, top_r)) = find_partial_pick_grid(&grid, rem) {
+            for r in top_r..top_r + rem {
+                grid[c][r] = false;
+            }
+        } else {
+            reset_b4(&mut grid, &mut swapped_b4);
+            if let Some((c, top_r)) = find_partial_pick_grid(&grid, rem) {
+                for r in top_r..top_r + rem {
+                    grid[c][r] = false;
+                }
+            }
+        }
+    }
+    // EtOH 1ch tip
+    if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
+        grid[c][r] = false;
+    } else {
+        reset_b4(&mut grid, &mut swapped_b4);
+        if let Some((c, r)) = find_1ch_pick_grid(&grid, rem) {
+            grid[c][r] = false;
+        }
+    }
+
+    let mut out = String::with_capacity(96);
+    for c in 0..12 {
+        for r in 0..8 {
+            out.push(if grid[c][r] { '1' } else { '0' });
+        }
+    }
+    (swapped_b4, out)
+}
+
+/// Simulates exact A2 200 uL tip consumption. Returns (c4_spare_required, resulting_96_mask).
+pub fn simulate_a2_bitmask_run(need_200_tips: i32, initial_mask: &str) -> (bool, String) {
+    let norm = normalize_mask_96(initial_mask);
+    let mut bits: Vec<bool> = norm.bytes().map(|b| b == b'1').collect();
+    let mut swapped_c4 = false;
+    for _ in 0..need_200_tips.max(0) {
+        if let Some(pos) = bits.iter().position(|&x| x) {
+            bits[pos] = false;
+        } else {
+            swapped_c4 = true;
+            bits = vec![true; 96];
+            bits[0] = false;
+        }
+    }
+    let out: String = bits.into_iter().map(|b| if b { '1' } else { '0' }).collect();
+    (swapped_c4, out)
+}
+
+async fn load_tip_state(pool: &sqlx::PgPool) -> (i32, i32, String, String) {
     let rows = sqlx::query_as::<_, TipInventoryRow>(
-        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, last_run_id, updated_at FROM tip_inventory",
+        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, present_mask, last_run_id, updated_at FROM tip_inventory",
     )
     .fetch_all(pool)
     .await
@@ -1972,14 +2212,18 @@ async fn load_tip_offsets(pool: &sqlx::PgPool) -> (i32, i32) {
 
     let mut d2_cols = 0;
     let mut a2_tips = 0;
+    let mut d2_mask = full_mask_96();
+    let mut a2_mask = full_mask_96();
     for r in rows {
         if r.rack_slot == "D2_1000" {
             d2_cols = r.used_cols.clamp(0, 12);
+            d2_mask = normalize_mask_96(&r.present_mask);
         } else if r.rack_slot == "A2_200" {
             a2_tips = r.used_tips.clamp(0, 96);
+            a2_mask = normalize_mask_96(&r.present_mask);
         }
     }
-    (d2_cols, a2_tips)
+    (d2_cols, a2_tips, d2_mask, a2_mask)
 }
 
 pub(crate) async fn record_tip_consumption(
@@ -1989,34 +2233,26 @@ pub(crate) async fn record_tip_consumption(
     sample_count: i32,
     elution_ul: i32,
 ) {
-    let (need_cols, need_1000_tips, need_200_tips) = estimate_tip_usage(kit, sample_count, elution_ul);
-    let (cur_d2_cols, cur_a2_tips) = load_tip_offsets(pool).await;
+    let (_, _, need_200_tips) = estimate_tip_usage(kit, sample_count, elution_ul);
+    let (_, _, cur_d2_mask, cur_a2_mask) = load_tip_state(pool).await;
 
-    // If D2 overflows 12 columns during the run, the protocol swaps in the B4 spare rack:
-    let (next_d2_cols, next_d2_tips) = if cur_d2_cols + need_cols > 12 {
-        let rem_from_b4 = (cur_d2_cols + need_cols - 12).min(12);
-        (rem_from_b4, (rem_from_b4 * 8).min(96))
-    } else {
-        let next_c = (cur_d2_cols + need_cols).min(12);
-        let next_t = ((cur_d2_cols * 8) + need_1000_tips).min(96);
-        (next_c, next_t)
-    };
-    // If A2 overflows 96 tips during the run, the protocol swaps in the C4 spare 200 uL rack:
-    let next_a2_tips = if cur_a2_tips + need_200_tips > 96 {
-        (cur_a2_tips + need_200_tips - 96).min(96)
-    } else {
-        (cur_a2_tips + need_200_tips).min(96)
-    };
+    let (_, next_d2_mask) = simulate_d2_bitmask_run(kit, sample_count, &cur_d2_mask);
+    let (_, next_a2_mask) = simulate_a2_bitmask_run(need_200_tips, &cur_a2_mask);
+
+    let next_d2_used_tips = 96 - mask_count_present(&next_d2_mask);
+    let next_d2_used_cols = 12 - mask_count_full_cols(&next_d2_mask);
+    let next_a2_used_tips = 96 - mask_count_present(&next_a2_mask);
 
     let _ = sqlx::query(
         r#"
         UPDATE tip_inventory
-        SET used_cols = $1, used_tips = $2, last_run_id = $3, updated_at = NOW()
+        SET used_cols = $1, used_tips = $2, present_mask = $3, last_run_id = $4, updated_at = NOW()
         WHERE rack_slot = 'D2_1000'
         "#,
     )
-    .bind(next_d2_cols)
-    .bind(next_d2_tips)
+    .bind(next_d2_used_cols)
+    .bind(next_d2_used_tips)
+    .bind(&next_d2_mask)
     .bind(run_id)
     .execute(pool)
     .await;
@@ -2024,11 +2260,13 @@ pub(crate) async fn record_tip_consumption(
     let _ = sqlx::query(
         r#"
         UPDATE tip_inventory
-        SET used_tips = $1, last_run_id = $2, updated_at = NOW()
+        SET used_tips = $1, used_cols = $2, present_mask = $3, last_run_id = $4, updated_at = NOW()
         WHERE rack_slot = 'A2_200'
         "#,
     )
-    .bind(next_a2_tips)
+    .bind(next_a2_used_tips)
+    .bind(next_a2_used_tips / 8)
+    .bind(&next_a2_mask)
     .bind(run_id)
     .execute(pool)
     .await;
@@ -2044,7 +2282,7 @@ async fn get_tip_status(
     let (need_cols, need_1000_tips, need_200_tips) = estimate_tip_usage(&kit, sample_count, elution_ul);
 
     let rows = sqlx::query_as::<_, TipInventoryRow>(
-        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, last_run_id, updated_at FROM tip_inventory",
+        "SELECT rack_slot, tip_type, capacity, used_tips, used_cols, present_mask, last_run_id, updated_at FROM tip_inventory",
     )
     .fetch_all(&state.pool)
     .await
@@ -2054,35 +2292,42 @@ async fn get_tip_status(
     let d2_row = rows.iter().find(|r| r.rack_slot == "D2_1000");
     let a2_row = rows.iter().find(|r| r.rack_slot == "A2_200");
 
-    let d2_used_cols = d2_row.map(|r| r.used_cols.clamp(0, 12)).unwrap_or(0);
-    let d2_used_tips = d2_row.map(|r| r.used_tips.clamp(0, 96)).unwrap_or(0);
-    let d2_rem_cols = (12 - d2_used_cols).max(0);
-    let d2_rem_tips = (96 - d2_used_tips).max(0);
-    let b4_spare_required = d2_rem_cols < need_cols;
+    let d2_mask = d2_row
+        .map(|r| normalize_mask_96(&r.present_mask))
+        .unwrap_or_else(full_mask_96);
+    let a2_mask = a2_row
+        .map(|r| normalize_mask_96(&r.present_mask))
+        .unwrap_or_else(full_mask_96);
 
-    let a2_used_tips = a2_row.map(|r| r.used_tips.clamp(0, 96)).unwrap_or(0);
-    let a2_rem_tips = (96 - a2_used_tips).max(0);
+    let d2_rem_tips = mask_count_present(&d2_mask);
+    let d2_used_tips = 96 - d2_rem_tips;
+    let d2_rem_cols = mask_count_full_cols(&d2_mask);
+    let d2_used_cols = 12 - d2_rem_cols;
+    let (b4_spare_required, _) = simulate_d2_bitmask_run(&kit, sample_count, &d2_mask);
+
+    let a2_rem_tips = mask_count_present(&a2_mask);
+    let a2_used_tips = 96 - a2_rem_tips;
     let c4_spare_required = a2_rem_tips < need_200_tips;
 
     let recommendation_ko = if c4_spare_required && b4_spare_required {
         format!(
-            "D2 1000 µL({}열 남음 < {}열) → B4 여분 1000 µL 필수 & A2 200 µL({}개 남음 < {}개) → C4 여분 200 µL 필수! (실행 중 자동 교체)",
-            d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
+            "D2 1000 µL(잔여 {}개) 멀티채널 팁 부족 → B4 여분 1000 µL 필수 & A2 200 µL({}개 < {}개) → C4 여분 200 µL 필수! (실행 중 자동 교체)",
+            d2_rem_tips, a2_rem_tips, need_200_tips
         )
     } else if b4_spare_required {
         format!(
-            "D2 1000 µL({}열 남음 < {}열 필요) → B4에 여분 1000 µL 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
-            d2_rem_cols, need_cols
+            "D2 1000 µL 현재 배치(잔여 {}개)만으로는 8채널 필수 블록이 부족합니다 → 아래 주황색 권장 위치에 팁을 채우거나 B4에 여분 1000 µL 팁랙을 올려두세요.",
+            d2_rem_tips
         )
     } else if c4_spare_required {
         format!(
-            "A2 200 µL({}개 남음 < {}개 필요) → C4에 여분 200 µL 팁랙을 꼭 올려두세요 (실행 중 자동 교체).",
+            "A2 200 µL({}개 남음 < {}개 필요) → 아래 권장 위치에 200 µL 팁을 채우거나 C4에 여분 200 µL 팁랙을 올려두세요.",
             a2_rem_tips, need_200_tips
         )
     } else {
         format!(
-            "현재 활성 팁랙만으로 충분합니다 (D2 {}열 남음/{}열 필요 · A2 {}개 남음/{}개 필요). B4(1000 µL)·C4(200 µL)에 여분을 두면 소진 시 자동 교체됩니다.",
-            d2_rem_cols, need_cols, a2_rem_tips, need_200_tips
+            "현재 체크된 팁 배치로 8채널 멀티채널 100% 실행 가능! (D2 {}개 남음 · A2 {}개 남음/{}개 필요). B4·C4 여분은 소진 시 자동 교체됩니다.",
+            d2_rem_tips, a2_rem_tips, need_200_tips
         )
     };
 
@@ -2101,6 +2346,7 @@ async fn get_tip_status(
             needed_tips: need_1000_tips,
             needed_cols: need_cols,
             needs_spare_or_refill: b4_spare_required,
+            present_mask: d2_mask,
             updated_at: d2_row.map(|r| r.updated_at).unwrap_or(now),
         },
         a2_200: TipRackSummary {
@@ -2114,6 +2360,7 @@ async fn get_tip_status(
             needed_tips: need_200_tips,
             needed_cols: (need_200_tips + 7) / 8,
             needs_spare_or_refill: c4_spare_required,
+            present_mask: a2_mask,
             updated_at: a2_row.map(|r| r.updated_at).unwrap_or(now),
         },
         b4_spare_required,
@@ -2128,24 +2375,54 @@ async fn set_tip_inventory(
     Json(input): Json<TipSetInput>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
-    if let Some(cols) = input.d2_used_cols {
-        let clamped = cols.clamp(0, 12);
+    if let Some(raw_mask) = input.d2_present_mask {
+        let mask = normalize_mask_96(&raw_mask);
+        let used_tips = 96 - mask_count_present(&mask);
+        let used_cols = 12 - mask_count_full_cols(&mask);
         sqlx::query(
-            "UPDATE tip_inventory SET used_cols = $1, used_tips = $2, updated_at = NOW() WHERE rack_slot = 'D2_1000'",
+            "UPDATE tip_inventory SET used_cols = $1, used_tips = $2, present_mask = $3, updated_at = NOW() WHERE rack_slot = 'D2_1000'",
         )
-        .bind(clamped)
-        .bind(clamped * 8)
+        .bind(used_cols)
+        .bind(used_tips)
+        .bind(&mask)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    } else if let Some(cols) = input.d2_used_cols {
+        let clamped = cols.clamp(0, 12) as usize;
+        let mask = format!("{}{}", "0".repeat(clamped * 8), "1".repeat((12 - clamped) * 8));
+        sqlx::query(
+            "UPDATE tip_inventory SET used_cols = $1, used_tips = $2, present_mask = $3, updated_at = NOW() WHERE rack_slot = 'D2_1000'",
+        )
+        .bind(clamped as i32)
+        .bind((clamped * 8) as i32)
+        .bind(&mask)
         .execute(&state.pool)
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
-    if let Some(tips) = input.a2_used_tips {
-        let clamped = tips.clamp(0, 96);
+
+    if let Some(raw_mask) = input.a2_present_mask {
+        let mask = normalize_mask_96(&raw_mask);
+        let used_tips = 96 - mask_count_present(&mask);
         sqlx::query(
-            "UPDATE tip_inventory SET used_tips = $1, used_cols = $2, updated_at = NOW() WHERE rack_slot = 'A2_200'",
+            "UPDATE tip_inventory SET used_tips = $1, used_cols = $2, present_mask = $3, updated_at = NOW() WHERE rack_slot = 'A2_200'",
         )
-        .bind(clamped)
-        .bind(clamped / 8)
+        .bind(used_tips)
+        .bind(used_tips / 8)
+        .bind(&mask)
+        .execute(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    } else if let Some(tips) = input.a2_used_tips {
+        let clamped = tips.clamp(0, 96) as usize;
+        let mask = format!("{}{}", "0".repeat(clamped), "1".repeat(96 - clamped));
+        sqlx::query(
+            "UPDATE tip_inventory SET used_tips = $1, used_cols = $2, present_mask = $3, updated_at = NOW() WHERE rack_slot = 'A2_200'",
+        )
+        .bind(clamped as i32)
+        .bind((clamped / 8) as i32)
+        .bind(&mask)
         .execute(&state.pool)
         .await
         .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -2160,21 +2437,26 @@ async fn reset_tip_inventory(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_admin(&headers, &state)?;
     let slot = input.rack_slot.trim().to_uppercase();
+    let full = full_mask_96();
     match slot.as_str() {
         "D2_1000" | "A2_200" => {
             sqlx::query(
-                "UPDATE tip_inventory SET used_tips = 0, used_cols = 0, updated_at = NOW() WHERE rack_slot = $1",
+                "UPDATE tip_inventory SET used_tips = 0, used_cols = 0, present_mask = $1, updated_at = NOW() WHERE rack_slot = $2",
             )
+            .bind(&full)
             .bind(&slot)
             .execute(&state.pool)
             .await
             .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         }
         "ALL" => {
-            sqlx::query("UPDATE tip_inventory SET used_tips = 0, used_cols = 0, updated_at = NOW()")
-                .execute(&state.pool)
-                .await
-                .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            sqlx::query(
+                "UPDATE tip_inventory SET used_tips = 0, used_cols = 0, present_mask = $1, updated_at = NOW()",
+            )
+            .bind(&full)
+            .execute(&state.pool)
+            .await
+            .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         }
         _ => {
             return Err(err_resp(
@@ -2189,6 +2471,23 @@ async fn reset_tip_inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_bitmask_encode_and_simulate() {
+        let full = full_mask_96();
+        assert_eq!(encode_mask_4x24(&full), [16777215; 4]);
+
+        // Minimal 29 tips (A1..E4) for MagListo n=4 should NOT require B4 spare!
+        let min4 = format!("{}{}", "1".repeat(29), "0".repeat(67));
+        let (swapped, after) = simulate_d2_bitmask_run("maglisto", 4, &min4);
+        assert!(!swapped, "minimal 29 tips for n=4 must run without B4 swap");
+        assert_eq!(mask_count_present(&after), 0);
+
+        // Checkerboard (48 tips, 0 contiguous blocks of 4) MUST flag B4 spare required!
+        let chk: String = (0..96).map(|i| if i % 2 == 0 { '1' } else { '0' }).collect();
+        let (swapped_chk, _) = simulate_d2_bitmask_run("maglisto", 4, &chk);
+        assert!(swapped_chk, "checkerboard cannot do 4-tip PARTIAL -> must need B4");
+    }
 
     #[test]
     fn test_estimate_tip_usage_maglisto_and_dabead() {

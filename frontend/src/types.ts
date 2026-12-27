@@ -126,6 +126,7 @@ export interface TipRackSummary {
   needed_tips: number;
   needed_cols: number;
   needs_spare_or_refill: boolean;
+  present_mask: string;
   updated_at: string;
 }
 

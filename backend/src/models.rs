@@ -210,6 +210,7 @@ pub struct TipInventoryRow {
     pub capacity: i32,
     pub used_tips: i32,
     pub used_cols: i32,
+    pub present_mask: String,
     pub last_run_id: Option<i64>,
     pub updated_at: DateTime<Utc>,
 }
@@ -226,6 +227,7 @@ pub struct TipRackSummary {
     pub needed_tips: i32,
     pub needed_cols: i32,
     pub needs_spare_or_refill: bool,
+    pub present_mask: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -258,7 +260,9 @@ pub struct TipResetInput {
 
 #[derive(Debug, Deserialize)]
 pub struct TipSetInput {
-    pub d2_used_cols: Option<i32>, // 0..=12
-    pub a2_used_tips: Option<i32>, // 0..=96
+    pub d2_used_cols: Option<i32>,      // 0..=12
+    pub a2_used_tips: Option<i32>,      // 0..=96
+    pub d2_present_mask: Option<String>, // 96-char '0'/'1' column-major
+    pub a2_present_mask: Option<String>, // 96-char '0'/'1' column-major
 }
 

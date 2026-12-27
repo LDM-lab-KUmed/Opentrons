@@ -178,7 +178,12 @@ export const api = {
       adminPin,
     ),
   setTipInventory: (
-    payload: { d2_used_cols?: number; a2_used_tips?: number },
+    payload: {
+      d2_used_cols?: number;
+      a2_used_tips?: number;
+      d2_present_mask?: string;
+      a2_present_mask?: string;
+    },
     adminPin: string,
   ) =>
     apiFetch<{ ok: boolean }>(

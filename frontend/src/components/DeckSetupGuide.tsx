@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 import type { AssayType, TipStatusResponse } from '../types';
+import { TipRackPlanner } from './TipRackPlanner';
 
 export type GuideKitKey = 'maglisto' | 'dabead' | 'pcr' | 'gel' | 'midiprep';
 
@@ -328,7 +329,6 @@ export const DeckSetupGuide: React.FC<Props> = ({
 
   const nSamples = Math.max(1, Math.min(32, sampleCount));
   const [tipStatus, setTipStatus] = useState<TipStatusResponse | null>(null);
-  const [tipResetBusy, setTipResetBusy] = useState(false);
 
   const loadTipStatus = useCallback(() => {
     if (!isMiniprep) return;
@@ -341,32 +341,6 @@ export const DeckSetupGuide: React.FC<Props> = ({
   useEffect(() => {
     loadTipStatus();
   }, [loadTipStatus]);
-
-  const handleResetTips = async (slot: 'D2_1000' | 'A2_200' | 'ALL') => {
-    if (tipResetBusy) return;
-    setTipResetBusy(true);
-    try {
-      await api.resetTipInventory(slot, adminPin);
-      loadTipStatus();
-    } catch {
-      // PIN required or network issue
-    } finally {
-      setTipResetBusy(false);
-    }
-  };
-
-  const handleSetTips = async (payload: { d2_used_cols?: number; a2_used_tips?: number }) => {
-    if (tipResetBusy || !adminPin) return;
-    setTipResetBusy(true);
-    try {
-      await api.setTipInventory(payload, adminPin);
-      loadTipStatus();
-    } catch {
-      // PIN required or network issue
-    } finally {
-      setTipResetBusy(false);
-    }
-  };
   const sampleWells = describeSampleWells(nSamples);
   const tubeCountInA1 = isMaglisto ? Math.min(18, nSamples) : Math.min(24, nSamples);
   const etohTubeLimit = isDabead ? 22 : 18;
@@ -533,146 +507,14 @@ export const DeckSetupGuide: React.FC<Props> = ({
       </div>
 
       {isMiniprep && tipStatus && (
-        <div className="tip-inventory-box">
-          <div
-            className={`banner ${
-              tipStatus.b4_spare_required || tipStatus.c4_spare_required ? 'warn' : 'ok'
-            }`}
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 10,
-              flexWrap: 'wrap',
-              marginBottom: 10,
-            }}
-          >
-            <div style={{ fontSize: 12.8 }}>
-              <strong>이전 실행 기반 팁 잔량 자동 탐색:</strong> {tipStatus.recommendation_ko}
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                disabled={tipResetBusy || !adminPin}
-                title={adminPin ? 'D2에 새 1000 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
-                onClick={() => handleResetTips('D2_1000')}
-              >
-                D2 새 팁랙 (12/12열)
-              </button>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                disabled={tipResetBusy || !adminPin}
-                title={adminPin ? 'A2에 새 200 µL 팁랙(96개) 장착 후 리셋' : '상단 담당자 PIN 입력 필요'}
-                onClick={() => handleResetTips('A2_200')}
-              >
-                A2 새 팁랙 (96/96개)
-              </button>
-            </div>
-          </div>
-
-          <div className="tip-map-grid">
-            {/* D2 1000 uL 12-Column Visual Map */}
-            <div className="tip-map-card">
-              <div className="tip-map-header">
-                <strong>D2 1000 µL 팁랙 잔여 위치 (여분: B4)</strong>
-                <span>
-                  남음 <strong>{tipStatus.d2_1000.remaining_cols}/12열</strong> · 이번 필요{' '}
-                  <strong>{tipStatus.d2_1000.needed_cols}열</strong>
-                </span>
-              </div>
-              <div className="tip-cols-strip">
-                {Array.from({ length: 12 }, (_, c) => {
-                  const isUsed = c < tipStatus.d2_1000.used_cols;
-                  const isPlanned =
-                    !isUsed && c < tipStatus.d2_1000.used_cols + tipStatus.d2_1000.needed_cols;
-                  const cls = isUsed ? 'used' : isPlanned ? 'planned' : 'avail';
-                  return (
-                    <button
-                      key={c}
-                      type="button"
-                      className={`tip-col-cell ${cls}`}
-                      disabled={tipResetBusy || !adminPin}
-                      title={
-                        adminPin
-                          ? `클릭 시 1~${c + 1}열을 '사용됨'으로 보정 (현재 ${c + 1}열: ${isUsed ? '비어있음' : isPlanned ? '이번 실행 사용 예정' : '여유'})`
-                          : '상단 담당자 PIN 입력 후 클릭해 실제 팁랙과 동기화 가능'
-                      }
-                      onClick={() => handleSetTips({ d2_used_cols: isUsed ? c : c + 1 })}
-                    >
-                      <span>{c + 1}</span>
-                      <small>{isUsed ? '✕' : isPlanned ? '▶' : '●'}</small>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="tip-map-legend">
-                <span><i className="dot used" />비어있음</span>
-                <span><i className="dot planned" />이번 실행 사용</span>
-                <span><i className="dot avail" />남아있음</span>
-                <span style={{ marginLeft: 'auto', color: '#64748b' }}>
-                  {adminPin ? '열 클릭으로 실제 랙과 보정' : 'PIN 해제 시 수동 보정'}
-                </span>
-              </div>
-            </div>
-
-            {/* A2 200 uL 96-Well Visual Map */}
-            <div className="tip-map-card">
-              <div className="tip-map-header">
-                <strong>A2 200 µL 팁랙 잔여 위치 (여분: C4)</strong>
-                <span>
-                  남음 <strong>{tipStatus.a2_200.remaining_tips}/96개</strong> · 이번 필요{' '}
-                  <strong>{tipStatus.a2_200.needed_tips}개</strong>
-                </span>
-              </div>
-              <div className="tip-96-mini">
-                {Array.from({ length: 8 }, (_, r) =>
-                  Array.from({ length: 12 }, (_, c) => {
-                    const idx = c * 8 + r; // column-major order matching protocol p1_200_queue!
-                    const isUsed = idx < tipStatus.a2_200.used_tips;
-                    const isPlanned =
-                      !isUsed && idx < tipStatus.a2_200.used_tips + tipStatus.a2_200.needed_tips;
-                    const cls = isUsed ? 'used' : isPlanned ? 'planned' : 'avail-200';
-                    return (
-                      <span
-                        key={`${r}-${c}`}
-                        className={`tip-mini-dot ${cls}`}
-                        title={`${String.fromCharCode(65 + r)}${c + 1} (${isUsed ? '비어있음' : isPlanned ? '이번 실행 사용 예정' : '남아있음'})`}
-                      />
-                    );
-                  }),
-                )}
-              </div>
-              <div className="tip-map-legend">
-                <span><i className="dot used" />비어있음({tipStatus.a2_200.used_tips})</span>
-                <span><i className="dot planned" />이번 사용({tipStatus.a2_200.needed_tips})</span>
-                <span><i className="dot avail-200" />남음({tipStatus.a2_200.remaining_tips})</span>
-                {adminPin && (
-                  <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    비어있는 칸:
-                    <input
-                      type="number"
-                      min={0}
-                      max={96}
-                      value={tipStatus.a2_200.used_tips}
-                      disabled={tipResetBusy}
-                      onChange={(e) =>
-                        handleSetTips({ a2_used_tips: Math.max(0, Math.min(96, Number(e.target.value) || 0)) })
-                      }
-                      style={{ width: 52, padding: '2px 4px', fontSize: 11.5, textAlign: 'center' }}
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
-          </div>
-          <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 6 }}>
-            ※ Opentrons Flex에는 팁랙 카메라 스캔 기능이 없어, 서버 DB가 완료된 실행 기록을 자동 추적합니다. 수동으로 팁을 빼거나 교체했다면 위 지도에서 클릭해 바로 동기화하세요.
-          </div>
-        </div>
+        <TipRackPlanner
+          kit={isDabead ? 'dabead' : 'maglisto'}
+          sampleCount={nSamples}
+          elutionVolumeUl={estTarget}
+          tipStatus={tipStatus}
+          adminPin={adminPin}
+          onUpdated={loadTipStatus}
+        />
       )}
 
       {/* SECTION 1: Visual 4x4 Opentrons Flex Deck Diagram */}

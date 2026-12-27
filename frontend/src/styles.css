@@ -1940,4 +1940,133 @@ tbody tr:hover {
   vertical-align: middle;
 }
 
+.tip-toolbar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.tip-96-editor {
+  display: grid;
+  grid-template-columns: 18px repeat(12, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+  padding: 6px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  user-select: none;
+}
+
+.tip-96-corner {
+  width: 18px;
+  height: 18px;
+}
+
+.tip-96-col-hdr {
+  border: none;
+  background: transparent;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #334155;
+  padding: 2px 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tip-96-col-hdr:hover:not(:disabled) {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.tip-96-col-hdr:disabled {
+  cursor: default;
+}
+
+.tip-96-row-hdr {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #64748b;
+  text-align: center;
+}
+
+.tip-96-well {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-width: 22px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 2px solid #cbd5e1;
+  background: #ffffff;
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.12s ease;
+}
+
+.tip-96-well:hover:not(:disabled) {
+  transform: scale(1.16);
+}
+
+.tip-96-well:disabled {
+  cursor: default;
+}
+
+.tip-96-well.empty {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.tip-96-well.present {
+  background: #86efac;
+  border-color: #22c55e;
+}
+
+.tip-96-well.present-200 {
+  background: #fde047;
+  border-color: #ca8a04;
+}
+
+.tip-96-well.sim-all,
+.tip-map-legend .dot.sim-all {
+  background: #16a34a;
+  border-color: #14532d;
+}
+
+.tip-96-well.sim-partial,
+.tip-96-well.sim-200,
+.tip-map-legend .dot.sim-partial {
+  background: #2563eb;
+  border-color: #1e3a8a;
+}
+
+.tip-96-well.sim-1ch,
+.tip-map-legend .dot.sim-1ch {
+  background: #9333ea;
+  border-color: #581c87;
+}
+
+.tip-96-well.blocked,
+.tip-map-legend .dot.blocked {
+  background: #ef4444;
+  border-color: #7f1d1d;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.3);
+}
+
+.tip-96-well.req-missing {
+  background: #ffedd5;
+  border: 2px dashed #ea580c;
+  box-shadow: 0 0 0 2px rgba(234, 88, 12, 0.22);
+}
+
+.tip-96-well.req-hint {
+  border: 1.5px dashed #94a3b8;
+}
+
+.tip-map-legend .dot.req-ring {
+  background: #ffedd5;
+  border: 2px dashed #ea580c;
+}
+
+
 
