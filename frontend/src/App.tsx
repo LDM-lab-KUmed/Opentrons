@@ -2204,7 +2204,12 @@ export const App: React.FC = () => {
                         <td>
                           <strong>{r.protocol_name || assayLabelKo(r.assay_type)}</strong>
                         </td>
-                        <td>{r.sample_count}개</td>
+                        <td>
+                          {r.sample_count}개
+                          {r.elution_volume_ul ? (
+                            <span style={{ color: '#64748b', fontSize: 12 }}> · {r.elution_volume_ul} µL</span>
+                          ) : null}
+                        </td>
                         <td>{r.triggered_by}</td>
                         <td>
                           <span className={`pill ${r.status}`}>{runStatusKo(r.status)}</span>

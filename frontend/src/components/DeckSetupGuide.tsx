@@ -432,7 +432,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
       slot: 'B4',
       title: tipStatus?.b4_spare_required ? '★ 여분 1000 µL 팁랙 필수!' : '여분 1000 µL 팁랙 #2',
       sub: tipStatus?.b4_spare_required
-        ? `D2 잔여(${tipStatus.d2_1000.remaining_cols}열) 부족 → 실행 중 B4에서 자동 스왑!`
+        ? `D2 잔여(${tipStatus.d2_1000.remaining_tips}개) 부족 또는 1랙 초과 → 실행 중 B4에서 자동 스왑!`
         : '뚜껑 제거 · D2 1000 µL 소진 시 자동 교체',
       kind: tipStatus?.b4_spare_required ? 'reagent' : 'staging',
       icon: 'tip1000',
@@ -458,11 +458,13 @@ export const DeckSetupGuide: React.FC<Props> = ({
       slot: 'D2',
       title: '1000 µL 팁랙 #1 (활성)',
       sub: tipStatus
-        ? `잔여 ${tipStatus.d2_1000.remaining_cols}/12열 (${tipStatus.d2_1000.remaining_tips}개 · 필요 ${tipStatus.d2_1000.needed_cols}열)`
+        ? tipStatus.b4_spare_required
+          ? `잔여 ${tipStatus.d2_1000.remaining_tips}/96개 (필요 ${tipStatus.d2_1000.needed_tips}개 · B4 자동 스왑 예정)`
+          : `잔여 ${tipStatus.d2_1000.remaining_tips}/96개 (필요 ${tipStatus.d2_1000.needed_tips}개 · 8채널 준비 완료 ✓)`
         : '뚜껑 제거 · 1채널+8채널 공용',
       kind: 'tip1000',
       icon: 'tip1000',
-      badge: '1000µL 활성',
+      badge: tipStatus?.b4_spare_required ? 'B4 스왑 예정' : '1000µL 활성',
     },
     { slot: 'D3', title: 'Trash Bin (쓰레기통)', sub: '팁 통 비워두기', kind: 'waste', icon: 'trash', badge: '폐기' },
     { slot: 'D4', title: '미장착 슬롯', sub: '비어 있음', kind: 'empty', icon: 'unused' },

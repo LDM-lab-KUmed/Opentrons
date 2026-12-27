@@ -24,7 +24,7 @@ pub struct AppState {
 
 fn parse_kst_datetime(date: NaiveDate, hhmm: &str, fallback_h: u32, fallback_m: u32) -> DateTime<Utc> {
     let time = NaiveTime::parse_from_str(hhmm, "%H:%M")
-        .unwrap_or_else(|_| NaiveTime::from_hms_opt(fallback_h, fallback_m, 0).unwrap());
+        .unwrap_or_else(|_| NaiveTime::from_hms_opt(fallback_h, fallback_m, 0).unwrap_or(NaiveTime::MIN));
     let naive_dt = date.and_time(time);
     Seoul
         .from_local_datetime(&naive_dt)
@@ -460,11 +460,12 @@ pub fn spawn_background_poller(state: AppState) {
                     .await;
 
                     if new_status == "succeeded"
+                        && run.assay_type == "miniprep"
                         && update_res.as_ref().map(|r| r.rows_affected()).unwrap_or(0) > 0
                     {
-                        let kit_key = crate::routes::detect_kit_key("", &run.protocol_name);
+                        let kit_key = crate::tips::detect_kit_key("", &run.protocol_name);
                         let eff_elution = run.elution_volume_ul.clamp(15, 100);
-                        crate::routes::record_tip_consumption(
+                        crate::tips::record_tip_consumption(
                             &state.pool,
                             run.id,
                             kit_key,

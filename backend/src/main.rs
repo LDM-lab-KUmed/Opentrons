@@ -3,6 +3,7 @@ mod models;
 mod poller;
 mod robot_client;
 mod routes;
+mod tips;
 mod well_mapper;
 
 use std::sync::atomic::AtomicBool;

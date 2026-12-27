@@ -328,7 +328,15 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
 
   const readyOnD2 =
     missingAll === 0 && missingPartial === 0 && missing1ch === 0 && !needsPreReserveSwap;
-  return { simRole, readyOnD2, missingAll, missingPartial, missing1ch, blockedCount };
+  return {
+    simRole,
+    readyOnD2,
+    needsPreReserveSwap,
+    missingAll,
+    missingPartial,
+    missing1ch,
+    blockedCount,
+  };
 }
 
 export const TipRackPlanner: React.FC<Props> = ({
@@ -380,26 +388,27 @@ export const TipRackPlanner: React.FC<Props> = ({
     [adminPin, onUpdated],
   );
 
-  useEffect(() => {
-    const onPointerUp = () => {
-      if (!dragRef.current) return;
-      const finishedRack = dragRef.current.rack;
-      dragRef.current = null;
-      if (adminPin) {
-        persistMasks(
-          d2LatestRef.current,
-          a2LatestRef.current,
-          finishedRack === 'd2' ? 'D2 1000 µL 팁 위치 저장됨 ✓' : 'A2 200 µL 팁 위치 저장됨 ✓',
-        );
-      }
-    };
-    window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
-    return () => {
-      window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
-    };
+  const finishDrag = useCallback(() => {
+    if (!dragRef.current) return;
+    const finishedRack = dragRef.current.rack;
+    dragRef.current = null;
+    if (adminPin) {
+      persistMasks(
+        d2LatestRef.current,
+        a2LatestRef.current,
+        finishedRack === 'd2' ? 'D2 1000 µL 팁 위치 저장됨 ✓' : 'A2 200 µL 팁 위치 저장됨 ✓',
+      );
+    }
   }, [adminPin, persistMasks]);
+
+  useEffect(() => {
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
+    return () => {
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', finishDrag);
+    };
+  }, [finishDrag]);
 
   const recD2 = useMemo(() => buildRecommendedD2Template(kit, sampleCount), [kit, sampleCount]);
   const simD2 = useMemo(() => simulateUserD2Mask(kit, sampleCount, d2Bits), [kit, sampleCount, d2Bits]);
@@ -444,8 +453,12 @@ export const TipRackPlanner: React.FC<Props> = ({
     }
   };
 
-  const paintCell = (rack: 'd2' | 'a2', idx: number) => {
+  const paintCell = (rack: 'd2' | 'a2', idx: number, e: React.PointerEvent) => {
     if (!dragRef.current || dragRef.current.rack !== rack) return;
+    if (e.pointerType === 'mouse' && e.buttons !== 1) {
+      finishDrag();
+      return;
+    }
     const val = dragRef.current.value;
     if (rack === 'd2') {
       setD2Bits((prev) => {
@@ -517,6 +530,17 @@ export const TipRackPlanner: React.FC<Props> = ({
           ? '1팁(SINGLE) 모드'
           : `부분 ${rem}채널 동시 피펫팅`;
 
+  const d2ShortageParts = [
+    simD2.missingAll > 0 ? `8채널 ${simD2.missingAll}열` : null,
+    simD2.missingPartial > 0 ? `부분${rem}채널 ${simD2.missingPartial}블록` : null,
+    simD2.missing1ch > 0 ? `1채널 ${simD2.missing1ch}개` : null,
+  ].filter(Boolean);
+  const d2WarnText = !simD2.readyOnD2
+    ? d2ShortageParts.length > 0
+      ? `D2 부족(${d2ShortageParts.join(' · ')} → 채우거나 B4 여분 자동 스왑)`
+      : `D2 1랙 파킹 예약 초과(필요 ${tipStatus.d2_1000.needed_tips}개) → B4 여분 1000 µL 필수 (자동 스왑)`
+    : null;
+
   return (
     <div className="tip-inventory-box">
       <div
@@ -534,14 +558,14 @@ export const TipRackPlanner: React.FC<Props> = ({
           <strong>
             {simD2.readyOnD2 && a2Ready
               ? '✅ 8채널 멀티채널 100% 준비 완료!'
-              : '⚠️ 팁 배치 확인 필요 (아래 주황색 점선 위치에 팁을 꽂거나 B4/C4 여분 배치):'}
+              : d2ShortageParts.length === 0 && simD2.needsPreReserveSwap && a2Ready
+                ? '📦 B4 여분 1000 µL 팁랙 배치 필수 (자동 스왑 예정):'
+                : '⚠️ 팁 배치 확인 필요 (아래 주황색 점선 위치에 팁을 꽂거나 B4/C4 여분 배치):'}
           </strong>{' '}
           {simD2.readyOnD2 && a2Ready
             ? `현재 체크된 팁 위치만으로 [${modeBadge}] 충돌 없이 실행됩니다. (D2 ${d2PresentCount}개 · A2 ${a2PresentCount}개)`
             : [
-                !simD2.readyOnD2
-                  ? `D2 부족(${simD2.missingAll > 0 ? `8채널 ${simD2.missingAll}열 ` : ''}${simD2.missingPartial > 0 ? `부분${rem}채널 ${simD2.missingPartial}블록 ` : ''}${simD2.missing1ch > 0 ? `1채널 ${simD2.missing1ch}개` : ''}→ 채우거나 B4 여분 자동 스왑)`
-                  : null,
+                d2WarnText,
                 !a2Ready
                   ? `A2 200 µL ${need200 - a2PresentCount}개 부족 (채우거나 C4 여분 자동 스왑)`
                   : null,
@@ -573,8 +597,8 @@ export const TipRackPlanner: React.FC<Props> = ({
               </span>
             </div>
             <span>
-              체크됨 <strong>{d2PresentCount}/96</strong> · 권장 최소{' '}
-              <strong>{recD2.requiredBits.filter(Boolean).length}개</strong>
+              체크됨 <strong>{d2PresentCount}/96</strong> · 이번 필요{' '}
+              <strong>{tipStatus.d2_1000.needed_tips}개</strong>
             </span>
           </div>
 
@@ -658,7 +682,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                         e.preventDefault();
                         toggleCell('d2', idx, true);
                       }}
-                      onPointerEnter={() => paintCell('d2', idx)}
+                      onPointerEnter={(e) => paintCell('d2', idx, e)}
                       title={`${rowChar}${c + 1} | ${
                         present ? '팁 있음' : '비어있음'
                       }${
@@ -783,7 +807,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                         e.preventDefault();
                         toggleCell('a2', idx, true);
                       }}
-                      onPointerEnter={() => paintCell('a2', idx)}
+                      onPointerEnter={(e) => paintCell('a2', idx, e)}
                       title={`${rowChar}${c + 1} | ${
                         present ? (isPlanned ? '팁 있음 → 이번 실행 사용' : '여유 팁 있음') : '비어있음'
                       }`}
