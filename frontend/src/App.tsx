@@ -18,6 +18,7 @@ import type {
   Protocol,
   ProtocolBatchMode,
   RobotLog,
+  RunProgressEvent,
   RunRecord,
 } from './types';
 
@@ -26,6 +27,73 @@ type ReservationSubTab = 'apply' | 'operate';
 
 const QUICK_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16];
 const ALL_SAMPLE_COUNTS = Array.from({ length: 32 }, (_, i) => i + 1);
+
+const MAGLISTO_SHORT_STAGES = [
+  '1. PM1 현탁',
+  '2. P2 용균',
+  '3. PC 중화',
+  '4. 자석 정제',
+  '5. PB+Bead 결합',
+  '6. EtOH 세척×2',
+  '7. WE·건조',
+  '8. 60°C 용출·회수',
+];
+
+const DABEAD_SHORT_STAGES = [
+  '1. P1 현탁',
+  '2. P2 용균',
+  '3. N3 중화·정제',
+  '4. 상층액 이송',
+  '5. DaBead 결합',
+  '6. EtOH 세척·건조',
+  '7. 56°C 용출·회수',
+];
+
+function getStageShortLabels(run: RunRecord): string[] {
+  const isDabead = resolveGuideKitKey(run.protocol_name, '') === 'dabead' || run.total_steps === 7;
+  if (isDabead && (run.assay_type === 'miniprep' || run.total_steps === 7)) {
+    return DABEAD_SHORT_STAGES;
+  }
+  if (run.assay_type === 'miniprep' || run.total_steps === 8) {
+    return MAGLISTO_SHORT_STAGES;
+  }
+  return [];
+}
+
+function formatDurationSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m > 0 ? `${m}분 ${String(rem).padStart(2, '0')}초` : `${rem}초`;
+}
+
+function estimateMiniprepDurationSec(run: RunRecord): number | null {
+  if (run.assay_type !== 'miniprep') return null;
+  const isDabead = resolveGuideKitKey(run.protocol_name, '') === 'dabead';
+  return Math.round((isDabead ? 930 : 990) + Math.max(1, run.sample_count) * (isDabead ? 26 : 28));
+}
+
+function describeFinalTubePickupKo(run: RunRecord): string {
+  if (run.assay_type !== 'miniprep') {
+    return '덱 최종 회수 플레이트/튜브랙 확인';
+  }
+  const isDabead = resolveGuideKitKey(run.protocol_name, '') === 'dabead';
+  const n = Math.max(1, run.sample_count);
+  if (!isDabead) {
+    if (n <= 8) {
+      const slots = ['A4', 'B4', 'C4', 'D4', 'A5', 'B5', 'C5', 'D5'].slice(0, n);
+      const rangeStr = slots.length === 1 ? slots[0] : `${slots[0]}~${slots[slots.length - 1]}`;
+      return `A1 24구 튜브랙 ${n <= 4 ? '4열' : '4~5열'} (${rangeStr} · ${n}개 1.7 mL 튜브)`;
+    }
+    return `A1 교체 장착한 새 1.7 mL 회수 튜브랙 (1~${n}번)`;
+  }
+  if (n <= 12) {
+    const slots = ['A4', 'B4', 'C4', 'D4', 'A5', 'B5', 'C5', 'D5', 'A6', 'B6', 'C6', 'D6'].slice(0, n);
+    const rangeStr = slots.length === 1 ? slots[0] : `${slots[0]}~${slots[slots.length - 1]}`;
+    return `A1 24구 튜브랙 우측 회수 열 (${rangeStr} · ${n}개 1.7 mL 튜브)`;
+  }
+  return `A1 교체 장착한 새 1.7 mL 회수 튜브랙 (1~${n}번)`;
+}
 
 const ASSAY_META: Array<{
   key: AssayType;
@@ -415,6 +483,12 @@ export const App: React.FC = () => {
   }, [protocols]);
 
   const [tipRefreshKey, setTipRefreshKey] = useState(0);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [dismissedResultRunId, setDismissedResultRunId] = useState<number | null>(() => {
+    const raw = localStorage.getItem('opentrons_dismissed_result_run_id');
+    const parsed = raw ? Number(raw) : NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+  });
   const selectedBatchIdRef = useRef<number | null>(selectedBatchId);
   selectedBatchIdRef.current = selectedBatchId;
   const refreshHistoryRef = useRef(refreshHistory);
@@ -434,6 +508,55 @@ export const App: React.FC = () => {
     const onTipsOnly = () => {
       setTipRefreshKey((k) => k + 1);
     };
+    const onRunProgress = (ev: Event) => {
+      try {
+        const msgEv = ev as MessageEvent<string>;
+        const outer = JSON.parse(msgEv.data) as { message?: string | null };
+        if (!outer.message) return;
+        const prog = JSON.parse(outer.message) as RunProgressEvent;
+        let foundInList = false;
+        setRecentRuns((prev) => {
+          foundInList = prev.some((r) => r.id === prog.run_id);
+          if (!foundInList) return prev;
+          return prev.map((r) =>
+            r.id === prog.run_id
+              ? {
+                  ...r,
+                  status: prog.status || r.status,
+                  progress_pct: prog.progress_pct,
+                  current_step: prog.current_step,
+                  total_steps: prog.total_steps,
+                  step_title: prog.step_title,
+                  step_detail: prog.step_detail,
+                  executed_commands: prog.executed_commands,
+                }
+              : r,
+          );
+        });
+        if (!foundInList) {
+          refreshCore();
+        }
+        setDetail((prev) =>
+          prev && prev.latest_run && prev.latest_run.id === prog.run_id
+            ? {
+                ...prev,
+                latest_run: {
+                  ...prev.latest_run,
+                  status: prog.status || prev.latest_run.status,
+                  progress_pct: prog.progress_pct,
+                  current_step: prog.current_step,
+                  total_steps: prog.total_steps,
+                  step_title: prog.step_title,
+                  step_detail: prog.step_detail,
+                  executed_commands: prog.executed_commands,
+                },
+              }
+            : prev,
+        );
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    };
     const onRobotError = () => {
       onEvent();
       api
@@ -450,6 +573,7 @@ export const App: React.FC = () => {
     es.addEventListener('run_staged', onRunOrTipChange);
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onRunOrTipChange);
+    es.addEventListener('run_progress', onRunProgress);
     es.addEventListener('tips_updated', onTipsOnly);
     es.addEventListener('plate_updated', onTipsOnly);
     es.addEventListener('robot_error', onRobotError);
@@ -498,6 +622,39 @@ export const App: React.FC = () => {
       ) ?? null,
     [recentRuns],
   );
+
+  // 1-second live elapsed clock + 5-second proxy-safe fallback sync while a run is active
+  useEffect(() => {
+    if (!activeRun) return;
+    setNowMs(Date.now());
+    let ticks = 0;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+      ticks += 1;
+      if (ticks % 5 === 0 && !document.hidden) {
+        refreshCore();
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeRun, refreshCore]);
+
+  const latestFinishedRun = useMemo(() => {
+    if (activeRun || recentRuns.length === 0) return null;
+    const latest = recentRuns[0];
+    if (!['succeeded', 'failed', 'stopped'].includes(latest.status)) return null;
+    if (dismissedResultRunId === latest.id) return null;
+    const refIso = latest.ended_at ?? latest.started_at;
+    const endedTs = new Date(refIso).getTime();
+    if (Number.isFinite(endedTs) && Date.now() - endedTs > 24 * 3600 * 1000) {
+      return null;
+    }
+    return latest;
+  }, [activeRun, recentRuns, dismissedResultRunId]);
+
+  const dismissResultBanner = useCallback((runId: number) => {
+    setDismissedResultRunId(runId);
+    localStorage.setItem('opentrons_dismissed_result_run_id', String(runId));
+  }, []);
 
   const isMockEnv = Boolean(
     meta?.robot_url.includes('mock') || meta?.robot_url.includes('localhost'),
@@ -914,58 +1071,243 @@ export const App: React.FC = () => {
       {errorMsg && <div className="banner error">{errorMsg}</div>}
       {notice && <div className="banner info">{notice}</div>}
 
-      {/* Global Active Robot Banner (visible across tabs whenever Flex is staged/running/paused) */}
-      {activeRun && (
-        <div
-          className={`banner ${
-            activeRun.status === 'awaiting-recovery'
-              ? 'error'
-              : activeRun.status === 'idle'
-                ? 'info'
-                : 'warn'
-          }`}
-        >
-          <div>
-            <strong>
-              {activeRun.status === 'idle'
-                ? `프로토콜 전송 완료 · 설정 확인 대기 (#${activeRun.id})`
-                : `진행 중인 로봇 작업 (#${activeRun.id})`}
-            </strong>{' '}
-            · {activeRun.run_mode === 'quick' ? '즉시 전송' : '예약 배치'} ·{' '}
-            <strong>{activeRun.protocol_name || assayLabelKo(activeRun.assay_type)}</strong> (
-            {activeRun.sample_count}개) ·{' '}
-            <span className={`pill ${activeRun.status}`}>
-              {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
-            </span>{' '}
-            · 담당자: {activeRun.triggered_by}
-            {activeRun.status === 'idle' && (
-              <div style={{ fontSize: 12.5, marginTop: 4, opacity: 0.9 }}>
-                Opentrons App 또는 Flex 터치스크린에서 셋팅을 확인한 뒤, 장비에서 시작하거나 오른쪽 <strong>[로봇 시작]</strong>을 누르세요.
+      {/* Global Live Active Robot Monitor Card (real-time progress bar + stages + live action) */}
+      {activeRun && (() => {
+        const pct = Math.max(0, Math.min(100, activeRun.progress_pct ?? 0));
+        const curStep = activeRun.current_step ?? 0;
+        const totSteps = activeRun.total_steps ?? 0;
+        const stageLabels = getStageShortLabels(activeRun);
+        const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(activeRun.started_at).getTime()) / 1000));
+        const estSec = estimateMiniprepDurationSec(activeRun);
+        const cardVariant =
+          activeRun.status === 'awaiting-recovery'
+            ? 'recovery'
+            : activeRun.status === 'idle'
+              ? 'idle'
+              : activeRun.status === 'paused'
+                ? 'paused'
+                : 'running';
+        const isPauseWait =
+          activeRun.status === 'paused' || Boolean(activeRun.step_detail?.startsWith('⏸'));
+
+        return (
+          <div className={`run-monitor-card ${cardVariant}`}>
+            <div className="run-monitor-head">
+              <div>
+                <div className="run-monitor-title-row">
+                  <span
+                    className={`run-live-dot ${
+                      activeRun.status === 'idle'
+                        ? 'idle'
+                        : activeRun.status === 'paused'
+                          ? 'paused'
+                          : ''
+                    }`}
+                  />
+                  <strong>
+                    {activeRun.status === 'idle'
+                      ? `프로토콜 전송 완료 · 설정 확인 대기 (#${activeRun.id})`
+                      : `실시간 로봇 진행 현황 (#${activeRun.id})`}
+                  </strong>
+                  <span className={`pill ${activeRun.status}`}>
+                    {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
+                  </span>
+                  <span>
+                    · {activeRun.run_mode === 'quick' ? '즉시 실행' : '예약 배치'} ·{' '}
+                    <strong>{activeRun.protocol_name || assayLabelKo(activeRun.assay_type)}</strong> (
+                    {activeRun.sample_count}개
+                    {activeRun.elution_volume_ul ? ` · ${activeRun.elution_volume_ul} µL` : ''}) · 담당자:{' '}
+                    {activeRun.triggered_by}
+                  </span>
+                </div>
+              </div>
+              <div className="btn-row">
+                <button
+                  className={activeRun.status === 'idle' ? 'btn btn-primary' : 'btn btn-warn'}
+                  onClick={() =>
+                    handleRunAction(activeRun.id, activeRun.status === 'running' ? 'pause' : 'play')
+                  }
+                >
+                  {activeRun.status === 'idle'
+                    ? '로봇 시작 (Play)'
+                    : activeRun.status === 'running'
+                      ? '일시정지'
+                      : '다시 재개 (Resume)'}
+                </button>
+                <button
+                  className="btn btn-danger"
+                  onClick={() => handleRunAction(activeRun.id, 'stop')}
+                >
+                  {activeRun.status === 'idle' ? '전송 취소' : '비상 중단'}
+                </button>
+              </div>
+            </div>
+
+            {activeRun.status === 'idle' ? (
+              <div className="run-live-detail-box" style={{ marginTop: 10 }}>
+                <span>
+                  Opentrons App 또는 Flex 터치스크린에서 덱 배치를 확인한 뒤, 장비에서 시작하거나 오른쪽{' '}
+                  <strong>[로봇 시작 (Play)]</strong>을 누르면 실시간 진행률이 자동 연동됩니다.
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="run-progress-summary">
+                  <div className="run-progress-stage">
+                    {totSteps > 0 && curStep > 0
+                      ? `Step ${curStep}/${totSteps} · ${activeRun.step_title || '실행 중'}`
+                      : activeRun.step_title || '장비 초기화 및 덱 검증 중...'}
+                  </div>
+                  <div className="run-progress-metrics">
+                    <span>경과 {formatDurationSec(elapsedSec)}</span>
+                    {estSec ? <span>· 예상 약 {Math.round(estSec / 60)}분</span> : null}
+                    {activeRun.executed_commands ? (
+                      <span>· 명령 {activeRun.executed_commands}건 처리</span>
+                    ) : null}
+                    <span className="run-progress-pct">{pct}%</span>
+                  </div>
+                </div>
+
+                <div className="run-live-progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                  <div
+                    className={`run-live-progress-fill ${activeRun.status === 'paused' ? 'paused' : ''}`}
+                    style={{ width: `${Math.max(2, pct)}%` }}
+                  />
+                </div>
+
+                {activeRun.step_detail && (
+                  <div className={`run-live-detail-box ${isPauseWait ? 'pause-wait' : ''}`}>
+                    <span>{activeRun.step_detail}</span>
+                    {isPauseWait && (
+                      <span style={{ fontSize: 12 }}>
+                        확인 후 상단 <strong>[다시 재개]</strong> 또는 Flex 화면 Resume을 눌러주세요.
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {stageLabels.length > 0 && (
+                  <div className="run-stage-stepper">
+                    {stageLabels.map((label, idx) => {
+                      const stepNum = idx + 1;
+                      const stateCls =
+                        curStep > stepNum ? 'done' : curStep === stepNum ? 'active' : '';
+                      return (
+                        <span key={label} className={`run-stage-pill ${stateCls}`}>
+                          {curStep > stepNum ? '✓ ' : ''}
+                          {label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Post-Run Completion / Result Confirmation Card (persists across refreshes until dismissed or next run starts) */}
+      {!activeRun && latestFinishedRun && (() => {
+        const isOk = latestFinishedRun.status === 'succeeded';
+        const isStopped = latestFinishedRun.status === 'stopped';
+        const startMs = new Date(latestFinishedRun.started_at).getTime();
+        const endMs = latestFinishedRun.ended_at ? new Date(latestFinishedRun.ended_at).getTime() : startMs;
+        const durationSec = Math.max(0, Math.round((endMs - startMs) / 1000));
+
+        return (
+          <div className={`run-result-card ${isOk ? 'succeeded' : isStopped ? 'stopped' : 'failed'}`}>
+            <div className="run-result-head">
+              <div>
+                <div className="run-result-title">
+                  {isOk
+                    ? `✅ 실험 정상 완료! (#${latestFinishedRun.id} · ${latestFinishedRun.protocol_name || assayLabelKo(latestFinishedRun.assay_type)})`
+                    : isStopped
+                      ? `⏹ 수동 중단된 실행 (#${latestFinishedRun.id} · ${latestFinishedRun.protocol_name || assayLabelKo(latestFinishedRun.assay_type)})`
+                      : `❌ 에러로 중단된 실행 (#${latestFinishedRun.id} · ${latestFinishedRun.protocol_name || assayLabelKo(latestFinishedRun.assay_type)})`}
+                </div>
+                <div style={{ fontSize: 12.5, color: '#475569', marginTop: 4 }}>
+                  {latestFinishedRun.sample_count}개 샘플
+                  {latestFinishedRun.elution_volume_ul ? ` · 용출 ${latestFinishedRun.elution_volume_ul} µL` : ''} · 담당자:{' '}
+                  <strong>{latestFinishedRun.triggered_by}</strong> · 완료 시각:{' '}
+                  {formatKstTime(latestFinishedRun.ended_at ?? latestFinishedRun.started_at)} · 총 소요{' '}
+                  <strong>{formatDurationSec(durationSec)}</strong>
+                </div>
+              </div>
+              <div className="btn-row">
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => setTab('history')}
+                >
+                  실행 기록 보기
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => dismissResultBanner(latestFinishedRun.id)}
+                >
+                  확인 · 닫기
+                </button>
+              </div>
+            </div>
+
+            {isOk ? (
+              <div className="run-result-grid">
+                <div className="run-result-item">
+                  <div className="run-result-label">최종 정제 DNA 회수 위치</div>
+                  <div className="run-result-value pickup">
+                    {describeFinalTubePickupKo(latestFinishedRun)}
+                  </div>
+                </div>
+                <div className="run-result-item">
+                  <div className="run-result-label">자동 재고 반영 완료</div>
+                  <div className="run-result-value">
+                    {latestFinishedRun.assay_type === 'miniprep'
+                      ? 'D2/A2 잔여 팁 및 C2 96 딥웰 재활용 맵 자동 업데이트됨'
+                      : '실행 이력 DB 저장 완료'}
+                  </div>
+                </div>
+                {latestFinishedRun.step_detail && (
+                  <div className="run-result-item" style={{ gridColumn: '1 / -1' }}>
+                    <div className="run-result-label">장비 최종 완료 보고</div>
+                    <div className="run-result-value" style={{ fontWeight: 600, fontSize: 12.5 }}>
+                      {latestFinishedRun.step_detail}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="run-result-grid">
+                <div className="run-result-item">
+                  <div className="run-result-label">중단 시점</div>
+                  <div className="run-result-value">
+                    {latestFinishedRun.total_steps && latestFinishedRun.current_step
+                      ? `Step ${latestFinishedRun.current_step}/${latestFinishedRun.total_steps} (${latestFinishedRun.progress_pct ?? 0}%) · ${latestFinishedRun.step_title || ''}`
+                      : `진행률 ${latestFinishedRun.progress_pct ?? 0}%`}
+                  </div>
+                </div>
+                <div className="run-result-item">
+                  <div className="run-result-label">재고 보호 안내</div>
+                  <div className="run-result-value">
+                    중단된 실행은 팁/C2 딥웰 재고가 자동 차감되지 않습니다. 실제 잔여 상태를 확인해 주세요.
+                  </div>
+                </div>
+                {latestFinishedRun.error_summary && (
+                  <div className="run-result-item" style={{ gridColumn: '1 / -1' }}>
+                    <div className="run-result-label">에러 요약</div>
+                    <div className="run-result-value" style={{ color: '#be123c' }}>
+                      {latestFinishedRun.error_summary}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
-          <div className="btn-row">
-            <button
-              className={activeRun.status === 'idle' ? 'btn btn-primary' : 'btn btn-warn'}
-              onClick={() =>
-                handleRunAction(activeRun.id, activeRun.status === 'running' ? 'pause' : 'play')
-              }
-            >
-              {activeRun.status === 'idle'
-                ? '로봇 시작 (Play)'
-                : activeRun.status === 'running'
-                  ? '일시정지'
-                  : '다시 재개'}
-            </button>
-            <button
-              className="btn btn-danger"
-              onClick={() => handleRunAction(activeRun.id, 'stop')}
-            >
-              {activeRun.status === 'idle' ? '전송 취소' : '비상 중단'}
-            </button>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Global Visual Robot Error Alert (with SVG diagram + step-by-step Korean guide) */}
       {liveRobotError && liveRobotError.id !== dismissedErrorId && (
@@ -2183,40 +2525,59 @@ export const App: React.FC = () => {
                     <th>실험 / 프로토콜</th>
                     <th>샘플 수</th>
                     <th>담당자</th>
+                    <th>진행률 · 소요</th>
                     <th>상태</th>
                   </tr>
                 </thead>
                 <tbody>
                   {recentRuns.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ color: '#64748b', textAlign: 'center', padding: 20 }}>
+                      <td colSpan={7} style={{ color: '#64748b', textAlign: 'center', padding: 20 }}>
                         아직 실행 기록이 없습니다.
                       </td>
                     </tr>
                   ) : (
-                    recentRuns.map((r) => (
-                      <tr key={r.id}>
-                        <td>{formatKstTime(r.started_at)}</td>
-                        <td>
-                          <span className="pill">
-                            {r.run_mode === 'quick' ? '즉시 실행' : '예약 배치'}
-                          </span>
-                        </td>
-                        <td>
-                          <strong>{r.protocol_name || assayLabelKo(r.assay_type)}</strong>
-                        </td>
-                        <td>
-                          {r.sample_count}개
-                          {r.elution_volume_ul ? (
-                            <span style={{ color: '#64748b', fontSize: 12 }}> · {r.elution_volume_ul} µL</span>
-                          ) : null}
-                        </td>
-                        <td>{r.triggered_by}</td>
-                        <td>
-                          <span className={`pill ${r.status}`}>{runStatusKo(r.status)}</span>
-                        </td>
-                      </tr>
-                    ))
+                    recentRuns.map((r) => {
+                      const pct = r.status === 'succeeded' ? 100 : (r.progress_pct ?? 0);
+                      const durSec = r.ended_at
+                        ? Math.max(0, Math.round((new Date(r.ended_at).getTime() - new Date(r.started_at).getTime()) / 1000))
+                        : null;
+                      return (
+                        <tr key={r.id}>
+                          <td>{formatKstTime(r.started_at)}</td>
+                          <td>
+                            <span className="pill">
+                              {r.run_mode === 'quick' ? '즉시 실행' : '예약 배치'}
+                            </span>
+                          </td>
+                          <td>
+                            <strong>{r.protocol_name || assayLabelKo(r.assay_type)}</strong>
+                            {r.step_title && r.status !== 'succeeded' ? (
+                              <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 2 }}>
+                                {r.total_steps && r.current_step ? `Step ${r.current_step}/${r.total_steps} · ` : ''}
+                                {r.step_title}
+                              </div>
+                            ) : null}
+                          </td>
+                          <td>
+                            {r.sample_count}개
+                            {r.elution_volume_ul ? (
+                              <span style={{ color: '#64748b', fontSize: 12 }}> · {r.elution_volume_ul} µL</span>
+                            ) : null}
+                          </td>
+                          <td>{r.triggered_by}</td>
+                          <td style={{ fontSize: 12.5, whiteSpace: 'nowrap' }}>
+                            <strong>{pct}%</strong>
+                            {durSec !== null ? (
+                              <span style={{ color: '#64748b' }}> · {formatDurationSec(durSec)}</span>
+                            ) : null}
+                          </td>
+                          <td>
+                            <span className={`pill ${r.status}`}>{runStatusKo(r.status)}</span>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

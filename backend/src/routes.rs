@@ -292,7 +292,8 @@ async fn get_batch_detail(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-               checklist_snapshot, error_summary, started_at, ended_at
+               checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
+               step_title, step_detail, executed_commands, started_at, ended_at
         FROM runs
         WHERE batch_id = $1
         ORDER BY started_at DESC
@@ -1246,15 +1247,18 @@ async fn trigger_run(
             }
         }
     };
+    let init_total_steps = crate::models::default_total_steps(&assay_type, &protocol_name);
+    let init_step_title = Some("장비 시작(Play) 대기 중".to_string());
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                           elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-                          checklist_snapshot)
-        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, $8, 'idle', $9, $10)
+                          checklist_snapshot, total_steps, step_title)
+        VALUES ($1, $2, 'batch', $3, $4, $5, $6, $7, $8, 'idle', $9, $10, $11, $12)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                   elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-                  checklist_snapshot, error_summary, started_at, ended_at
+                  checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
+                  step_title, step_detail, executed_commands, started_at, ended_at
         "#,
     )
     .bind(batch_id)
@@ -1267,6 +1271,8 @@ async fn trigger_run(
     .bind(&opentrons_run_id)
     .bind(input.triggered_by.trim())
     .bind(&input.checklist_snapshot)
+    .bind(init_total_steps)
+    .bind(&init_step_title)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -1468,15 +1474,18 @@ async fn trigger_quick_run(
             }
         }
     };
+    let init_total_steps = crate::models::default_total_steps(&input.assay_type, &protocol_name);
+    let init_step_title = Some("장비 시작(Play) 대기 중".to_string());
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                           elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-                          checklist_snapshot)
-        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, $7, 'idle', $8, $9)
+                          checklist_snapshot, total_steps, step_title)
+        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, $7, 'idle', $8, $9, $10, $11)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                   elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-                  checklist_snapshot, error_summary, started_at, ended_at
+                  checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
+                  step_title, step_detail, executed_commands, started_at, ended_at
         "#,
     )
     .bind(protocol_id)
@@ -1488,6 +1497,8 @@ async fn trigger_quick_run(
     .bind(&opentrons_run_id)
     .bind(input.triggered_by.trim())
     .bind(&input.checklist_snapshot)
+    .bind(init_total_steps)
+    .bind(&init_step_title)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -1529,7 +1540,8 @@ async fn list_recent_runs(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-               checklist_snapshot, error_summary, started_at, ended_at
+               checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
+               step_title, step_detail, executed_commands, started_at, ended_at
         FROM runs
         ORDER BY started_at DESC
         LIMIT 30
@@ -1557,7 +1569,8 @@ async fn issue_run_action(
         r#"
         SELECT id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
-               checklist_snapshot, error_summary, started_at, ended_at
+               checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
+               step_title, step_detail, executed_commands, started_at, ended_at
         FROM runs WHERE id = $1
         "#,
     )

@@ -25,7 +25,18 @@ from pydantic import BaseModel, Field
 app = FastAPI(title="Mock Opentrons Flex HTTP API", version="1.0.0")
 
 MOCK_STEP_DELAY_SEC = float(os.getenv("MOCK_STEP_DELAY_SEC", "1.5"))
-MOCK_TOTAL_STEPS = int(os.getenv("MOCK_TOTAL_STEPS", "6"))
+MOCK_TOTAL_STEPS = int(os.getenv("MOCK_TOTAL_STEPS", "8"))
+
+MOCK_STAGE_SEQUENCE: list[tuple[str, str, dict[str, Any]]] = [
+    ("[STAGE 1/8] PM1 펠릿 현탁 및 C2 96 딥웰 자동 이송", "aspirate", {"volume": 205}),
+    ("[STAGE 2/8] P2 용균 (D1 Heater-Shaker 1000 rpm 진탕)", "heaterShaker/setAndWaitForShakeSpeed", {"rpm": 1000}),
+    ("[STAGE 3/8] PC 중화 (D1 즉시 혼합 후 C1 마그넷 이동)", "moveLabware", {"newLocation": {"slotName": "C1"}}),
+    ("[STAGE 4/8] 1·2차 자석 정제 (세포 찌꺼기 제거)", "waitForDuration", {"seconds": 60, "message": "First debris magnetic clearing on C1"}),
+    ("[STAGE 5/8] PB + NanoBeads DNA 결합 및 자석 포집", "heaterShaker/setAndWaitForShakeSpeed", {"rpm": 1000}),
+    ("[STAGE 6/8] 80% 에탄올 1·2차 세척 (A3 50 mL 동적 수위 추적)", "waitForDuration", {"seconds": 35, "message": "80% EtOH wash #2 bead settling"}),
+    ("[STAGE 7/8] WE 세척·파이프라인 잔량 완전 제거 및 건조", "waitForDuration", {"seconds": 75, "message": "Air-drying beads on C1 (1.25 min)"}),
+    ("[STAGE 8/8] 60°C 가열 용출·2중 자석 정제 및 A1 최종 회수", "heaterShaker/setTargetTemperature", {"celsius": 60}),
+]
 
 
 def utc_now_iso() -> str:
@@ -210,6 +221,7 @@ async def create_run(
         "labwareOffsets": [],
         "errors": [],
         "commandErrors": [],
+        "commands": [],
         "actions": [],
         "progress": {"step": 0, "total": MOCK_TOTAL_STEPS},
     }
@@ -247,19 +259,50 @@ class RunActionRequest(BaseModel):
     data: RunActionData
 
 
+def _append_mock_command(
+    run: dict[str, Any],
+    command_type: str,
+    params: dict[str, Any],
+    status: str = "succeeded",
+) -> dict[str, Any]:
+    now = utc_now_iso()
+    cmd = {
+        "id": str(uuid.uuid4()),
+        "key": str(len(run["commands"])),
+        "commandType": command_type,
+        "status": status,
+        "createdAt": now,
+        "startedAt": now,
+        "completedAt": now if status == "succeeded" else None,
+        "params": params,
+    }
+    run["commands"].append(cmd)
+    return cmd
+
+
 async def _simulate_run(run_id: str) -> None:
     run = RUNS[run_id]
-    outcome = str(run.get("runTimeParameterValues", {}).get("mock_outcome", "succeed"))
+    rtp = run.get("runTimeParameterValues", {})
+    outcome = str(rtp.get("mock_outcome", "succeed"))
+    n_samples = int(rtp.get("sample_count", 4))
+    elution_ul = int(rtp.get("elution_volume_ul", 50))
     step = int(run["progress"]["step"])
     total = int(run["progress"]["total"])
 
     while step < total:
+        stage_idx = min(step, len(MOCK_STAGE_SEQUENCE) - 1)
+        stage_msg, action_type, action_params = MOCK_STAGE_SEQUENCE[stage_idx]
+        _append_mock_command(run, "comment", {"message": stage_msg}, status="succeeded")
+        active_cmd = _append_mock_command(run, action_type, action_params, status="running")
+
         await asyncio.sleep(MOCK_STEP_DELAY_SEC)
         if run["status"] == "paused":
             continue
         if run["status"] in ("stopped", "stop-requested", "failed", "succeeded"):
             return
 
+        active_cmd["status"] = "succeeded"
+        active_cmd["completedAt"] = utc_now_iso()
         step += 1
         run["progress"]["step"] = step
 
@@ -272,6 +315,8 @@ async def _simulate_run(run_id: str) -> None:
                 "createdAt": utc_now_iso(),
                 "detail": "Simulated tip pickup failure on Flex pipette (slot A2/D2).",
             }
+            active_cmd["status"] = "failed"
+            active_cmd["error"] = err
             run["errors"].append(err)
             run["commandErrors"].append(err)
             run["status"] = "failed"
@@ -291,6 +336,18 @@ async def _simulate_run(run_id: str) -> None:
             run["status"] = "awaiting-recovery"
             return
 
+    tube_loc = "A1 Cols 4-5 (A4-D5)" if n_samples <= 8 else "A1 clean 1.7mL tubes"
+    _append_mock_command(
+        run,
+        "comment",
+        {
+            "message": (
+                f"DONE [MagListo v27 | C2 Cols 1-4 (A-D) | A2/C4 200uL | {n_samples} samples]: "
+                f"Clean DNA in {tube_loc} ({elution_ul} uL from {elution_ul + 10} uL elution)."
+            )
+        },
+        status="succeeded",
+    )
     run["status"] = "succeeded"
     run["completedAt"] = utc_now_iso()
 
@@ -347,6 +404,31 @@ async def get_run(
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
     return {"data": run}
+
+
+@app.get("/runs/{run_id}/commands")
+async def get_run_commands(
+    run_id: str,
+    cursor: int | None = None,
+    pageLength: int = 50,
+    opentrons_version: str | None = Header(default=None, alias="Opentrons-Version"),
+) -> dict[str, Any]:
+    require_opentrons_version(opentrons_version)
+    run = RUNS.get(run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    cmds: list[dict[str, Any]] = run.get("commands", [])
+    total_len = len(cmds)
+    page_len = max(1, min(250, pageLength))
+    start = max(0, min(cursor, total_len)) if cursor is not None else max(0, total_len - page_len)
+    sliced = cmds[start : start + page_len]
+    return {
+        "data": sliced,
+        "meta": {
+            "cursor": start,
+            "totalLength": total_len,
+        },
+    }
 
 
 @app.get("/runs/{run_id}/commandErrors")

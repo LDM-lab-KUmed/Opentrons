@@ -72,8 +72,39 @@ pub struct RunRecord {
     pub triggered_by: String,
     pub checklist_snapshot: Value,
     pub error_summary: Option<String>,
+    pub progress_pct: i32,
+    pub current_step: i32,
+    pub total_steps: i32,
+    pub step_title: Option<String>,
+    pub step_detail: Option<String>,
+    pub executed_commands: i32,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RunProgressPayload {
+    pub run_id: i64,
+    pub batch_id: Option<i64>,
+    pub status: String,
+    pub progress_pct: i32,
+    pub current_step: i32,
+    pub total_steps: i32,
+    pub step_title: Option<String>,
+    pub step_detail: Option<String>,
+    pub executed_commands: i32,
+}
+
+pub fn default_total_steps(assay_type: &str, protocol_name: &str) -> i32 {
+    if assay_type == "miniprep" {
+        if crate::tips::detect_kit_key("", protocol_name) == "dabead" {
+            7
+        } else {
+            8
+        }
+    } else {
+        0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]

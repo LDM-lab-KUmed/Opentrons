@@ -55,8 +55,26 @@ export interface RunRecord {
   triggered_by: string;
   checklist_snapshot: Record<string, boolean>;
   error_summary: string | null;
+  progress_pct?: number;
+  current_step?: number;
+  total_steps?: number;
+  step_title?: string | null;
+  step_detail?: string | null;
+  executed_commands?: number;
   started_at: string;
   ended_at: string | null;
+}
+
+export interface RunProgressEvent {
+  run_id: number;
+  batch_id: number | null;
+  status: string;
+  progress_pct: number;
+  current_step: number;
+  total_steps: number;
+  step_title: string | null;
+  step_detail: string | null;
+  executed_commands: number;
 }
 
 export interface BatchDetail {

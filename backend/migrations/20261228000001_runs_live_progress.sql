@@ -1,0 +1,11 @@
+ALTER TABLE runs
+    ADD COLUMN IF NOT EXISTS progress_pct INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS current_step INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_steps INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS step_title TEXT,
+    ADD COLUMN IF NOT EXISTS step_detail TEXT,
+    ADD COLUMN IF NOT EXISTS executed_commands INTEGER NOT NULL DEFAULT 0;
+
+UPDATE runs
+SET progress_pct = 100
+WHERE status = 'succeeded' AND progress_pct = 0;

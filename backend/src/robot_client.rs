@@ -296,6 +296,36 @@ impl RobotClient {
             .map_err(|e| format!("GET /runs json error: {}", e))
     }
 
+    pub async fn get_run_commands(
+        &self,
+        run_id: &str,
+        cursor: usize,
+        page_length: usize,
+    ) -> Result<Value, String> {
+        let url = format!(
+            "{}/runs/{}/commands?cursor={}&pageLength={}",
+            self.base_url, run_id, cursor, page_length
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .header("Opentrons-Version", &self.opentrons_version)
+            .send()
+            .await
+            .map_err(|e| format!("GET /runs/{}/commands failed: {}", run_id, e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!(
+                "GET /runs/{}/commands status {}",
+                run_id,
+                resp.status()
+            ));
+        }
+        resp.json::<Value>()
+            .await
+            .map_err(|e| format!("GET /runs/{}/commands json error: {}", run_id, e))
+    }
+
     pub async fn get_command_errors(&self, run_id: &str) -> Result<Vec<Value>, String> {
         let url = format!("{}/runs/{}/commandErrors", self.base_url, run_id);
         let resp = self
