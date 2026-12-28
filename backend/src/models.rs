@@ -263,6 +263,17 @@ pub struct TipRackSummary {
     pub updated_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TipRunLogItem {
+    pub id: i64,
+    pub protocol_name: String,
+    pub sample_count: i32,
+    pub elution_volume_ul: i32,
+    pub tips_1000_used: i32,
+    pub tips_200_used: i32,
+    pub started_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct TipStatusResponse {
     pub kit: String,
@@ -272,6 +283,9 @@ pub struct TipStatusResponse {
     pub a2_200: TipRackSummary,
     pub b4_spare_required: bool,
     pub c4_spare_required: bool,
+    pub remaining_runs_estimate: i32,
+    pub log_sync_needed: bool,
+    pub recent_runs: Vec<TipRunLogItem>,
     pub recommendation_ko: String,
 }
 

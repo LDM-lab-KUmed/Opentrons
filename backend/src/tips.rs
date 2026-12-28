@@ -5,8 +5,8 @@ use chrono::Utc;
 use serde_json::{json, Value};
 
 use crate::models::{
-    SseEvent, TipInventoryRow, TipRackSummary, TipResetInput, TipSetInput, TipStatusQuery,
-    TipStatusResponse, TipSyncFromLogsInput,
+    SseEvent, TipInventoryRow, TipRackSummary, TipResetInput, TipRunLogItem, TipSetInput,
+    TipStatusQuery, TipStatusResponse, TipSyncFromLogsInput,
 };
 use crate::poller::AppState;
 use crate::routes::{err_resp, require_admin};
@@ -588,6 +588,66 @@ pub(crate) async fn get_tip_status(
     let a2_used_tips = 96 - a2_rem_tips;
     let c4_spare_required = a2_rem_tips < need_200_tips;
 
+    // Count how many consecutive runs of (kit, sample_count) fit on current D2 without B4 swap
+    let mut remaining_runs_estimate = 0i32;
+    let mut sim_mask = d2_mask.clone();
+    for _ in 0..10 {
+        let (swapped, next_mask) = simulate_d2_bitmask_run(&kit, sample_count, &sim_mask);
+        if swapped {
+            break;
+        }
+        remaining_runs_estimate += 1;
+        sim_mask = next_mask;
+    }
+
+    #[derive(sqlx::FromRow)]
+    struct RecentTipRunRow {
+        id: i64,
+        protocol_name: String,
+        sample_count: i32,
+        elution_volume_ul: i32,
+        started_at: chrono::DateTime<Utc>,
+    }
+
+    let recent_rows = sqlx::query_as::<_, RecentTipRunRow>(
+        r#"
+        SELECT id, protocol_name, sample_count, elution_volume_ul, started_at
+        FROM runs
+        WHERE status = 'succeeded' AND assay_type = 'miniprep'
+        ORDER BY started_at DESC, id DESC
+        LIMIT 10
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+
+    let recent_runs: Vec<TipRunLogItem> = recent_rows
+        .into_iter()
+        .map(|r| {
+            let r_kit = detect_kit_key("", &r.protocol_name);
+            let eff_elu = r.elution_volume_ul.clamp(15, 100);
+            let (_, t1000, t200) = estimate_tip_usage(r_kit, r.sample_count, eff_elu);
+            TipRunLogItem {
+                id: r.id,
+                protocol_name: r.protocol_name,
+                sample_count: r.sample_count,
+                elution_volume_ul: eff_elu,
+                tips_1000_used: t1000,
+                tips_200_used: t200,
+                started_at: r.started_at,
+            }
+        })
+        .collect();
+
+    let latest_log_id = recent_runs.first().map(|r| r.id);
+    let d2_last_run_id = d2_row.and_then(|r| r.last_run_id);
+    let log_sync_needed = match (latest_log_id, d2_last_run_id) {
+        (Some(latest), Some(last)) => latest > last,
+        (Some(_), None) => d2_rem_tips == 96,
+        (None, _) => false,
+    };
+
     let recommendation_ko = if c4_spare_required && b4_spare_required {
         format!(
             "D2 1000 µL(잔여 {}개) 멀티채널 팁 부족 → B4 여분 1000 µL 필수 & A2 200 µL({}개 < {}개) → C4 여분 200 µL 필수! (실행 중 자동 교체)",
@@ -595,18 +655,18 @@ pub(crate) async fn get_tip_status(
         )
     } else if b4_spare_required {
         format!(
-            "D2 1000 µL 현재 배치(잔여 {}개)만으로는 8채널 필수 블록이 부족합니다 → 아래 주황색 권장 위치에 팁을 채우거나 B4에 여분 1000 µL 팁랙을 올려두세요.",
+            "D2 1000 µL 현재 배치(잔여 {}개)만으로는 8채널 필수 블록이 부족합니다 → 아래 주황색 최소 보충 칸에 팁을 채우거나 B4에 여분 1000 µL 팁랙을 올려두세요.",
             d2_rem_tips
         )
     } else if c4_spare_required {
         format!(
-            "A2 200 µL({}개 남음 < {}개 필요) → 아래 권장 위치에 200 µL 팁을 채우거나 C4에 여분 200 µL 팁랙을 올려두세요.",
+            "A2 200 µL({}개 남음 < {}개 필요) → 빈 칸에 200 µL 팁을 추가하거나 C4에 여분 200 µL 팁랙을 올려두세요.",
             a2_rem_tips, need_200_tips
         )
     } else {
         format!(
-            "현재 체크된 팁 배치로 8채널 멀티채널 100% 실행 가능! (D2 {}개 남음 · A2 {}개 남음/{}개 필요). B4·C4 여분은 소진 시 자동 교체됩니다.",
-            d2_rem_tips, a2_rem_tips, need_200_tips
+            "팁을 옮기지 않고 현재 남은 위치 그대로 바로 실행 가능! (D2 {}개 · A2 {}개 남음 · 현재 {}샘플 기준 약 {}회 연속 실행 가능)",
+            d2_rem_tips, a2_rem_tips, sample_count, remaining_runs_estimate
         )
     };
 
@@ -644,6 +704,9 @@ pub(crate) async fn get_tip_status(
         },
         b4_spare_required,
         c4_spare_required,
+        remaining_runs_estimate,
+        log_sync_needed,
+        recent_runs,
         recommendation_ko,
     }))
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import type { AssayType, PlateStatusResponse, TipStatusResponse } from '../types';
 import { PlateReusePlanner } from './PlateReusePlanner';
@@ -333,20 +333,28 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const nSamples = Math.max(1, Math.min(32, sampleCount));
   const [tipStatus, setTipStatus] = useState<TipStatusResponse | null>(null);
   const [plateStatus, setPlateStatus] = useState<PlateStatusResponse | null>(null);
+  const tipReqIdRef = useRef(0);
+  const plateReqIdRef = useRef(0);
 
   const loadTipStatus = useCallback(() => {
     if (!isMiniprep) return;
+    const reqId = ++tipReqIdRef.current;
     api
       .getTipStatus(isDabead ? 'dabead' : 'maglisto', nSamples, elutionVolumeUl > 0 ? elutionVolumeUl : 30)
-      .then(setTipStatus)
+      .then((res) => {
+        if (reqId === tipReqIdRef.current) setTipStatus(res);
+      })
       .catch(() => {});
   }, [isMiniprep, isDabead, nSamples, elutionVolumeUl]);
 
   const loadPlateStatus = useCallback(() => {
     if (!isMiniprep) return;
+    const reqId = ++plateReqIdRef.current;
     api
       .getPlateStatus(isDabead ? 'dabead' : 'maglisto', nSamples, elutionVolumeUl > 0 ? elutionVolumeUl : 30)
-      .then(setPlateStatus)
+      .then((res) => {
+        if (reqId === plateReqIdRef.current) setPlateStatus(res);
+      })
       .catch(() => {});
   }, [isMiniprep, isDabead, nSamples, elutionVolumeUl]);
 

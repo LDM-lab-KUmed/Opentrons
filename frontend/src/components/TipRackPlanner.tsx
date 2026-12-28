@@ -441,21 +441,53 @@ export const TipRackPlanner: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [showRequiredGuide, setShowRequiredGuide] = useState(true);
+  const [showTipLogs, setShowTipLogs] = useState(false);
+  const [selectedTipRunIds, setSelectedTipRunIds] = useState<number[]>([]);
 
   const dragRef = useRef<{ rack: 'd2' | 'a2'; value: boolean } | null>(null);
   const d2LatestRef = useRef(d2Bits);
   const a2LatestRef = useRef(a2Bits);
+  const inFlightSavesRef = useRef(0);
+  const debounceTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const autoSyncedLogIdRef = useRef<number | null>(null);
   d2LatestRef.current = d2Bits;
   a2LatestRef.current = a2Bits;
 
+  const showToast = useCallback((msg: string, ms = 2400) => {
+    setSavedNotice(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setSavedNotice((prev) => (prev === msg ? null : prev));
+      toastTimerRef.current = null;
+    }, ms);
+  }, []);
+
+  // Only accept incoming server mask updates when user is NOT dragging, debouncing, or saving!
+  // This completely eliminates the "왔다갔다" (snap-back / flicker) race condition on fast clicks.
   useEffect(() => {
+    if (dragRef.current !== null || inFlightSavesRef.current > 0 || debounceTimerRef.current !== null) {
+      return;
+    }
     setD2Bits(maskToBits(tipStatus.d2_1000.present_mask));
     setA2Bits(maskToBits(tipStatus.a2_200.present_mask));
   }, [tipStatus.d2_1000.present_mask, tipStatus.a2_200.present_mask]);
 
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current !== null) window.clearTimeout(debounceTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
   const persistMasks = useCallback(
     async (nextD2: boolean[], nextA2: boolean[], msg = '팁 위치가 서버에 저장되었습니다 ✓') => {
       if (!adminPin) return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      inFlightSavesRef.current += 1;
       setSaving(true);
       try {
         await api.setTipInventory(
@@ -465,16 +497,34 @@ export const TipRackPlanner: React.FC<Props> = ({
           },
           adminPin,
         );
-        setSavedNotice(msg);
-        onUpdated();
-        window.setTimeout(() => setSavedNotice(null), 2200);
+        showToast(msg);
+        if (inFlightSavesRef.current === 1) {
+          onUpdated();
+        }
       } catch {
-        setSavedNotice('저장 실패 (담당자 PIN을 확인하세요)');
+        showToast('저장 실패 (담당자 PIN을 확인하세요)');
       } finally {
-        setSaving(false);
+        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+        if (inFlightSavesRef.current === 0) {
+          setSaving(false);
+        }
       }
     },
-    [adminPin, onUpdated],
+    [adminPin, onUpdated, showToast],
+  );
+
+  const scheduleDebouncedPersist = useCallback(
+    (msg: string) => {
+      if (!adminPin) return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        persistMasks(d2LatestRef.current, a2LatestRef.current, msg);
+      }, 260);
+    },
+    [adminPin, persistMasks],
   );
 
   const finishDrag = useCallback(() => {
@@ -482,13 +532,11 @@ export const TipRackPlanner: React.FC<Props> = ({
     const finishedRack = dragRef.current.rack;
     dragRef.current = null;
     if (adminPin) {
-      persistMasks(
-        d2LatestRef.current,
-        a2LatestRef.current,
+      scheduleDebouncedPersist(
         finishedRack === 'd2' ? 'D2 1000 µL 팁 위치 저장됨 ✓' : 'A2 200 µL 팁 위치 저장됨 ✓',
       );
     }
-  }, [adminPin, persistMasks]);
+  }, [adminPin, scheduleDebouncedPersist]);
 
   useEffect(() => {
     window.addEventListener('pointerup', finishDrag);
@@ -554,25 +602,53 @@ export const TipRackPlanner: React.FC<Props> = ({
     return s;
   }, [a2Bits, need200]);
   const a2Ready = a2PresentCount >= need200;
+  const recentTipRuns = tipStatus.recent_runs ?? [];
 
-  const handleSyncTipsFromLogs = async () => {
-    if (!adminPin || saving) return;
-    setSaving(true);
-    try {
-      const res = await api.syncTipsFromLogs({ max_runs: 3 }, adminPin);
-      setD2Bits(maskToBits(res.d2_present_mask));
-      setA2Bits(maskToBits(res.a2_present_mask));
-      setSavedNotice(
-        `지난 로그 ${res.applied_runs}건 반영 완료 (D2 ${res.d2_remaining_tips}개 · A2 ${res.a2_remaining_tips}개 남음) ✓`,
-      );
-      onUpdated();
-      window.setTimeout(() => setSavedNotice(null), 2800);
-    } catch {
-      setSavedNotice('로그 동기화 실패 (담당자 PIN을 확인하세요)');
-    } finally {
-      setSaving(false);
+  const handleSyncTipsFromLogs = useCallback(
+    async (runIds?: number[]) => {
+      if (!adminPin) return;
+      inFlightSavesRef.current += 1;
+      setSaving(true);
+      try {
+        const res = await api.syncTipsFromLogs(
+          runIds && runIds.length > 0 ? { run_ids: runIds } : { max_runs: 3 },
+          adminPin,
+        );
+        const nextD2 = maskToBits(res.d2_present_mask);
+        const nextA2 = maskToBits(res.a2_present_mask);
+        setD2Bits(nextD2);
+        setA2Bits(nextA2);
+        d2LatestRef.current = nextD2;
+        a2LatestRef.current = nextA2;
+        showToast(
+          `지난 로그 ${res.applied_runs}건 반영 완료 (D2 ${res.d2_remaining_tips}개 · A2 ${res.a2_remaining_tips}개 남음) ✓`,
+          3000,
+        );
+        onUpdated();
+      } catch {
+        showToast('로그 동기화 실패 (담당자 PIN을 확인하세요)');
+      } finally {
+        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
+        if (inFlightSavesRef.current === 0) setSaving(false);
+      }
+    },
+    [adminPin, onUpdated, showToast],
+  );
+
+  // Auto-calculate remaining tips from past logs when newer completed runs exist and PIN is unlocked
+  useEffect(() => {
+    const latestId = recentTipRuns[0]?.id ?? null;
+    if (
+      tipStatus.log_sync_needed &&
+      adminPin &&
+      latestId !== null &&
+      autoSyncedLogIdRef.current !== latestId &&
+      inFlightSavesRef.current === 0
+    ) {
+      autoSyncedLogIdRef.current = latestId;
+      handleSyncTipsFromLogs();
     }
-  };
+  }, [tipStatus.log_sync_needed, adminPin, recentTipRuns, handleSyncTipsFromLogs]);
 
   const toggleCell = (rack: 'd2' | 'a2', idx: number, startDrag = false) => {
     if (!adminPin) return;
@@ -734,7 +810,11 @@ export const TipRackPlanner: React.FC<Props> = ({
                 : '⚠️ 팁 보충 또는 여분 팁랙(B4/C4) 필요:'}
           </strong>{' '}
           {simD2.readyOnD2 && a2Ready
-            ? `현재 체크된 팁(${plannedD2ColsText ? `D2 ${plannedD2ColsText}` : `D2 ${d2PresentCount}개`} · A2 ${a2PresentCount}개)으로 [${modeBadge}] 충돌 없이 실행됩니다.`
+            ? `현재 체크된 팁(${plannedD2ColsText ? `D2 ${plannedD2ColsText}` : `D2 ${d2PresentCount}개`} · A2 ${a2PresentCount}개)으로 [${modeBadge}] 즉시 실행 가능${
+                tipStatus.remaining_runs_estimate && tipStatus.remaining_runs_estimate > 0
+                  ? ` (현재 ${sampleCount}샘플 기준 약 ${tipStatus.remaining_runs_estimate}회 연속 가능)`
+                  : ''
+              }.`
             : [
                 d2WarnText,
                 !a2Ready
@@ -744,16 +824,24 @@ export const TipRackPlanner: React.FC<Props> = ({
                 .filter(Boolean)
                 .join(' · ')}
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-primary"
             style={{ padding: '4px 10px', fontSize: 11.5 }}
-            disabled={!adminPin || saving}
-            onClick={handleSyncTipsFromLogs}
-            title="최근 완료된 Miniprep 실행 로그를 기반으로 D2/A2 잔여 팁 위치를 자동 복원합니다"
+            disabled={!adminPin || saving || recentTipRuns.length === 0}
+            onClick={() => handleSyncTipsFromLogs()}
+            title="최근 완료된 Miniprep 실행 로그를 기반으로 D2/A2 잔여 팁 위치를 자동 계산하고 바로 추천합니다"
           >
-            📜 지난 로그로 팁 자동 업데이트
+            📜 지난 로그로 남은 팁 계산 ({recentTipRuns.length}건)
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '4px 9px', fontSize: 11.5 }}
+            onClick={() => setShowTipLogs((v) => !v)}
+          >
+            {showTipLogs ? '로그 닫기 ▲' : '로그 선택 ▼'}
           </button>
           {!simD2.readyOnD2 && (
             <label style={{ fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
@@ -1042,8 +1130,73 @@ export const TipRackPlanner: React.FC<Props> = ({
         </div>
       </div>
 
+      {showTipLogs && (
+        <div className="plate-logs-panel" style={{ marginTop: 10 }}>
+          <div className="plate-logs-header">
+            <strong>📜 지난 Miniprep 실행 로그 (현재 팁랙에서 돌린 실행만 골라 남은 팁 자동 계산)</strong>
+            {selectedTipRunIds.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                disabled={!adminPin || saving}
+                onClick={() => handleSyncTipsFromLogs(selectedTipRunIds)}
+              >
+                선택한 {selectedTipRunIds.length}건으로 남은 팁 계산
+              </button>
+            )}
+          </div>
+          {recentTipRuns.length === 0 ? (
+            <div style={{ fontSize: 12, color: '#64748b', padding: '8px 0' }}>
+              아직 완료된 Miniprep 실행 로그가 없습니다. 첫 실행이 완료되면 남은 팁이 자동으로 계산됩니다.
+            </div>
+          ) : (
+            <div className="plate-logs-list">
+              {recentTipRuns.map((r) => {
+                const checked = selectedTipRunIds.includes(r.id);
+                const kstTime = (() => {
+                  try {
+                    return new Date(r.started_at).toLocaleString('ko-KR', {
+                      timeZone: 'Asia/Seoul',
+                      month: '2-digit',
+                      day: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    });
+                  } catch {
+                    return r.started_at;
+                  }
+                })();
+                return (
+                  <label key={r.id} className={`plate-log-item ${checked ? 'checked' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!adminPin}
+                      onChange={() =>
+                        setSelectedTipRunIds((prev) =>
+                          prev.includes(r.id) ? prev.filter((x) => x !== r.id) : [...prev, r.id],
+                        )
+                      }
+                    />
+                    <span className="plate-log-id">#{r.id}</span>
+                    <span className="plate-log-time">{kstTime}</span>
+                    <span className="plate-log-proto">
+                      {r.protocol_name} ({r.sample_count}개 · {r.elution_volume_ul}µL)
+                    </span>
+                    <span className="plate-log-wells">
+                      1000µL {r.tips_1000_used}개 · 200µL {r.tips_200_used}개
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div style={{ fontSize: 11.5, color: '#475569', marginTop: 8, lineHeight: 1.45 }}>
-        <strong>사용 방법:</strong> ① 실행이 끝나면 잔여 팁 위치가 자동 차감되며, 필요 시 상단 <strong>[📜 지난 로그로 팁 자동 업데이트]</strong>로 복원할 수 있습니다. ② <strong>팁을 손으로 1열로 옮길 필요 없이</strong> 현재 남은 위치를 그대로 사용하며, 부족할 때만 <strong>[➕ 최소 보충]</strong> 또는 <strong>B4·C4 여분 팁랙</strong>을 올려두면 자동 스왑됩니다.
+        <strong>사용 방법:</strong> ① 실행이 끝나면 잔여 팁 위치가 자동 차감되며, 상단 <strong>[📜 지난 로그로 남은 팁 계산]</strong> 또는 <strong>[로그 선택 ▼]</strong>으로 현재 팁랙에 해당하는 실행만 골라 즉시 복원할 수 있습니다. ② <strong>팁을 손으로 1열로 옮길 필요 없이</strong> 현재 남은 위치를 그대로 사용하며, 부족할 때만 <strong>[➕ 최소 보충]</strong> 또는 <strong>B4·C4 여분 팁랙</strong>을 올려두면 자동 스왑됩니다.
       </div>
     </div>
   );

@@ -149,6 +149,16 @@ export interface TipRackSummary {
   updated_at: string;
 }
 
+export interface TipRunLogItem {
+  id: number;
+  protocol_name: string;
+  sample_count: number;
+  elution_volume_ul: number;
+  tips_1000_used: number;
+  tips_200_used: number;
+  started_at: string;
+}
+
 export interface TipStatusResponse {
   kit: string;
   sample_count: number;
@@ -157,6 +167,9 @@ export interface TipStatusResponse {
   a2_200: TipRackSummary;
   b4_spare_required: boolean;
   c4_spare_required: boolean;
+  remaining_runs_estimate?: number;
+  log_sync_needed?: boolean;
+  recent_runs?: TipRunLogItem[];
   recommendation_ko: string;
 }
 
