@@ -465,7 +465,16 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return None
 
     def _find_partial_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
-        # Prefer already-partial columns first so intact 8-tip columns are preserved for ALL!
+        # Double-ended allocation: when there are no full 8-sample columns (n <= 7),
+        # scan left-to-right (Col 1 -> 12) so multi-channel stays on the left while
+        # 1-channel picks stay isolated on the right (Col 12 -> 1), preventing holes.
+        if full_cols == 0:
+            for c in range(12):
+                top_r = _partial_top_row(grid, c)
+                if top_r is not None:
+                    return (c, top_r)
+            return None
+        # When full 8-sample columns exist, prefer already-partial columns first so intact 8-tip columns are preserved for ALL.
         for prefer_partial in (True, False):
             for c in range(12):
                 is_full = all(grid[c])
@@ -477,21 +486,23 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return None
 
     def _find_1ch_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
-        # Priority 1: scattered / non-8ch-usable tips first (topmost row so picking can unblock a PARTIAL block underneath!)
-        for c in range(12):
+        # Double-ended allocation: scan right-to-left (Col 12 -> 1) so 1ch picks
+        # never fragment the left-side multi-channel columns.
+        # Priority 1: scattered / non-8ch-usable tips first (unblocks PARTIAL underneath)
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
                 continue
             if rem_samples == 0 or _partial_top_row(grid, c) is None:
                 r = next(i for i in range(8) if grid[c][i])
                 return (c, r)
-        # Priority 2: already-partial columns
-        for c in range(12):
+        # Priority 2: already-partial columns (right-to-left)
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
                 continue
             r = next(i for i in range(8) if grid[c][i])
             return (c, r)
-        # Priority 3: any remaining full column
-        for c in range(12):
+        # Priority 3: any remaining full column (right-to-left)
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]):
                 continue
             r = next(i for i in range(8) if grid[c][i])

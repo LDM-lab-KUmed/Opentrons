@@ -150,7 +150,16 @@ fn find_partial_pick_grid(
     grid: &[[bool; 8]; 12],
     parked: &[bool; 12],
     rem: usize,
+    full_cols: usize,
 ) -> Option<(usize, usize)> {
+    if full_cols == 0 {
+        for c in 0..12 {
+            if let Some(top_r) = partial_top_row_grid(grid, parked, c, rem) {
+                return Some((c, top_r));
+            }
+        }
+        return None;
+    }
     for prefer_partial in [true, false] {
         for (c, col) in grid.iter().enumerate() {
             let is_full = col.iter().all(|&x| x);
@@ -170,8 +179,10 @@ fn find_1ch_pick_grid(
     parked: &[bool; 12],
     rem: usize,
 ) -> Option<(usize, usize)> {
+    // Double-ended allocation: 1ch picks right-to-left (Col 12 -> 1)
     // Priority 1: scattered / non-8ch-usable tips first (unblocks PARTIAL underneath)
-    for (c, col) in grid.iter().enumerate() {
+    for c in (0..12).rev() {
+        let col = &grid[c];
         if parked[c] {
             continue;
         }
@@ -186,8 +197,9 @@ fn find_1ch_pick_grid(
             }
         }
     }
-    // Priority 2: any partial col
-    for (c, col) in grid.iter().enumerate() {
+    // Priority 2: any partial col (right-to-left)
+    for c in (0..12).rev() {
+        let col = &grid[c];
         if parked[c] {
             continue;
         }
@@ -199,8 +211,9 @@ fn find_1ch_pick_grid(
             }
         }
     }
-    // Priority 3: any col
-    for (c, col) in grid.iter().enumerate() {
+    // Priority 3: any col (right-to-left)
+    for c in (0..12).rev() {
+        let col = &grid[c];
         if parked[c] {
             continue;
         }
@@ -215,6 +228,7 @@ fn can_serve_on_d2_grid(
     grid: &[[bool; 8]; 12],
     parked: &[bool; 12],
     rem: usize,
+    full_cols: usize,
     need_all: usize,
     need_partial: usize,
     need_1ch: usize,
@@ -228,7 +242,7 @@ fn can_serve_on_d2_grid(
         }
     }
     for _ in 0..need_partial {
-        if let Some((c, top_r)) = find_partial_pick_grid(&sim, parked, rem) {
+        if let Some((c, top_r)) = find_partial_pick_grid(&sim, parked, rem, full_cols) {
             for cell in sim[c].iter_mut().skip(top_r).take(rem) {
                 *cell = false;
             }
@@ -296,11 +310,11 @@ pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str)
     };
 
     let pick_partial = |g: &mut [[bool; 8]; 12], p: &mut [bool; 12], sw: &mut bool| {
-        let hit = if let Some(h) = find_partial_pick_grid(g, p, rem) {
+        let hit = if let Some(h) = find_partial_pick_grid(g, p, rem, full_cols) {
             Some(h)
         } else {
             replenish(g, p, sw);
-            find_partial_pick_grid(g, p, rem)
+            find_partial_pick_grid(g, p, rem, full_cols)
         };
         if let Some((c, top_r)) = hit {
             for cell in g[c].iter_mut().skip(top_r).take(rem) {
@@ -341,7 +355,7 @@ pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str)
     } else {
         // MagListo dual clarification with Step 4a pre-reserve & parked ALL tips
         if full_cols > 0
-            && !can_serve_on_d2_grid(&grid, &parked, rem, full_cols, usize::from(rem > 0), 0)
+            && !can_serve_on_d2_grid(&grid, &parked, rem, full_cols, full_cols, usize::from(rem > 0), 0)
         {
             replenish(&mut grid, &mut parked, &mut swapped_b4);
         }
@@ -382,7 +396,7 @@ pub fn simulate_d2_bitmask_run(kit: &str, sample_count: i32, initial_mask: &str)
     } else {
         0
     };
-    if full_cols > 0 && !can_serve_on_d2_grid(&grid, &parked, rem, all_post, partial_post, 1) {
+    if full_cols > 0 && !can_serve_on_d2_grid(&grid, &parked, rem, full_cols, all_post, partial_post, 1) {
         replenish(&mut grid, &mut parked, &mut swapped_b4);
     }
 

@@ -104,11 +104,19 @@ function bitsEqual(a: boolean[], b: boolean[]): boolean {
   return true;
 }
 
-function bitsCover(current: boolean[], required: boolean[]): boolean {
-  for (let i = 0; i < 96; i++) {
-    if (required[i] && !current[i]) return false;
+function getMissingWells(current: boolean[], required: boolean[]) {
+  const indices: number[] = [];
+  const labels: string[] = [];
+  for (let c = 0; c < 12; c++) {
+    for (let r = 0; r < 8; r++) {
+      const idx = c * 8 + r;
+      if (required[idx] && !current[idx]) {
+        indices.push(idx);
+        labels.push(`${ROW_LABELS[r]}${c + 1}`);
+      }
+    }
   }
-  return true;
+  return { count: indices.length, indices, labels };
 }
 
 /**
@@ -225,6 +233,13 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
     return null;
   };
   const findPartial = (g: boolean[][]): [number, number] | null => {
+    if (fullCols === 0) {
+      for (let c = 0; c < 12; c++) {
+        const tr = partialTopRow(g, parked, c, rem);
+        if (tr !== null) return [c, tr];
+      }
+      return null;
+    }
     for (const preferPartial of [true, false]) {
       for (let c = 0; c < 12; c++) {
         const isFull = g[c].every(Boolean);
@@ -236,7 +251,8 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
     return null;
   };
   const find1ch = (g: boolean[][]): [number, number] | null => {
-    for (let c = 0; c < 12; c++) {
+    // Double-ended allocation: 1ch picks right-to-left (Col 12 -> 1)
+    for (let c = 11; c >= 0; c--) {
       if (parked[c]) continue;
       const anyT = g[c].some(Boolean);
       const allT = g[c].every(Boolean);
@@ -246,7 +262,7 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
         return [c, r];
       }
     }
-    for (let c = 0; c < 12; c++) {
+    for (let c = 11; c >= 0; c--) {
       if (parked[c]) continue;
       const anyT = g[c].some(Boolean);
       const allT = g[c].every(Boolean);
@@ -255,7 +271,7 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
         return [c, r];
       }
     }
-    for (let c = 0; c < 12; c++) {
+    for (let c = 11; c >= 0; c--) {
       if (parked[c]) continue;
       const r = g[c].findIndex(Boolean);
       if (r >= 0) return [c, r];
@@ -714,6 +730,60 @@ export const TipRackPlanner: React.FC<Props> = ({
     [kit, sampleCount, d2Bits, simD2],
   );
 
+  // Proposal 2: Find the candidate requiring the FEWEST tips added to the current rack
+  // (e.g., when 1-2 holes exist inside a candidate zone).
+  const bestTopUpD2 = useMemo(() => {
+    if (simD2.readyOnD2) return null;
+    let best: { cand: TipCandidateOption; missing: ReturnType<typeof getMissingWells> } | null = null;
+    for (const cand of d2Candidates) {
+      if (cand.needsB4) continue;
+      const missing = getMissingWells(d2Bits, cand.bits);
+      if (missing.count > 0 && (!best || missing.count < best.missing.count)) {
+        best = { cand, missing };
+      }
+    }
+    return best;
+  }, [simD2.readyOnD2, d2Candidates, d2Bits]);
+
+  const bestTopUpA2 = useMemo(() => {
+    if (a2Bits.filter(Boolean).length >= need200) return null;
+    let best: { cand: TipCandidateOption; missing: ReturnType<typeof getMissingWells> } | null = null;
+    for (const cand of a2Candidates) {
+      const missing = getMissingWells(a2Bits, cand.bits);
+      if (missing.count > 0 && (!best || missing.count < best.missing.count)) {
+        best = { cand, missing };
+      }
+    }
+    return best;
+  }, [a2Bits, need200, a2Candidates]);
+
+  // Prefer the candidate hole-plugging set when it needs <= topUpD2.addedCount (or when topUpD2 has 0)
+  const useCandTopUpD2 =
+    Boolean(bestTopUpD2) &&
+    (topUpD2.addedCount === 0 || (bestTopUpD2 !== null && bestTopUpD2.missing.count <= topUpD2.addedCount));
+
+  const d2ReqHighlightSet = useMemo(() => {
+    const s = new Set<number>();
+    if (simD2.readyOnD2) return s;
+    if (useCandTopUpD2 && bestTopUpD2) {
+      for (const idx of bestTopUpD2.missing.indices) s.add(idx);
+    } else {
+      for (let i = 0; i < 96; i++) {
+        if (!d2Bits[i] && topUpD2.topUpRole[i] !== 'none') s.add(i);
+      }
+    }
+    return s;
+  }, [simD2.readyOnD2, useCandTopUpD2, bestTopUpD2, d2Bits, topUpD2.topUpRole]);
+
+  const a2ReqHighlightSet = useMemo(() => {
+    const s = new Set<number>();
+    if (a2Bits.filter(Boolean).length >= need200) return s;
+    if (bestTopUpA2) {
+      for (const idx of bestTopUpA2.missing.indices) s.add(idx);
+    }
+    return s;
+  }, [a2Bits, need200, bestTopUpA2]);
+
   const plannedD2ColsText = useMemo(() => {
     const cols = new Set<number>();
     for (let c = 0; c < 12; c++) {
@@ -875,7 +945,20 @@ export const TipRackPlanner: React.FC<Props> = ({
   };
 
   const applyD2TopUpInPlace = () => {
-    if (!adminPin || topUpD2.addedCount === 0) return;
+    if (!adminPin) return;
+    if (useCandTopUpD2 && bestTopUpD2) {
+      const next = [...d2LatestRef.current];
+      for (const idx of bestTopUpD2.missing.indices) next[idx] = true;
+      d2LatestRef.current = next;
+      setD2Bits(next);
+      enqueuePersist(
+        next,
+        a2LatestRef.current,
+        `기존 팁 유지 + [${bestTopUpD2.cand.label}] 부족 ${bestTopUpD2.missing.count}개 보충 완료`,
+      );
+      return;
+    }
+    if (topUpD2.addedCount === 0) return;
     const next = [...topUpD2.nextBits];
     d2LatestRef.current = next;
     setD2Bits(next);
@@ -889,6 +972,17 @@ export const TipRackPlanner: React.FC<Props> = ({
   const applyA2TopUpInPlace = () => {
     if (!adminPin || a2Ready) return;
     const next = [...a2LatestRef.current];
+    if (bestTopUpA2) {
+      for (const idx of bestTopUpA2.missing.indices) next[idx] = true;
+      a2LatestRef.current = next;
+      setA2Bits(next);
+      enqueuePersist(
+        d2LatestRef.current,
+        next,
+        `A2 기존 팁 유지 + [${bestTopUpA2.cand.label}] 부족 ${bestTopUpA2.missing.count}개 보충 완료`,
+      );
+      return;
+    }
     let need = need200 - a2PresentCount;
     for (let i = 0; i < 96 && need > 0; i++) {
       if (!next[i]) {
@@ -1031,7 +1125,7 @@ export const TipRackPlanner: React.FC<Props> = ({
               <span className="tip-candidate-title">
                 {d2FirstCand?.needsB4
                   ? `D2 필수 배치 (${sampleCount}샘플 · 1랙 초과 → B4 여분 필수)`
-                  : `멀티채널 필수 자리 후보 (${sampleCount}샘플 · ${d2Candidates.length}개 후보 · ${d2FirstCand?.span ?? 1}열 / ${d2FirstCand?.tipCount ?? 0}개)`}
+                  : `멀티채널 필수 자리 후보 (${sampleCount}샘플 · ${d2Candidates.length}개 · 양방향 소모: 멀티 1열→ / 1ch 12열←)`}
               </span>
               <span className="tip-candidate-sub">{d2PickBreakdown}</span>
             </div>
@@ -1039,18 +1133,27 @@ export const TipRackPlanner: React.FC<Props> = ({
             <div className="tip-candidate-chips">
               {d2Candidates.map((cand) => {
                 const isExact = activeD2Candidate?.id === cand.id;
-                const isCovered = !isExact && bitsCover(d2Bits, cand.bits);
+                const missing = getMissingWells(d2Bits, cand.bits);
+                const isCovered = !isExact && missing.count === 0;
+                const showShortage = !isExact && d2PresentCount > 0 && missing.count > 0 && missing.count <= 6;
                 return (
                   <button
                     key={cand.id}
                     type="button"
-                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : showShortage ? 'near' : ''}`}
                     disabled={!adminPin}
                     onClick={() => applyD2Candidate(cand)}
-                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${isCovered ? ' — 현재 팁랙에 이미 채워짐' : ''}`}
+                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${
+                      isCovered
+                        ? ' — 현재 팁랙에 이미 채워짐'
+                        : showShortage
+                          ? ` — 현재 팁랙에서 ${missing.count}개만 보충(${missing.labels.join(', ')})`
+                          : ''
+                    }`}
                   >
                     {isCovered && <span className="cand-dot" aria-hidden="true" />}
                     {cand.label}
+                    {showShortage && <span className="cand-need">+{missing.count}</span>}
                   </button>
                 );
               })}
@@ -1071,18 +1174,21 @@ export const TipRackPlanner: React.FC<Props> = ({
                   <div className="tip-candidate-chips" style={{ marginTop: 6 }}>
                     {d2BottomCandidates.map((cand) => {
                       const isExact = activeD2Candidate?.id === cand.id;
-                      const isCovered = !isExact && bitsCover(d2Bits, cand.bits);
+                      const missing = getMissingWells(d2Bits, cand.bits);
+                      const isCovered = !isExact && missing.count === 0;
+                      const showShortage = !isExact && d2PresentCount > 0 && missing.count > 0 && missing.count <= 6;
                       return (
                         <button
                           key={cand.id}
                           type="button"
-                          className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                          className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : showShortage ? 'near' : ''}`}
                           disabled={!adminPin}
                           onClick={() => applyD2Candidate(cand)}
                           title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo} (위쪽 A~D 비움 필수)`}
                         >
                           {isCovered && <span className="cand-dot" aria-hidden="true" />}
                           {cand.label}
+                          {showShortage && <span className="cand-need">+{missing.count}</span>}
                         </button>
                       );
                     })}
@@ -1103,7 +1209,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                       ? '주의: 선택한 열의 위쪽 A~D행은 반드시 비어 있어야 8채널 노즐 충돌을 방지합니다.'
                       : activeD2Candidate.needsB4
                         ? 'D2 96개를 모두 채우고, B4 슬롯에 새 1000 µL 팁랙을 함께 올려두면 자동 스왑됩니다.'
-                        : '아래 색칠된 칸에 팁을 채우세요. 다른 열에 남은 팁은 로봇이 건드리지 않으므로 빼거나 옮길 필요 없습니다.'}
+                        : '아래 색칠된 칸에 팁을 채우세요. 멀티채널은 왼쪽(1열→), 1채널은 오른쪽(12열←)에서 양방향 소모되어 구멍이 생기지 않습니다.'}
                   </div>
                 </>
               ) : simD2.readyOnD2 ? (
@@ -1112,7 +1218,20 @@ export const TipRackPlanner: React.FC<Props> = ({
                     <strong>현재 배치 실행 가능:</strong> 로봇 예정 사용 열 {plannedD2ColsText} ({d2PresentCount}개 중 {d2PlannedCount}개 사용)
                   </div>
                   <div className="tip-fill-guide-note">
-                    위 후보 중 원하는 열을 클릭하면 해당 구역만 깔끔하게 지정하여 맞춰 채울 수 있습니다. (초록 점이 붙은 후보는 현재 팁랙에 이미 채워져 있는 구역입니다.)
+                    양방향 소모(멀티 1열→ · 1채널 12열←)로 구멍 발생을 방지합니다. 초록 점이 붙은 후보는 현재 팁랙에 이미 채워진 구역입니다.
+                  </div>
+                </>
+              ) : useCandTopUpD2 && bestTopUpD2 ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>최소 보충 추천 [{bestTopUpD2.cand.label}]:</strong> 딱{' '}
+                    <strong>{bestTopUpD2.missing.count}개</strong>만 채우면 멀티채널 가능{' '}
+                    {bestTopUpD2.missing.labels.length <= 8
+                      ? `(${bestTopUpD2.missing.labels.join(', ')})`
+                      : `(${bestTopUpD2.missing.labels.slice(0, 6).join(', ')} 외 ${bestTopUpD2.missing.labels.length - 6}개)`}
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    다른 열에 남은 자투리 팁을 아래 주황 점선 칸에 옮겨 꽂고 [기존 팁 유지 + 보충]을 누르거나, 위 후보 중 원하는 구역을 선택하세요.
                   </div>
                 </>
               ) : (
@@ -1129,16 +1248,18 @@ export const TipRackPlanner: React.FC<Props> = ({
           </div>
 
           <div className="tip-toolbar">
-            {!simD2.readyOnD2 && topUpD2.addedCount > 0 && (
+            {!simD2.readyOnD2 && (useCandTopUpD2 && bestTopUpD2 ? bestTopUpD2.missing.count > 0 : topUpD2.addedCount > 0) && (
               <button
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
                 disabled={!adminPin}
                 onClick={applyD2TopUpInPlace}
-                title="기존 팁은 그대로 두고 부족한 빈 칸에만 최소 보충"
+                title="기존 팁은 그대로 두고 부족한 빈 칸(주황 점선)에만 최소 보충"
               >
-                기존 팁 유지 + {topUpD2.addedCount}개 보충
+                {useCandTopUpD2 && bestTopUpD2
+                  ? `기존 팁 유지 + [${bestTopUpD2.cand.label}] ${bestTopUpD2.missing.count}개 보충`
+                  : `기존 팁 유지 + ${topUpD2.addedCount}개 보충`}
               </button>
             )}
             <button
@@ -1204,8 +1325,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                   const idx = c * 8 + r;
                   const present = d2Bits[idx];
                   const sim = simD2.simRole[idx];
-                  const topUpRole = topUpD2.topUpRole[idx];
-                  const isMissingReq = showRequiredGuide && !simD2.readyOnD2 && !present && topUpRole !== 'none';
+                  const isMissingReq = showRequiredGuide && !simD2.readyOnD2 && !present && d2ReqHighlightSet.has(idx);
 
                   let stateCls = 'empty';
                   if (sim === 'blocked') stateCls = 'blocked';
@@ -1214,7 +1334,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                   else if (present && sim === 'sim_1ch') stateCls = 'sim-1ch';
                   else if (present) stateCls = 'present';
 
-                  const reqRing = isMissingReq ? `req-missing req-${topUpRole}` : '';
+                  const reqRing = isMissingReq ? 'req-missing' : '';
 
                   return (
                     <button
@@ -1235,7 +1355,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                           : sim === 'sim_partial'
                             ? ` → 이번 실행: 부분 ${rem}채널 동시 사용`
                             : sim === 'sim_1ch'
-                              ? ' → 이번 실행: 좌 1채널(Step1/EtOH) 사용'
+                              ? ' → 이번 실행: 좌 1채널(Step1/EtOH · 12열←) 사용'
                               : sim === 'blocked'
                                 ? ' → 위쪽 팁이 부분 8채널을 가로막음 (제거 필요)'
                                 : isMissingReq
@@ -1250,9 +1370,9 @@ export const TipRackPlanner: React.FC<Props> = ({
           </div>
 
           <div className="tip-map-legend">
-            <span><i className="dot sim-all" />8ch 전체</span>
-            <span><i className="dot sim-partial" />부분 {rem > 0 ? `${rem}ch` : '8ch'}</span>
-            <span><i className="dot sim-1ch" />1ch(Step1/EtOH)</span>
+            <span><i className="dot sim-all" />8ch 전체(1열→)</span>
+            <span><i className="dot sim-partial" />부분 {rem > 0 ? `${rem}ch` : '8ch'}(1열→)</span>
+            <span><i className="dot sim-1ch" />1ch(12열←)</span>
             <span><i className="dot avail" />여유 팁</span>
             {!simD2.readyOnD2 && <span><i className="dot req-ring" />보충 추천</span>}
             {simD2.blockedCount > 0 && (
@@ -1290,18 +1410,27 @@ export const TipRackPlanner: React.FC<Props> = ({
             <div className="tip-candidate-chips">
               {a2Candidates.map((cand) => {
                 const isExact = activeA2Candidate?.id === cand.id;
-                const isCovered = !isExact && bitsCover(a2Bits, cand.bits);
+                const missing = getMissingWells(a2Bits, cand.bits);
+                const isCovered = !isExact && missing.count === 0;
+                const showShortage = !isExact && a2PresentCount > 0 && missing.count > 0 && missing.count <= 6;
                 return (
                   <button
                     key={cand.id}
                     type="button"
-                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : showShortage ? 'near' : ''}`}
                     disabled={!adminPin}
                     onClick={() => applyA2Candidate(cand)}
-                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${isCovered ? ' — 현재 팁랙에 이미 채워짐' : ''}`}
+                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${
+                      isCovered
+                        ? ' — 현재 팁랙에 이미 채워짐'
+                        : showShortage
+                          ? ` — 현재 팁랙에서 ${missing.count}개만 보충(${missing.labels.join(', ')})`
+                          : ''
+                    }`}
                   >
                     {isCovered && <span className="cand-dot" aria-hidden="true" />}
                     {cand.label}
+                    {showShortage && <span className="cand-need">+{missing.count}</span>}
                   </button>
                 );
               })}
@@ -1327,6 +1456,19 @@ export const TipRackPlanner: React.FC<Props> = ({
                     위 후보 중 원하는 열을 선택하면 해당 구역만 깔끔하게 지정해 채울 수 있습니다.
                   </div>
                 </>
+              ) : bestTopUpA2 ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>최소 보충 추천 [{bestTopUpA2.cand.label}]:</strong>{' '}
+                    <strong>{bestTopUpA2.missing.count}개</strong>만 추가{' '}
+                    {bestTopUpA2.missing.labels.length <= 8
+                      ? `(${bestTopUpA2.missing.labels.join(', ')})`
+                      : `(${bestTopUpA2.missing.labels.slice(0, 6).join(', ')} 외 ${bestTopUpA2.missing.labels.length - 6}개)`}
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    아래 주황 점선 칸에 200 µL 팁을 채우고 [기존 팁 유지 + 보충]을 누르거나, 위 후보 중 원하는 열을 선택하세요.
+                  </div>
+                </>
               ) : (
                 <>
                   <div className="tip-fill-guide-main">
@@ -1348,9 +1490,11 @@ export const TipRackPlanner: React.FC<Props> = ({
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
                 disabled={!adminPin}
                 onClick={applyA2TopUpInPlace}
-                title="기존 200 µL 팁은 옮기지 않고 부족한 개수만 빈 칸에 추가 보충"
+                title="기존 200 µL 팁은 옮기지 않고 부족한 칸에만 추가 보충"
               >
-                부족 {need200 - a2PresentCount}개 보충
+                {bestTopUpA2
+                  ? `기존 팁 유지 + [${bestTopUpA2.cand.label}] ${bestTopUpA2.missing.count}개 보충`
+                  : `부족 ${need200 - a2PresentCount}개 보충`}
               </button>
             )}
             <button
@@ -1400,7 +1544,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                       ? 'sim-200'
                       : 'present-200'
                     : 'empty';
-                  const reqRing = !a2Ready && showRequiredGuide && !present && idx < need200 ? 'req-missing' : '';
+                  const reqRing = !a2Ready && showRequiredGuide && !present && a2ReqHighlightSet.has(idx) ? 'req-missing' : '';
 
                   return (
                     <button

@@ -1964,6 +1964,28 @@ tbody tr:hover {
   flex-shrink: 0;
 }
 
+.tip-candidate-chip.near {
+  border-color: #fdba74;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.tip-candidate-chip.near:hover:not(:disabled) {
+  border-color: #ea580c;
+  background: #ffedd5;
+}
+
+.tip-candidate-chip .cand-need {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #fed7aa;
+  color: #9a3412;
+  line-height: 1.4;
+}
+
 .tip-candidate-secondary {
   margin-top: 7px;
   padding-top: 6px;

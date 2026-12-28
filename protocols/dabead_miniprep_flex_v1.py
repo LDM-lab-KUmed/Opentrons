@@ -402,6 +402,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return None
 
     def _find_partial_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
+        if full_cols == 0:
+            for c in range(12):
+                top_r = _partial_top_row(grid, c)
+                if top_r is not None:
+                    return (c, top_r)
+            return None
         for prefer_partial in (True, False):
             for c in range(12):
                 is_full = all(grid[c])
@@ -413,18 +419,19 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return None
 
     def _find_1ch_pick(grid: list[list[bool]]) -> tuple[int, int] | None:
-        for c in range(12):
+        # Double-ended allocation: 1ch picks right-to-left (Col 12 -> 1)
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
                 continue
             if rem_samples == 0 or _partial_top_row(grid, c) is None:
                 r = next(i for i in range(8) if grid[c][i])
                 return (c, r)
-        for c in range(12):
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]) or all(grid[c]):
                 continue
             r = next(i for i in range(8) if grid[c][i])
             return (c, r)
-        for c in range(12):
+        for c in range(11, -1, -1):
             if c in parked_cols_on_d2 or not any(grid[c]):
                 continue
             r = next(i for i in range(8) if grid[c][i])
