@@ -754,16 +754,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return held
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
-    verify_banner = (
+    protocol.comment(
         f"[BioFACT DaBead v1 | C2 {c2_zone_desc} | {n_samples} samples ({mode_desc})] "
         "DECK: (1) A1 1.7mL pellet tubes (lids OPEN, <=12: Cols 4-6 clean output tubes); (2) A4, B1, B3 EMPTY; "
         "(3) A2/C4 200uL + D2/B4 1000uL tip lids OFF; "
         f"(4) A3 80% EtOH 50mL Rack, B2 Waste, C1 MagBlock, C2 Deep-Well ({c2_zone_desc}), C3 Tough 22mL Reagents, D1 HS, D3 Trash."
     )
-    if p.wet_run_confirmed:
-        protocol.comment(verify_banner)
-    else:
-        protocol.pause(verify_banner)
 
     # Step 1: P1 Multi-Dispense (+40 uL disposal vol) + Resuspension in A1 1.7mL tubes -> C2 Deep-Well
     protocol.comment("[STAGE 1/7] Buffer P1 펠릿 현탁 및 C2 96 딥웰 자동 이송")

@@ -28,36 +28,106 @@ type ReservationSubTab = 'apply' | 'operate';
 const QUICK_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16];
 const ALL_SAMPLE_COUNTS = Array.from({ length: 32 }, (_, i) => i + 1);
 
-const MAGLISTO_SHORT_STAGES = [
-  '1. PM1 현탁',
-  '2. P2 용균',
-  '3. PC 중화',
-  '4. 자석 정제',
-  '5. PB+Bead 결합',
-  '6. EtOH 세척×2',
-  '7. WE·건조',
-  '8. 60°C 용출·회수',
+interface StageTextInfo {
+  short: string;
+  title: string;
+  desc: string;
+}
+
+const MAGLISTO_STAGE_INFO: StageTextInfo[] = [
+  {
+    short: '1. PM1 현탁',
+    title: 'PM1 펠릿 현탁 및 C2 96 딥웰 이송',
+    desc: 'A1 6열(D6~B6)의 PM1 버퍼를 강하게 재현탁한 뒤 각 1.7 mL 펠릿 튜브에 분주·현탁하여 C2 96 딥웰 플레이트로 옮기고 있습니다.',
+  },
+  {
+    short: '2. P2 용균',
+    title: 'P2 알칼리 용균 (D1 Heater-Shaker 1000 rpm)',
+    desc: '플레이트를 D1 Heater-Shaker로 올려 P2 용균 버퍼를 분주하고 1000 rpm으로 부드럽게 흔들어 세포를 용해하고 있습니다.',
+  },
+  {
+    short: '3. PC 중화',
+    title: 'PC 중화 및 C1 마그넷 이동',
+    desc: 'D1에서 즉시 PC 중화 버퍼를 분주·혼합해 gDNA 손상을 막고, 단백질·세포 찌꺼기 분리를 위해 C1 자석 블록으로 옮깁니다.',
+  },
+  {
+    short: '4. 자석 정제',
+    title: '1·2차 자석 정제 (세포 찌꺼기 제거)',
+    desc: 'C1 자석 블록에서 찌꺼기 비드를 두 번에 걸쳐 포집하고, 맑은 상층액만 깨끗한 C2 클린 웰로 옮기고 있습니다.',
+  },
+  {
+    short: '5. PB+Bead 결합',
+    title: 'PB 버퍼 + NanoBeads DNA 결합 및 포집',
+    desc: 'PB 결합 버퍼와 A1:A6 NanoBeads(200 µL 정밀 팁)를 분주한 뒤 D1 1000 rpm 진탕으로 플라스미드 DNA를 비드에 결합·포집하고 있습니다.',
+  },
+  {
+    short: '6. EtOH 세척×2',
+    title: '80% 에탄올 1·2차 세척 (A3 50 mL 저속 무버블)',
+    desc: 'A3 50 mL 튜브에서 80% 에탄올을 저속(120 µL/s)으로 흡입·분주하고 D1 진탕 + C1 자석 포집을 2회 반복해 염분을 세척하고 있습니다.',
+  },
+  {
+    short: '7. WE·건조',
+    title: 'WE 세척·초저속 잔량 완전 제거 및 건조',
+    desc: 'WE 세척액으로 웰 벽면을 헹군 뒤 15초 배수 및 초저속(25 µL/s) 흡입으로 잔여 에탄올을 완전히 제거하고 60초 건조 중입니다.',
+  },
+  {
+    short: '8. 55°C 용출·회수',
+    title: '55°C 가열 용출·2중 자석 정제 및 A1 최종 회수',
+    desc: 'D1 55°C 1200 rpm 가열 용출 후 C1 2중 자석 정제를 거쳐 비드가 전혀 섞이지 않은 깨끗한 DNA를 A1 1.7 mL 튜브로 최종 회수하고 있습니다.',
+  },
 ];
 
-const DABEAD_SHORT_STAGES = [
-  '1. P1 현탁',
-  '2. P2 용균',
-  '3. N3 중화·정제',
-  '4. 상층액 이송',
-  '5. DaBead 결합',
-  '6. EtOH 세척·건조',
-  '7. 56°C 용출·회수',
+const DABEAD_STAGE_INFO: StageTextInfo[] = [
+  {
+    short: '1. P1 현탁',
+    title: 'Buffer P1 펠릿 현탁 및 C2 96 딥웰 이송',
+    desc: 'C3:A1의 Buffer P1을 A1 1.7 mL 펠릿 튜브에 분주·현탁한 뒤 C2 96 딥웰 플레이트로 자동 이송하고 있습니다.',
+  },
+  {
+    short: '2. P2 용균',
+    title: 'Buffer P2 용균 (D1 Heater-Shaker 1000 rpm)',
+    desc: '플레이트를 D1 Heater-Shaker로 올려 Buffer P2를 분주하고 1000 rpm으로 부드럽게 흔들어 세포를 용해하고 있습니다.',
+  },
+  {
+    short: '3. N3 중화·정제',
+    title: 'Buffer N3 중화 및 C1 마그넷 정제',
+    desc: 'D1에서 즉시 Buffer N3를 분주·혼합해 중화한 뒤 C1 자석 블록에서 세포 찌꺼기를 가라앉히고 있습니다.',
+  },
+  {
+    short: '4. 상층액 이송',
+    title: '정제된 상층액 600 µL 클린 웰 이송',
+    desc: '깨끗하게 정제된 상층액 600 µL를 C2 딥웰의 클린 구역으로 옮기고 있습니다.',
+  },
+  {
+    short: '5. DaBead 결합',
+    title: 'Binding Buffer + DaBead DNA 결합 및 포집',
+    desc: 'Binding Buffer와 DaBead(200 µL 정밀 팁)를 분주한 뒤 D1 1000 rpm 진탕으로 DNA를 비드에 결합·포집하고 있습니다.',
+  },
+  {
+    short: '6. EtOH 세척·건조',
+    title: '80% 에탄올 1·2차 세척·잔량 제거 및 건조',
+    desc: 'A3 50 mL 튜브의 80% 에탄올로 2회 세척한 뒤 초저속 잔량 제거 및 자연 건조를 진행하고 있습니다.',
+  },
+  {
+    short: '7. 56°C 용출·회수',
+    title: '56°C 가열 용출·2중 자석 정제 및 A1 최종 회수',
+    desc: 'D1 56°C 가열 용출 및 C1 2중 자석 정제를 거쳐 비드 없는 순수 플라스미드 DNA를 A1 1.7 mL 튜브로 회수하고 있습니다.',
+  },
 ];
 
-function getStageShortLabels(run: RunRecord): string[] {
+function getStageInfoList(run: RunRecord): StageTextInfo[] {
   const isDabead = resolveGuideKitKey(run.protocol_name, '') === 'dabead' || run.total_steps === 7;
   if (isDabead && (run.assay_type === 'miniprep' || run.total_steps === 7)) {
-    return DABEAD_SHORT_STAGES;
+    return DABEAD_STAGE_INFO;
   }
   if (run.assay_type === 'miniprep' || run.total_steps === 8) {
-    return MAGLISTO_SHORT_STAGES;
+    return MAGLISTO_STAGE_INFO;
   }
   return [];
+}
+
+function getStageShortLabels(run: RunRecord): string[] {
+  return getStageInfoList(run).map((s) => s.short);
 }
 
 function formatDurationSec(sec: number): string {
@@ -1014,7 +1084,19 @@ export const App: React.FC = () => {
         const pct = Math.max(0, Math.min(100, activeRun.progress_pct ?? 0));
         const curStep = activeRun.current_step ?? 0;
         const totSteps = activeRun.total_steps ?? 0;
+        const stageInfoList = getStageInfoList(activeRun);
         const stageLabels = getStageShortLabels(activeRun);
+        const curStageInfo =
+          curStep >= 1 && curStep <= stageInfoList.length ? stageInfoList[curStep - 1] : null;
+        const displayStageTitle =
+          curStep > 0 && totSteps > 0
+            ? `Step ${curStep}/${totSteps} · ${activeRun.step_title || curStageInfo?.title || '실행 중'}`
+            : activeRun.step_title || '장비 초기화 및 덱 준비 중';
+        const displayStageDesc = curStageInfo
+          ? curStageInfo.desc
+          : activeRun.status === 'paused'
+            ? '장비가 일시정지되어 사용자 확인(Resume)을 기다리고 있습니다.'
+            : '로봇 호밍 및 피펫 초기화를 진행하고 있습니다. 잠시 후 1단계(펠릿 현탁)가 자동으로 시작됩니다.';
         const elapsedSec = Math.max(0, Math.floor((nowMs - new Date(activeRun.started_at).getTime()) / 1000));
         const estSec = estimateMiniprepDurationSec(activeRun);
         const cardVariant =
@@ -1091,11 +1173,7 @@ export const App: React.FC = () => {
             ) : (
               <>
                 <div className="run-progress-summary">
-                  <div className="run-progress-stage">
-                    {totSteps > 0 && curStep > 0
-                      ? `Step ${curStep}/${totSteps} · ${activeRun.step_title || '실행 중'}`
-                      : activeRun.step_title || '장비 초기화 및 덱 검증 중...'}
-                  </div>
+                  <div className="run-progress-stage">{displayStageTitle}</div>
                   <div className="run-progress-metrics">
                     <span>경과 {formatDurationSec(elapsedSec)}</span>
                     {estSec ? <span>· 예상 약 {Math.round(estSec / 60)}분</span> : null}
@@ -1113,16 +1191,21 @@ export const App: React.FC = () => {
                   />
                 </div>
 
-                {activeRun.step_detail && (
-                  <div className={`run-live-detail-box ${isPauseWait ? 'pause-wait' : ''}`}>
-                    <span>{activeRun.step_detail}</span>
-                    {isPauseWait && (
-                      <span style={{ fontSize: 12 }}>
-                        확인 후 상단 <strong>[다시 재개]</strong> 또는 Flex 화면 Resume을 눌러주세요.
+                <div className={`run-live-detail-box ${isPauseWait ? 'pause-wait' : ''}`}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <span style={{ fontWeight: 600, color: '#0f172a' }}>{displayStageDesc}</span>
+                    {activeRun.step_detail && (
+                      <span style={{ fontSize: 12, color: isPauseWait ? '#92400e' : '#4338ca', fontWeight: 700 }}>
+                        현재 동작: {activeRun.step_detail}
                       </span>
                     )}
                   </div>
-                )}
+                  {isPauseWait && (
+                    <span style={{ fontSize: 12 }}>
+                      확인 후 상단 <strong>[다시 재개]</strong> 또는 Flex 화면 Resume을 눌러주세요.
+                    </span>
+                  )}
+                </div>
 
                 {stageLabels.length > 0 && (
                   <div className="run-stage-stepper">

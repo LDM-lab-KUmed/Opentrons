@@ -833,17 +833,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         return held
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
-    verify_banner = (
+    protocol.comment(
         f"[MagListo v27 | C2 {c2_zone_desc} | {n_samples} samples ({mode_desc})] "
         "DECK: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in D6->B6, NanoBeads in A6 (+D5 if >24), <=8: Cols 4-5 clean output tubes; "
         "(2) A4, B1, B3 EMPTY; (3) A2/C4 200uL + D2/B4 1000uL tip lids OFF; "
         f"(4) A3 80% EtOH 50mL Rack, B2 Waste, C1 MagBlock, C2 Deep-Well ({c2_zone_desc}), C3 Tough 22mL Reagents, D1 HS, D3 Trash."
     )
-    if p.wet_run_confirmed:
-        # Web dashboard checklist already confirmed -> start immediately without blocking pause inflating total run time!
-        protocol.comment(verify_banner)
-    else:
-        protocol.pause(verify_banner)
 
     # ======================== STEP 1: PM1 (A1:D6..B6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
     protocol.comment("[STAGE 1/8] PM1 펠릿 현탁 및 C2 96 딥웰 자동 이송")
