@@ -1877,10 +1877,150 @@ tbody tr:hover {
   vertical-align: middle;
 }
 
+.tip-candidate-panel {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 10px;
+  margin-bottom: 8px;
+}
+
+.tip-candidate-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+
+.tip-candidate-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.tip-candidate-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.tip-candidate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tip-candidate-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #1e293b;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.tip-candidate-chip:hover:not(:disabled) {
+  border-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.tip-candidate-chip.covered {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.tip-candidate-chip.covered:hover:not(:disabled) {
+  border-color: #16a34a;
+  background: #dcfce7;
+}
+
+.tip-candidate-chip.active {
+  background: #1d4ed8;
+  border-color: #1e40af;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(29, 78, 216, 0.28);
+}
+
+.tip-candidate-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tip-candidate-chip .cand-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex-shrink: 0;
+}
+
+.tip-candidate-secondary {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed #cbd5e1;
+}
+
+.tip-candidate-toggle {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #0369a1;
+  cursor: pointer;
+}
+
+.tip-candidate-toggle:hover {
+  text-decoration: underline;
+}
+
+.tip-fill-guide {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 11.8px;
+  line-height: 1.45;
+}
+
+.tip-fill-guide.ok {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #14532d;
+}
+
+.tip-fill-guide.warn {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.tip-fill-guide-main {
+  font-size: 12px;
+}
+
+.tip-fill-guide-note {
+  margin-top: 2px;
+  font-size: 11px;
+  opacity: 0.9;
+}
+
 .tip-toolbar {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+  align-items: center;
   margin-bottom: 8px;
 }
 

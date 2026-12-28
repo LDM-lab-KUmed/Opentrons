@@ -38,79 +38,77 @@ function getD2PickCounts(kit: 'maglisto' | 'dabead', nSamples: number) {
   return { n, fullCols, rem, allPicks, partialPicks, p1Picks };
 }
 
-/**
- * Builds a collision-free 96-well template on D2 starting from `startCol` (0..11, wrapping)
- * so users NEVER have to move tips back to Column 1.
- */
-function buildRecommendedD2Template(
-  kit: 'maglisto' | 'dabead',
-  nSamples: number,
-  startCol = 0,
-) {
-  const { rem, allPicks, partialPicks, p1Picks } = getD2PickCounts(kit, nSamples);
-  const role = new Array<'none' | 'all' | 'partial' | '1ch'>(96).fill('none');
-  const grid = Array.from({ length: 12 }, () => new Array<boolean>(8).fill(false));
-  const colOrder = Array.from({ length: 12 }, (_, i) => (startCol + i) % 12);
+interface TipCandidateOption {
+  id: string;
+  label: string;
+  startCol: number;
+  endCol: number;
+  span: number;
+  tipCount: number;
+  bits: boolean[];
+  fillGuideKo: string;
+  isBottomHalf?: boolean;
+  needsB4?: boolean;
+}
 
-  let cursorIdx = 0;
-  // 1) Reserve intact full columns for 8ch ALL
-  for (let k = 0; k < allPicks && cursorIdx < 12; k++) {
-    const c = colOrder[cursorIdx];
-    for (let r = 0; r < 8; r++) {
-      grid[c][r] = true;
-      role[c * 8 + r] = 'all';
-    }
-    cursorIdx++;
-  }
-
-  // 2) Pack contiguous top-to-bottom rem-tip blocks for 8ch PARTIAL_COLUMN
-  let pRem = partialPicks;
-  while (pRem > 0 && cursorIdx < 12) {
-    const c = colOrder[cursorIdx];
-    let rowCursor = 0;
-    while (pRem > 0 && rowCursor + rem <= 8) {
-      for (let r = rowCursor; r < rowCursor + rem; r++) {
-        grid[c][r] = true;
-        role[c * 8 + r] = 'partial';
-      }
-      rowCursor += rem;
-      pRem--;
-    }
-    cursorIdx++;
-  }
-
-  // 3) Place p1 (Step 1 + EtOH) single tips cleanly into remaining empty slots
-  let s1Rem = p1Picks;
-  for (let i = cursorIdx; i < 12 && s1Rem > 0; i++) {
-    const c = colOrder[i];
-    for (let r = 0; r < 8 && s1Rem > 0; r++) {
-      grid[c][r] = true;
-      role[c * 8 + r] = '1ch';
-      s1Rem--;
-    }
-  }
-  for (let i = 0; i < cursorIdx && s1Rem > 0; i++) {
-    const c = colOrder[i];
-    for (let r = 0; r < 8 && s1Rem > 0; r++) {
-      if (!grid[c][r]) {
-        grid[c][r] = true;
-        role[c * 8 + r] = '1ch';
-        s1Rem--;
-      }
-    }
-  }
-
-  const requiredBits = new Array<boolean>(96);
+function summarizeBitsKo(bits: boolean[]): string {
+  const colDescs: Array<{ c: number; desc: string }> = [];
   for (let c = 0; c < 12; c++) {
+    const rows: number[] = [];
     for (let r = 0; r < 8; r++) {
-      requiredBits[c * 8 + r] = grid[c][r];
+      if (bits[c * 8 + r]) rows.push(r);
+    }
+    if (rows.length === 0) continue;
+    let desc: string;
+    if (rows.length === 8) {
+      desc = '전체(A~H)';
+    } else {
+      const runs: string[] = [];
+      let s = rows[0];
+      let e = rows[0];
+      for (let i = 1; i < rows.length; i++) {
+        if (rows[i] === e + 1) {
+          e = rows[i];
+        } else {
+          runs.push(s === e ? ROW_LABELS[s] : `${ROW_LABELS[s]}~${ROW_LABELS[e]}`);
+          s = e = rows[i];
+        }
+      }
+      runs.push(s === e ? ROW_LABELS[s] : `${ROW_LABELS[s]}~${ROW_LABELS[e]}`);
+      desc = `${runs.join(',')} (${rows.length}개)`;
+    }
+    colDescs.push({ c: c + 1, desc });
+  }
+  if (colDescs.length === 0) return '없음';
+  const grouped: string[] = [];
+  let gStart = colDescs[0].c;
+  let gEnd = colDescs[0].c;
+  let gDesc = colDescs[0].desc;
+  for (let i = 1; i < colDescs.length; i++) {
+    if (colDescs[i].c === gEnd + 1 && colDescs[i].desc === gDesc) {
+      gEnd = colDescs[i].c;
+    } else {
+      grouped.push(gStart === gEnd ? `${gStart}열 ${gDesc}` : `${gStart}~${gEnd}열 ${gDesc}`);
+      gStart = gEnd = colDescs[i].c;
+      gDesc = colDescs[i].desc;
     }
   }
-  return {
-    requiredBits,
-    role,
-    overflowNeedsB4: allPicks + partialPicks > 0 && (pRem > 0 || s1Rem > 0),
-  };
+  grouped.push(gStart === gEnd ? `${gStart}열 ${gDesc}` : `${gStart}~${gEnd}열 ${gDesc}`);
+  return grouped.join(' · ');
+}
+
+function bitsEqual(a: boolean[], b: boolean[]): boolean {
+  for (let i = 0; i < 96; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function bitsCover(current: boolean[], required: boolean[]): boolean {
+  for (let i = 0; i < 96; i++) {
+    if (required[i] && !current[i]) return false;
+  }
+  return true;
 }
 
 /**
@@ -428,6 +426,99 @@ function simulateUserD2Mask(kit: 'maglisto' | 'dabead', nSamples: number, bits: 
   };
 }
 
+function buildAllD2Candidates(
+  kit: 'maglisto' | 'dabead',
+  nSamples: number,
+  rowStart = 0,
+  rowEnd = 7,
+): TipCandidateOption[] {
+  let minSpan: number | null = null;
+  for (let span = 1; span <= 12; span++) {
+    const bits = new Array<boolean>(96).fill(false);
+    for (let c = 0; c < span; c++) {
+      for (let r = rowStart; r <= rowEnd; r++) bits[c * 8 + r] = true;
+    }
+    if (simulateUserD2Mask(kit, nSamples, bits).readyOnD2) {
+      minSpan = span;
+      break;
+    }
+  }
+
+  const isBottomHalf = rowStart > 0;
+  if (minSpan === null) {
+    if (isBottomHalf) return [];
+    const full96 = new Array<boolean>(96).fill(true);
+    return [
+      {
+        id: 'd2-full-b4',
+        label: '1~12열 전체 (+B4 여분)',
+        startCol: 0,
+        endCol: 11,
+        span: 12,
+        tipCount: 96,
+        bits: full96,
+        fillGuideKo: '1~12열 전체(A~H, 96개) 채움 + B4 여분 1000 µL 팁랙 배치 필수',
+        needsB4: true,
+      },
+    ];
+  }
+
+  const out: TipCandidateOption[] = [];
+  for (let startCol = 0; startCol <= 12 - minSpan; startCol++) {
+    const spanBits = new Array<boolean>(96).fill(false);
+    for (let c = startCol; c < startCol + minSpan; c++) {
+      for (let r = rowStart; r <= rowEnd; r++) spanBits[c * 8 + r] = true;
+    }
+    const sim = simulateUserD2Mask(kit, nSamples, spanBits);
+    const usedBits = sim.simRole.map(
+      (role) => role === 'sim_all' || role === 'sim_partial' || role === 'sim_1ch',
+    );
+    const finalBits = simulateUserD2Mask(kit, nSamples, usedBits).readyOnD2 ? usedBits : spanBits;
+    const endCol = startCol + minSpan - 1;
+    const baseLabel = minSpan === 1 ? `${startCol + 1}열` : `${startCol + 1}~${endCol + 1}열`;
+    out.push({
+      id: isBottomHalf ? `d2-bot-${startCol}-${endCol}` : `d2-top-${startCol}-${endCol}`,
+      label: isBottomHalf ? `${baseLabel} (E~H)` : baseLabel,
+      startCol,
+      endCol,
+      span: minSpan,
+      tipCount: finalBits.filter(Boolean).length,
+      bits: finalBits,
+      fillGuideKo: summarizeBitsKo(finalBits),
+      isBottomHalf,
+    });
+  }
+  return out;
+}
+
+function buildAllA2Candidates(need200: number): TipCandidateOption[] {
+  const needed = Math.max(1, Math.min(96, need200));
+  const span = Math.min(12, Math.ceil(needed / 8));
+  const out: TipCandidateOption[] = [];
+  for (let startCol = 0; startCol <= 12 - span; startCol++) {
+    const bits = new Array<boolean>(96).fill(false);
+    let left = needed;
+    for (let c = startCol; c < startCol + span && left > 0; c++) {
+      for (let r = 0; r < 8 && left > 0; r++) {
+        bits[c * 8 + r] = true;
+        left--;
+      }
+    }
+    const endCol = startCol + span - 1;
+    out.push({
+      id: `a2-${startCol}-${endCol}`,
+      label: span === 1 ? `${startCol + 1}열` : `${startCol + 1}~${endCol + 1}열`,
+      startCol,
+      endCol,
+      span,
+      tipCount: needed,
+      bits,
+      fillGuideKo: summarizeBitsKo(bits),
+    });
+  }
+  return out;
+}
+
 export const TipRackPlanner: React.FC<Props> = ({
   kit,
   sampleCount,
@@ -441,16 +532,18 @@ export const TipRackPlanner: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [showRequiredGuide, setShowRequiredGuide] = useState(true);
+  const [showBottomCandidates, setShowBottomCandidates] = useState(false);
   const [showTipLogs, setShowTipLogs] = useState(false);
   const [selectedTipRunIds, setSelectedTipRunIds] = useState<number[]>([]);
 
   const dragRef = useRef<{ rack: 'd2' | 'a2'; value: boolean } | null>(null);
   const d2LatestRef = useRef(d2Bits);
   const a2LatestRef = useRef(a2Bits);
-  const inFlightSavesRef = useRef(0);
+  const isSavingLoopRef = useRef(false);
+  const pendingSaveRef = useRef<{ d2: boolean[]; a2: boolean[]; msg: string } | null>(null);
+  const localEditUntilRef = useRef(0);
   const debounceTimerRef = useRef<number | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const autoSyncedLogIdRef = useRef<number | null>(null);
   d2LatestRef.current = d2Bits;
   a2LatestRef.current = a2Bits;
 
@@ -463,14 +556,30 @@ export const TipRackPlanner: React.FC<Props> = ({
     }, ms);
   }, []);
 
-  // Only accept incoming server mask updates when user is NOT dragging, debouncing, or saving!
-  // This completely eliminates the "왔다갔다" (snap-back / flicker) race condition on fast clicks.
+  // Only adopt server mask updates when completely idle and outside the local-edit grace window.
+  // Prevents SSE / overlapping GET responses from snapping candidate or cell edits back.
   useEffect(() => {
-    if (dragRef.current !== null || inFlightSavesRef.current > 0 || debounceTimerRef.current !== null) {
+    if (
+      dragRef.current !== null ||
+      isSavingLoopRef.current ||
+      pendingSaveRef.current !== null ||
+      debounceTimerRef.current !== null ||
+      Date.now() < localEditUntilRef.current
+    ) {
       return;
     }
-    setD2Bits(maskToBits(tipStatus.d2_1000.present_mask));
-    setA2Bits(maskToBits(tipStatus.a2_200.present_mask));
+    const incomingD2 = tipStatus.d2_1000.present_mask;
+    const incomingA2 = tipStatus.a2_200.present_mask;
+    if (incomingD2 && incomingD2 !== bitsToMask(d2LatestRef.current)) {
+      const next = maskToBits(incomingD2);
+      d2LatestRef.current = next;
+      setD2Bits(next);
+    }
+    if (incomingA2 && incomingA2 !== bitsToMask(a2LatestRef.current)) {
+      const next = maskToBits(incomingA2);
+      a2LatestRef.current = next;
+      setA2Bits(next);
+    }
   }, [tipStatus.d2_1000.present_mask, tipStatus.a2_200.present_mask]);
 
   useEffect(() => {
@@ -480,51 +589,69 @@ export const TipRackPlanner: React.FC<Props> = ({
     };
   }, []);
 
-  const persistMasks = useCallback(
-    async (nextD2: boolean[], nextA2: boolean[], msg = '팁 위치가 서버에 저장되었습니다 ✓') => {
+  // Serialized latest-wins save queue: rapid clicks never lock up UI or revert to stale saves.
+  const drainSaveQueue = useCallback(async () => {
+    if (isSavingLoopRef.current) return;
+    isSavingLoopRef.current = true;
+    setSaving(true);
+    let savedAny = false;
+    try {
+      while (pendingSaveRef.current !== null) {
+        const job = pendingSaveRef.current;
+        pendingSaveRef.current = null;
+        if (!adminPin) break;
+        localEditUntilRef.current = Date.now() + 2000;
+        await api.setTipInventory(
+          {
+            d2_present_mask: bitsToMask(job.d2),
+            a2_present_mask: bitsToMask(job.a2),
+          },
+          adminPin,
+        );
+        localEditUntilRef.current = Date.now() + 1800;
+        savedAny = true;
+        if (pendingSaveRef.current === null) {
+          showToast(job.msg);
+        }
+      }
+      if (savedAny) {
+        onUpdated();
+      }
+    } catch {
+      showToast('저장 실패 (담당자 PIN을 확인하세요)');
+    } finally {
+      isSavingLoopRef.current = false;
+      setSaving(false);
+    }
+  }, [adminPin, onUpdated, showToast]);
+
+  const enqueuePersist = useCallback(
+    (nextD2: boolean[], nextA2: boolean[], msg = '팁 위치가 서버에 저장되었습니다') => {
       if (!adminPin) return;
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      inFlightSavesRef.current += 1;
-      setSaving(true);
-      try {
-        await api.setTipInventory(
-          {
-            d2_present_mask: bitsToMask(nextD2),
-            a2_present_mask: bitsToMask(nextA2),
-          },
-          adminPin,
-        );
-        showToast(msg);
-        if (inFlightSavesRef.current === 1) {
-          onUpdated();
-        }
-      } catch {
-        showToast('저장 실패 (담당자 PIN을 확인하세요)');
-      } finally {
-        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
-        if (inFlightSavesRef.current === 0) {
-          setSaving(false);
-        }
-      }
+      localEditUntilRef.current = Date.now() + 2000;
+      pendingSaveRef.current = { d2: nextD2, a2: nextA2, msg };
+      void drainSaveQueue();
     },
-    [adminPin, onUpdated, showToast],
+    [adminPin, drainSaveQueue],
   );
 
   const scheduleDebouncedPersist = useCallback(
     (msg: string) => {
       if (!adminPin) return;
+      localEditUntilRef.current = Date.now() + 2000;
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
-        persistMasks(d2LatestRef.current, a2LatestRef.current, msg);
-      }, 260);
+        enqueuePersist(d2LatestRef.current, a2LatestRef.current, msg);
+      }, 240);
     },
-    [adminPin, persistMasks],
+    [adminPin, enqueuePersist],
   );
 
   const finishDrag = useCallback(() => {
@@ -533,7 +660,7 @@ export const TipRackPlanner: React.FC<Props> = ({
     dragRef.current = null;
     if (adminPin) {
       scheduleDebouncedPersist(
-        finishedRack === 'd2' ? 'D2 1000 µL 팁 위치 저장됨 ✓' : 'A2 200 µL 팁 위치 저장됨 ✓',
+        finishedRack === 'd2' ? 'D2 1000 µL 팁 위치 저장됨' : 'A2 200 µL 팁 위치 저장됨',
       );
     }
   }, [adminPin, scheduleDebouncedPersist]);
@@ -552,6 +679,26 @@ export const TipRackPlanner: React.FC<Props> = ({
     () => getD2PickCounts(kit, sampleCount),
     [kit, sampleCount],
   );
+
+  const d2Candidates = useMemo(() => buildAllD2Candidates(kit, sampleCount, 0, 7), [kit, sampleCount]);
+  const d2BottomCandidates = useMemo(
+    () => (fullCols === 0 && rem > 0 && rem <= 4 ? buildAllD2Candidates(kit, sampleCount, 4, 7) : []),
+    [kit, sampleCount, fullCols, rem],
+  );
+
+  const need200 = tipStatus.a2_200.needed_tips;
+  const a2Candidates = useMemo(() => buildAllA2Candidates(need200), [need200]);
+
+  const activeD2Candidate = useMemo(() => {
+    const all = [...d2Candidates, ...d2BottomCandidates];
+    return all.find((c) => bitsEqual(d2Bits, c.bits)) ?? null;
+  }, [d2Candidates, d2BottomCandidates, d2Bits]);
+
+  const activeA2Candidate = useMemo(
+    () => a2Candidates.find((c) => bitsEqual(a2Bits, c.bits)) ?? null,
+    [a2Candidates, a2Bits],
+  );
+
   const topUpD2 = useMemo(
     () =>
       simD2.readyOnD2
@@ -567,7 +714,6 @@ export const TipRackPlanner: React.FC<Props> = ({
     [kit, sampleCount, d2Bits, simD2],
   );
 
-  // Summarize which columns the robot will actually pick from right now (no hand-moving needed!)
   const plannedD2ColsText = useMemo(() => {
     const cols = new Set<number>();
     for (let c = 0; c < 12; c++) {
@@ -584,10 +730,12 @@ export const TipRackPlanner: React.FC<Props> = ({
     return contig && arr.length > 1 ? `${arr[0]}~${arr[arr.length - 1]}열` : arr.map((c) => `${c}열`).join('·');
   }, [simD2.simRole]);
 
-  const needColsApprox = Math.max(1, Math.min(12, tipStatus.d2_1000.needed_cols));
-  const rightStartCol = Math.max(0, 12 - needColsApprox);
+  const d2PlannedCount = useMemo(
+    () =>
+      simD2.simRole.filter((r) => r === 'sim_all' || r === 'sim_partial' || r === 'sim_1ch').length,
+    [simD2.simRole],
+  );
 
-  const need200 = tipStatus.a2_200.needed_tips;
   const a2PresentCount = a2Bits.filter(Boolean).length;
   const d2PresentCount = d2Bits.filter(Boolean).length;
   const a2PlannedIndices = useMemo(() => {
@@ -604,10 +752,12 @@ export const TipRackPlanner: React.FC<Props> = ({
   const a2Ready = a2PresentCount >= need200;
   const recentTipRuns = tipStatus.recent_runs ?? [];
 
+  // Strictly manual log sync (only triggered if user explicitly clicks inside the optional log drawer).
   const handleSyncTipsFromLogs = useCallback(
     async (runIds?: number[]) => {
-      if (!adminPin) return;
-      inFlightSavesRef.current += 1;
+      if (!adminPin || isSavingLoopRef.current) return;
+      isSavingLoopRef.current = true;
+      localEditUntilRef.current = Date.now() + 2500;
       setSaving(true);
       try {
         const res = await api.syncTipsFromLogs(
@@ -616,44 +766,31 @@ export const TipRackPlanner: React.FC<Props> = ({
         );
         const nextD2 = maskToBits(res.d2_present_mask);
         const nextA2 = maskToBits(res.a2_present_mask);
-        setD2Bits(nextD2);
-        setA2Bits(nextA2);
         d2LatestRef.current = nextD2;
         a2LatestRef.current = nextA2;
+        setD2Bits(nextD2);
+        setA2Bits(nextA2);
+        localEditUntilRef.current = Date.now() + 1800;
         showToast(
-          `지난 로그 ${res.applied_runs}건 반영 완료 (D2 ${res.d2_remaining_tips}개 · A2 ${res.a2_remaining_tips}개 남음) ✓`,
+          `로그 ${res.applied_runs}건 참고 반영 완료 (D2 ${res.d2_remaining_tips}개 · A2 ${res.a2_remaining_tips}개)`,
           3000,
         );
         onUpdated();
       } catch {
         showToast('로그 동기화 실패 (담당자 PIN을 확인하세요)');
       } finally {
-        inFlightSavesRef.current = Math.max(0, inFlightSavesRef.current - 1);
-        if (inFlightSavesRef.current === 0) setSaving(false);
+        isSavingLoopRef.current = false;
+        setSaving(false);
       }
     },
     [adminPin, onUpdated, showToast],
   );
 
-  // Auto-calculate remaining tips from past logs when newer completed runs exist and PIN is unlocked
-  useEffect(() => {
-    const latestId = recentTipRuns[0]?.id ?? null;
-    if (
-      tipStatus.log_sync_needed &&
-      adminPin &&
-      latestId !== null &&
-      autoSyncedLogIdRef.current !== latestId &&
-      inFlightSavesRef.current === 0
-    ) {
-      autoSyncedLogIdRef.current = latestId;
-      handleSyncTipsFromLogs();
-    }
-  }, [tipStatus.log_sync_needed, adminPin, recentTipRuns, handleSyncTipsFromLogs]);
-
   const toggleCell = (rack: 'd2' | 'a2', idx: number, startDrag = false) => {
     if (!adminPin) return;
+    localEditUntilRef.current = Date.now() + 2000;
     if (rack === 'd2') {
-      const nextVal = !d2Bits[idx];
+      const nextVal = !d2LatestRef.current[idx];
       if (startDrag) dragRef.current = { rack: 'd2', value: nextVal };
       setD2Bits((prev) => {
         const next = [...prev];
@@ -662,7 +799,7 @@ export const TipRackPlanner: React.FC<Props> = ({
         return next;
       });
     } else {
-      const nextVal = !a2Bits[idx];
+      const nextVal = !a2LatestRef.current[idx];
       if (startDrag) dragRef.current = { rack: 'a2', value: nextVal };
       setA2Bits((prev) => {
         const next = [...prev];
@@ -679,6 +816,7 @@ export const TipRackPlanner: React.FC<Props> = ({
       finishDrag();
       return;
     }
+    localEditUntilRef.current = Date.now() + 2000;
     const val = dragRef.current.value;
     if (rack === 'd2') {
       setD2Bits((prev) => {
@@ -700,42 +838,57 @@ export const TipRackPlanner: React.FC<Props> = ({
   };
 
   const toggleColumn = (rack: 'd2' | 'a2', col: number) => {
-    if (!adminPin || saving) return;
+    if (!adminPin) return;
     if (rack === 'd2') {
-      const allOn = Array.from({ length: 8 }, (_, r) => d2Bits[col * 8 + r]).every(Boolean);
-      const next = [...d2Bits];
+      const cur = d2LatestRef.current;
+      const allOn = Array.from({ length: 8 }, (_, r) => cur[col * 8 + r]).every(Boolean);
+      const next = [...cur];
       for (let r = 0; r < 8; r++) next[col * 8 + r] = !allOn;
+      d2LatestRef.current = next;
       setD2Bits(next);
-      persistMasks(next, a2Bits, `D2 ${col + 1}열 ${!allOn ? '채움' : '비움'} 저장됨 ✓`);
+      enqueuePersist(next, a2LatestRef.current, `D2 ${col + 1}열 ${!allOn ? '채움' : '비움'} 저장됨`);
     } else {
-      const allOn = Array.from({ length: 8 }, (_, r) => a2Bits[col * 8 + r]).every(Boolean);
-      const next = [...a2Bits];
+      const cur = a2LatestRef.current;
+      const allOn = Array.from({ length: 8 }, (_, r) => cur[col * 8 + r]).every(Boolean);
+      const next = [...cur];
       for (let r = 0; r < 8; r++) next[col * 8 + r] = !allOn;
+      a2LatestRef.current = next;
       setA2Bits(next);
-      persistMasks(d2Bits, next, `A2 ${col + 1}열 ${!allOn ? '채움' : '비움'} 저장됨 ✓`);
+      enqueuePersist(d2LatestRef.current, next, `A2 ${col + 1}열 ${!allOn ? '채움' : '비움'} 저장됨`);
     }
   };
 
+  const applyD2Candidate = (cand: TipCandidateOption) => {
+    if (!adminPin) return;
+    const next = [...cand.bits];
+    d2LatestRef.current = next;
+    setD2Bits(next);
+    enqueuePersist(next, a2LatestRef.current, `D2 후보 [${cand.label}] (${cand.tipCount}개) 선택됨`);
+  };
+
+  const applyA2Candidate = (cand: TipCandidateOption) => {
+    if (!adminPin) return;
+    const next = [...cand.bits];
+    a2LatestRef.current = next;
+    setA2Bits(next);
+    enqueuePersist(d2LatestRef.current, next, `A2 후보 [${cand.label}] (${cand.tipCount}개) 선택됨`);
+  };
+
   const applyD2TopUpInPlace = () => {
-    if (!adminPin || saving || topUpD2.addedCount === 0) return;
-    setD2Bits(topUpD2.nextBits);
-    persistMasks(
-      topUpD2.nextBits,
-      a2Bits,
-      `기존 팁 유지 + 빈 칸 ${topUpD2.addedCount}개 최소 보충 반영됨 ✓`,
+    if (!adminPin || topUpD2.addedCount === 0) return;
+    const next = [...topUpD2.nextBits];
+    d2LatestRef.current = next;
+    setD2Bits(next);
+    enqueuePersist(
+      next,
+      a2LatestRef.current,
+      `기존 팁 유지 + 빈 칸 ${topUpD2.addedCount}개 최소 보충 반영됨`,
     );
   };
 
-  const applyD2StartColPreset = (startCol: number, label: string) => {
-    if (!adminPin || saving) return;
-    const tpl = buildRecommendedD2Template(kit, sampleCount, startCol);
-    setD2Bits(tpl.requiredBits);
-    persistMasks(tpl.requiredBits, a2Bits, `D2 [${label}] 배치(${tpl.requiredBits.filter(Boolean).length}개) 반영됨 ✓`);
-  };
-
   const applyA2TopUpInPlace = () => {
-    if (!adminPin || saving || a2Ready) return;
-    const next = [...a2Bits];
+    if (!adminPin || a2Ready) return;
+    const next = [...a2LatestRef.current];
     let need = need200 - a2PresentCount;
     for (let i = 0; i < 96 && need > 0; i++) {
       if (!next[i]) {
@@ -743,50 +896,61 @@ export const TipRackPlanner: React.FC<Props> = ({
         need--;
       }
     }
+    a2LatestRef.current = next;
     setA2Bits(next);
-    persistMasks(d2Bits, next, `A2 기존 팁 유지 + ${need200 - a2PresentCount}개 최소 보충 반영됨 ✓`);
+    enqueuePersist(
+      d2LatestRef.current,
+      next,
+      `A2 기존 팁 유지 + ${need200 - a2PresentCount}개 보충 반영됨`,
+    );
   };
 
   const applyAllOrClear = (rack: 'd2' | 'a2', fill: boolean) => {
-    if (!adminPin || saving) return;
+    if (!adminPin) return;
     const next = new Array<boolean>(96).fill(fill);
     if (rack === 'd2') {
+      d2LatestRef.current = next;
       setD2Bits(next);
-      persistMasks(next, a2Bits, fill ? 'D2 새 팁랙(96/96) 적용됨 ✓' : 'D2 전체 비움(0/96) 적용됨 ✓');
+      enqueuePersist(next, a2LatestRef.current, fill ? 'D2 새 팁랙(96/96) 적용됨' : 'D2 전체 비움(0/96) 적용됨');
     } else {
+      a2LatestRef.current = next;
       setA2Bits(next);
-      persistMasks(d2Bits, next, fill ? 'A2 새 팁랙(96/96) 적용됨 ✓' : 'A2 전체 비움(0/96) 적용됨 ✓');
+      enqueuePersist(d2LatestRef.current, next, fill ? 'A2 새 팁랙(96/96) 적용됨' : 'A2 전체 비움(0/96) 적용됨');
     }
   };
 
   const modeBadge =
     fullCols > 0 && rem > 0
-      ? `8채널 전체(${fullCols}열) + 부분 ${rem}채널 동시`
+      ? `8채널 전체(${fullCols}열) + 부분 ${rem}채널`
       : fullCols > 0
         ? `8채널 전체(${fullCols}열)`
         : rem === 1
           ? '1팁(SINGLE) 모드'
           : `부분 ${rem}채널 동시 피펫팅`;
 
+  const d2PickBreakdown = [
+    allPicks > 0 ? `8ch 전체 ${allPicks}열` : null,
+    partialPicks > 0 ? `부분 ${rem}ch ${partialPicks}블록` : null,
+    `1ch ${p1Picks}개`,
+  ]
+    .filter(Boolean)
+    .join(' + ');
+
   const d2ShortageParts = [
     simD2.missingAll > 0 ? `8채널 ${simD2.missingAll}열` : null,
     simD2.missingPartial > 0 ? `부분${rem}채널 ${simD2.missingPartial}블록` : null,
     simD2.missing1ch > 0 ? `1채널 ${simD2.missing1ch}개` : null,
   ].filter(Boolean);
+
   const d2WarnText = !simD2.readyOnD2
     ? d2ShortageParts.length > 0
-      ? `D2 부족(${d2ShortageParts.join(' · ')} → 아래 주황 점선 ${topUpD2.addedCount}개만 보충하거나 B4 여분 팁랙 자동 스왑)`
-      : `D2 1랙 파킹 예약 초과(필요 ${tipStatus.d2_1000.needed_tips}개) → D2 건드리지 말고 B4 여분 1000 µL만 올리면 자동 스왑`
+      ? `D2 부족(${d2ShortageParts.join(' · ')}) — 아래 D2 후보 중 원하는 위치를 선택해 채우세요`
+      : `D2 1랙 용량 초과(필요 ${tipStatus.d2_1000.needed_tips}개) — D2 전체 채우고 B4 여분 1000 µL 팁랙 필수`
     : null;
 
-  const sampleFlexRuleKo =
-    fullCols === 0 && rem > 1
-      ? `${sampleCount}샘플은 팁을 1열로 옮길 필요 없이, 아무 열에나 위쪽부터 ${rem}개 연속(${ROW_LABELS[0]}~${ROW_LABELS[rem - 1]} 또는 아래 ${rem}개) × ${partialPicks}블록 + 1채널 ${p1Picks}개만 있으면 자동 실행됩니다.`
-      : fullCols > 0 && rem > 0
-        ? `${sampleCount}샘플은 아무 열에나 온전한 8개 열 × ${allPicks}열 + ${rem}개 연속 × ${partialPicks}블록 + 1채널 ${p1Picks}개가 있으면 위치와 무관하게 자동 실행됩니다.`
-        : fullCols > 0
-          ? `${sampleCount}샘플은 아무 열에나 온전한 8개 열 × ${allPicks}열 + 1채널 ${p1Picks}개가 있으면 위치와 무관하게 8채널로 자동 실행됩니다.`
-          : `1샘플은 아무 위치에나 1000 µL 팁 ${tipStatus.d2_1000.needed_tips}개만 있으면 위치 상관없이 자동 실행됩니다.`;
+  const isBottomRowOpen = showBottomCandidates || Boolean(activeD2Candidate?.isBottomHalf);
+  const d2FirstCand = d2Candidates[0];
+  const a2FirstCand = a2Candidates[0];
 
   return (
     <div className="tip-inventory-box">
@@ -804,91 +968,45 @@ export const TipRackPlanner: React.FC<Props> = ({
         <div style={{ fontSize: 12.8 }}>
           <strong>
             {simD2.readyOnD2 && a2Ready
-              ? '✅ 손으로 팁을 옮길 필요 없습니다! 현재 남은 위치 그대로 자동 실행 가능'
+              ? '멀티채널 실행 준비 완료'
               : d2ShortageParts.length === 0 && simD2.needsPreReserveSwap && a2Ready
-                ? '📦 B4 여분 1000 µL 팁랙 배치 권장 (D2 팁 이동 불필요 · 자동 스왑):'
-                : '⚠️ 팁 보충 또는 여분 팁랙(B4/C4) 필요:'}
+                ? 'B4 여분 1000 µL 팁랙 배치 필요 (1랙 초과)'
+                : '팁 배치 후보를 선택하거나 부족한 칸을 채워주세요'}
           </strong>{' '}
           {simD2.readyOnD2 && a2Ready
-            ? `현재 체크된 팁(${plannedD2ColsText ? `D2 ${plannedD2ColsText}` : `D2 ${d2PresentCount}개`} · A2 ${a2PresentCount}개)으로 [${modeBadge}] 즉시 실행 가능${
-                tipStatus.remaining_runs_estimate && tipStatus.remaining_runs_estimate > 0
-                  ? ` (현재 ${sampleCount}샘플 기준 약 ${tipStatus.remaining_runs_estimate}회 연속 가능)`
-                  : ''
-              }.`
-            : [
+            ? `— ${
+                activeD2Candidate
+                  ? `D2 [${activeD2Candidate.label}]`
+                  : plannedD2ColsText
+                    ? `D2 ${plannedD2ColsText}`
+                    : `D2 ${d2PresentCount}개`
+              } · ${
+                activeA2Candidate ? `A2 [${activeA2Candidate.label}]` : `A2 ${a2PresentCount}개`
+              } (${modeBadge})`
+            : `— ${[
                 d2WarnText,
-                !a2Ready
-                  ? `A2 200 µL ${need200 - a2PresentCount}개 부족 (빈 칸에 추가하거나 C4 여분 자동 스왑)`
-                  : null,
+                !a2Ready ? `A2 200 µL ${need200 - a2PresentCount}개 부족 (아래 A2 후보 선택)` : null,
               ]
                 .filter(Boolean)
-                .join(' · ')}
+                .join(' · ')}`}
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ padding: '4px 10px', fontSize: 11.5 }}
-            disabled={!adminPin || saving || recentTipRuns.length === 0}
-            onClick={() => handleSyncTipsFromLogs()}
-            title="최근 완료된 Miniprep 실행 로그를 기반으로 D2/A2 잔여 팁 위치를 자동 계산하고 바로 추천합니다"
-          >
-            📜 지난 로그로 남은 팁 계산 ({recentTipRuns.length}건)
-          </button>
+          {!adminPin && (
+            <span className="pill" style={{ fontSize: 11, background: '#fef3c7', color: '#92400e' }}>
+              상단 담당자 PIN 입력 후 선택 가능
+            </span>
+          )}
+          {saving && <span className="pill" style={{ fontSize: 11 }}>저장 중...</span>}
+          {savedNotice && !saving && <span className="applied-pill">{savedNotice}</span>}
           <button
             type="button"
             className="btn"
             style={{ padding: '4px 9px', fontSize: 11.5 }}
             onClick={() => setShowTipLogs((v) => !v)}
           >
-            {showTipLogs ? '로그 닫기 ▲' : '로그 선택 ▼'}
+            {showTipLogs ? '지난 로그 닫기' : `지난 로그 참고 (${recentTipRuns.length})`}
           </button>
-          {!simD2.readyOnD2 && (
-            <label style={{ fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={showRequiredGuide}
-                onChange={(e) => setShowRequiredGuide(e.target.checked)}
-              />
-              최소 보충 위치 표시
-            </label>
-          )}
-          {savedNotice && <span className="applied-pill">{savedNotice}</span>}
         </div>
-      </div>
-
-      {/* Sample-count-aware placement rule & alternative options (no forced Column 1!) */}
-      <div className="plate-alt-row" style={{ marginBottom: 10 }}>
-        <span className="plate-alt-label">💡 {sampleFlexRuleKo}</span>
-        {!simD2.readyOnD2 && topUpD2.addedCount > 0 && (
-          <button
-            type="button"
-            className="plate-alt-chip active"
-            disabled={!adminPin || saving}
-            onClick={applyD2TopUpInPlace}
-            title="이미 꽂혀 있는 팁은 그대로 두고 부족한 빈 칸에만 최소한으로 추가 꽂았을 때 클릭"
-          >
-            ➕ 기존 팁 유지 + {topUpD2.addedCount}개만 최소 보충
-          </button>
-        )}
-        <button
-          type="button"
-          className="plate-alt-chip"
-          disabled={!adminPin || saving}
-          onClick={() => applyD2StartColPreset(rightStartCol, `오른쪽 ${rightStartCol + 1}~12열`)}
-          title={`왼쪽 열을 다 썼을 때, 오른쪽 ${rightStartCol + 1}~12열에 팁이 남아있는 상태로 체크`}
-        >
-          ▶ 오른쪽({rightStartCol + 1}~12열)에 배치
-        </button>
-        <button
-          type="button"
-          className="plate-alt-chip"
-          disabled={!adminPin || saving}
-          onClick={() => applyD2StartColPreset(0, `왼쪽 1~${needColsApprox}열`)}
-          title={`1~${needColsApprox}열에 최소 팁만 배치한 상태로 체크`}
-        >
-          ◀ 왼쪽(1~{needColsApprox}열)에 배치
-        </button>
       </div>
 
       <div className="tip-map-grid">
@@ -902,9 +1020,112 @@ export const TipRackPlanner: React.FC<Props> = ({
               </span>
             </div>
             <span>
-              남은 팁 <strong>{d2PresentCount}/96</strong> · 이번 필요{' '}
-              <strong>{tipStatus.d2_1000.needed_tips}개</strong>
+              체크됨 <strong>{d2PresentCount}/96</strong> · 이번 필요{' '}
+              <strong>{d2FirstCand?.needsB4 ? tipStatus.d2_1000.needed_tips : d2FirstCand?.tipCount ?? tipStatus.d2_1000.needed_tips}개</strong>
             </span>
+          </div>
+
+          {/* All Multi-Channel Candidate Positions for D2 */}
+          <div className="tip-candidate-panel">
+            <div className="tip-candidate-head">
+              <span className="tip-candidate-title">
+                {d2FirstCand?.needsB4
+                  ? `D2 필수 배치 (${sampleCount}샘플 · 1랙 초과 → B4 여분 필수)`
+                  : `멀티채널 필수 자리 후보 (${sampleCount}샘플 · ${d2Candidates.length}개 후보 · ${d2FirstCand?.span ?? 1}열 / ${d2FirstCand?.tipCount ?? 0}개)`}
+              </span>
+              <span className="tip-candidate-sub">{d2PickBreakdown}</span>
+            </div>
+
+            <div className="tip-candidate-chips">
+              {d2Candidates.map((cand) => {
+                const isExact = activeD2Candidate?.id === cand.id;
+                const isCovered = !isExact && bitsCover(d2Bits, cand.bits);
+                return (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                    disabled={!adminPin}
+                    onClick={() => applyD2Candidate(cand)}
+                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${isCovered ? ' — 현재 팁랙에 이미 채워짐' : ''}`}
+                  >
+                    {isCovered && <span className="cand-dot" aria-hidden="true" />}
+                    {cand.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {d2BottomCandidates.length > 0 && (
+              <div className="tip-candidate-secondary">
+                <button
+                  type="button"
+                  className="tip-candidate-toggle"
+                  onClick={() => setShowBottomCandidates((v) => !v)}
+                >
+                  {isBottomRowOpen
+                    ? '하단(E~H행) 후보 접기 ▲'
+                    : `상단(A~D)을 이미 쓴 경우 · 하단(E~H) 후보 ${d2BottomCandidates.length}개 보기 ▼`}
+                </button>
+                {isBottomRowOpen && (
+                  <div className="tip-candidate-chips" style={{ marginTop: 6 }}>
+                    {d2BottomCandidates.map((cand) => {
+                      const isExact = activeD2Candidate?.id === cand.id;
+                      const isCovered = !isExact && bitsCover(d2Bits, cand.bits);
+                      return (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                          disabled={!adminPin}
+                          onClick={() => applyD2Candidate(cand)}
+                          title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo} (위쪽 A~D 비움 필수)`}
+                        >
+                          {isCovered && <span className="cand-dot" aria-hidden="true" />}
+                          {cand.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className={`tip-fill-guide ${simD2.readyOnD2 ? 'ok' : 'warn'}`}>
+              {activeD2Candidate ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>채울 위치 [{activeD2Candidate.label}] ({activeD2Candidate.tipCount}개):</strong>{' '}
+                    {activeD2Candidate.fillGuideKo}
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    {activeD2Candidate.isBottomHalf
+                      ? '주의: 선택한 열의 위쪽 A~D행은 반드시 비어 있어야 8채널 노즐 충돌을 방지합니다.'
+                      : activeD2Candidate.needsB4
+                        ? 'D2 96개를 모두 채우고, B4 슬롯에 새 1000 µL 팁랙을 함께 올려두면 자동 스왑됩니다.'
+                        : '아래 색칠된 칸에 팁을 채우세요. 다른 열에 남은 팁은 로봇이 건드리지 않으므로 빼거나 옮길 필요 없습니다.'}
+                  </div>
+                </>
+              ) : simD2.readyOnD2 ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>현재 배치 실행 가능:</strong> 로봇 예정 사용 열 {plannedD2ColsText} ({d2PresentCount}개 중 {d2PlannedCount}개 사용)
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    위 후보 중 원하는 열을 클릭하면 해당 구역만 깔끔하게 지정하여 맞춰 채울 수 있습니다. (초록 점이 붙은 후보는 현재 팁랙에 이미 채워져 있는 구역입니다.)
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>팁 부족:</strong> {d2ShortageParts.length > 0 ? d2ShortageParts.join(' · ') : '1랙 초과 (B4 여분 필요)'}
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    위 후보 중 하나를 클릭해 그 자리에 채우거나, 아래 주황 점선 {topUpD2.addedCount}개만 추가 보충하세요.
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="tip-toolbar">
@@ -913,31 +1134,52 @@ export const TipRackPlanner: React.FC<Props> = ({
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
-                disabled={!adminPin || saving}
+                disabled={!adminPin}
                 onClick={applyD2TopUpInPlace}
-                title="기존 팁은 옮기지 않고 부족한 빈 칸에만 최소 보충"
+                title="기존 팁은 그대로 두고 부족한 빈 칸에만 최소 보충"
               >
-                ➕ 최소 {topUpD2.addedCount}개 보충 완료 체크
+                기존 팁 유지 + {topUpD2.addedCount}개 보충
               </button>
             )}
             <button
               type="button"
               className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
+              disabled={!adminPin}
               onClick={() => applyAllOrClear('d2', true)}
             >
-              🆕 새 팁랙 (96/96)
+              새 팁랙 (96/96)
             </button>
             <button
               type="button"
               className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
+              disabled={!adminPin}
               onClick={() => applyAllOrClear('d2', false)}
             >
               전체 비움
             </button>
+            {!simD2.readyOnD2 && (
+              <label
+                style={{
+                  marginLeft: 'auto',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  cursor: 'pointer',
+                  color: '#475569',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={showRequiredGuide}
+                  onChange={(e) => setShowRequiredGuide(e.target.checked)}
+                />
+                보충 위치 표시
+              </label>
+            )}
           </div>
 
           <div className="tip-96-editor">
@@ -947,7 +1189,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                 key={c}
                 type="button"
                 className="tip-96-col-hdr"
-                disabled={!adminPin || saving}
+                disabled={!adminPin}
                 onClick={() => toggleColumn('d2', c)}
                 title={adminPin ? `클릭하여 ${c + 1}열(8칸) 전체 채움/비움 토글` : 'PIN 입력 후 열 클릭 가능'}
               >
@@ -995,9 +1237,9 @@ export const TipRackPlanner: React.FC<Props> = ({
                             : sim === 'sim_1ch'
                               ? ' → 이번 실행: 좌 1채널(Step1/EtOH) 사용'
                               : sim === 'blocked'
-                                ? ' → ⚠️ 위쪽 팁이 부분 8채널을 가로막음!'
+                                ? ' → 위쪽 팁이 부분 8채널을 가로막음 (제거 필요)'
                                 : isMissingReq
-                                  ? ' → ➕ 기존 팁 유지 시 여기만 추가 보충 추천'
+                                  ? ' → 기존 팁 유지 시 여기 보충 추천'
                                   : ''
                       }`}
                     />
@@ -1010,9 +1252,9 @@ export const TipRackPlanner: React.FC<Props> = ({
           <div className="tip-map-legend">
             <span><i className="dot sim-all" />8ch 전체</span>
             <span><i className="dot sim-partial" />부분 {rem > 0 ? `${rem}ch` : '8ch'}</span>
-            <span><i className="dot sim-1ch" />1ch(자투리 우선)</span>
+            <span><i className="dot sim-1ch" />1ch(Step1/EtOH)</span>
             <span><i className="dot avail" />여유 팁</span>
-            {!simD2.readyOnD2 && <span><i className="dot req-ring" />최소 보충 추천</span>}
+            {!simD2.readyOnD2 && <span><i className="dot req-ring" />보충 추천</span>}
             {simD2.blockedCount > 0 && (
               <span style={{ color: '#dc2626', fontWeight: 700 }}>
                 <i className="dot blocked" />위쪽 충돌 팁({simD2.blockedCount})
@@ -1027,13 +1269,75 @@ export const TipRackPlanner: React.FC<Props> = ({
             <div>
               <strong>A2 200 µL 정밀 팁랙 (여분: C4)</strong>{' '}
               <span className="pill" style={{ marginLeft: 4, fontSize: 10.5 }}>
-                좌 1채널 전용 · 위치 무관
+                좌 1채널 전용
               </span>
             </div>
             <span>
-              남은 팁 <strong>{a2PresentCount}/96</strong> · 이번 필요{' '}
+              체크됨 <strong>{a2PresentCount}/96</strong> · 이번 필요{' '}
               <strong>{need200}개</strong> (용출 {elutionVolumeUl} µL)
             </span>
+          </div>
+
+          {/* All Contiguous Candidate Positions for A2 */}
+          <div className="tip-candidate-panel">
+            <div className="tip-candidate-head">
+              <span className="tip-candidate-title">
+                A2 배치 후보 ({a2Candidates.length}개 후보 · {a2FirstCand?.span ?? 1}열 / {need200}개)
+              </span>
+              <span className="tip-candidate-sub">비드 분주 · 용출 · 최종 회수</span>
+            </div>
+
+            <div className="tip-candidate-chips">
+              {a2Candidates.map((cand) => {
+                const isExact = activeA2Candidate?.id === cand.id;
+                const isCovered = !isExact && bitsCover(a2Bits, cand.bits);
+                return (
+                  <button
+                    key={cand.id}
+                    type="button"
+                    className={`tip-candidate-chip ${isExact ? 'active' : isCovered ? 'covered' : ''}`}
+                    disabled={!adminPin}
+                    onClick={() => applyA2Candidate(cand)}
+                    title={`${cand.label} (${cand.tipCount}개): ${cand.fillGuideKo}${isCovered ? ' — 현재 팁랙에 이미 채워짐' : ''}`}
+                  >
+                    {isCovered && <span className="cand-dot" aria-hidden="true" />}
+                    {cand.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className={`tip-fill-guide ${a2Ready ? 'ok' : 'warn'}`}>
+              {activeA2Candidate ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>채울 위치 [{activeA2Candidate.label}] ({activeA2Candidate.tipCount}개):</strong>{' '}
+                    {activeA2Candidate.fillGuideKo}
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    아래 파란 칸에 200 µL 팁을 채우세요. 다른 열에 남은 팁은 건드리지 않으므로 옮길 필요 없습니다.
+                  </div>
+                </>
+              ) : a2Ready ? (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>현재 배치 실행 가능:</strong> 체크된 {a2PresentCount}개 중 위에서부터 {need200}개 사용
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    위 후보 중 원하는 열을 선택하면 해당 구역만 깔끔하게 지정해 채울 수 있습니다.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="tip-fill-guide-main">
+                    <strong>200 µL 팁 {need200 - a2PresentCount}개 부족</strong>
+                  </div>
+                  <div className="tip-fill-guide-note">
+                    위 후보 중 하나를 선택해 채우거나, 부족한 개수만큼 빈 칸에 추가하세요.
+                  </div>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="tip-toolbar">
@@ -1042,27 +1346,27 @@ export const TipRackPlanner: React.FC<Props> = ({
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
-                disabled={!adminPin || saving}
+                disabled={!adminPin}
                 onClick={applyA2TopUpInPlace}
                 title="기존 200 µL 팁은 옮기지 않고 부족한 개수만 빈 칸에 추가 보충"
               >
-                ➕ 부족 {need200 - a2PresentCount}개 보충 완료 체크
+                부족 {need200 - a2PresentCount}개 보충
               </button>
             )}
             <button
               type="button"
               className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
+              disabled={!adminPin}
               onClick={() => applyAllOrClear('a2', true)}
             >
-              🆕 새 팁랙 (96/96)
+              새 팁랙 (96/96)
             </button>
             <button
               type="button"
               className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
+              disabled={!adminPin}
               onClick={() => applyAllOrClear('a2', false)}
             >
               전체 비움
@@ -1076,7 +1380,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                 key={c}
                 type="button"
                 className="tip-96-col-hdr"
-                disabled={!adminPin || saving}
+                disabled={!adminPin}
                 onClick={() => toggleColumn('a2', c)}
                 title={adminPin ? `클릭하여 ${c + 1}열(8칸) 전체 채움/비움 토글` : 'PIN 입력 후 열 클릭 가능'}
               >
@@ -1124,7 +1428,7 @@ export const TipRackPlanner: React.FC<Props> = ({
             <span><i className="dot avail-200" />여유 팁</span>
             {!a2Ready && <span><i className="dot req-ring" />부족 보충</span>}
             <span style={{ marginLeft: 'auto', color: '#64748b' }}>
-              {adminPin ? '칸 클릭·드래그 / 열 번호 클릭으로 체크' : '상단 담당자 PIN 해제 후 체크 가능'}
+              {adminPin ? '칸 클릭·드래그 / 열 번호 클릭으로 수동 조정' : '담당자 PIN 해제 후 수정 가능'}
             </span>
           </div>
         </div>
@@ -1133,22 +1437,35 @@ export const TipRackPlanner: React.FC<Props> = ({
       {showTipLogs && (
         <div className="plate-logs-panel" style={{ marginTop: 10 }}>
           <div className="plate-logs-header">
-            <strong>📜 지난 Miniprep 실행 로그 (현재 팁랙에서 돌린 실행만 골라 남은 팁 자동 계산)</strong>
-            {selectedTipRunIds.length > 0 && (
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ padding: '4px 10px', fontSize: 11.5 }}
-                disabled={!adminPin || saving}
-                onClick={() => handleSyncTipsFromLogs(selectedTipRunIds)}
-              >
-                선택한 {selectedTipRunIds.length}건으로 남은 팁 계산
-              </button>
-            )}
+            <strong>지난 Miniprep 실행 로그 (수동 참고용 — 자동 덮어쓰기 비활성화)</strong>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {recentTipRuns.length > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  disabled={!adminPin || saving}
+                  onClick={() => handleSyncTipsFromLogs()}
+                >
+                  최근 실행 기준 추정 불러오기
+                </button>
+              )}
+              {selectedTipRunIds.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  disabled={!adminPin || saving}
+                  onClick={() => handleSyncTipsFromLogs(selectedTipRunIds)}
+                >
+                  선택한 {selectedTipRunIds.length}건으로 추정 계산
+                </button>
+              )}
+            </div>
           </div>
           {recentTipRuns.length === 0 ? (
             <div style={{ fontSize: 12, color: '#64748b', padding: '8px 0' }}>
-              아직 완료된 Miniprep 실행 로그가 없습니다. 첫 실행이 완료되면 남은 팁이 자동으로 계산됩니다.
+              아직 완료된 Miniprep 실행 로그가 없습니다.
             </div>
           ) : (
             <div className="plate-logs-list">
@@ -1195,8 +1512,8 @@ export const TipRackPlanner: React.FC<Props> = ({
         </div>
       )}
 
-      <div style={{ fontSize: 11.5, color: '#475569', marginTop: 8, lineHeight: 1.45 }}>
-        <strong>사용 방법:</strong> ① 실행이 끝나면 잔여 팁 위치가 자동 차감되며, 상단 <strong>[📜 지난 로그로 남은 팁 계산]</strong> 또는 <strong>[로그 선택 ▼]</strong>으로 현재 팁랙에 해당하는 실행만 골라 즉시 복원할 수 있습니다. ② <strong>팁을 손으로 1열로 옮길 필요 없이</strong> 현재 남은 위치를 그대로 사용하며, 부족할 때만 <strong>[➕ 최소 보충]</strong> 또는 <strong>B4·C4 여분 팁랙</strong>을 올려두면 자동 스왑됩니다.
+      <div style={{ fontSize: 11.5, color: '#475569', marginTop: 8, lineHeight: 1.5 }}>
+        <strong>사용 방법:</strong> ① 샘플 수에 맞춰 표시된 <strong>D2 / A2 배치 후보</strong> 중 실제 팁랙에서 쓰려는 구역(예: <code>5~8열</code>)을 클릭합니다. ② 아래 색칠된 칸과 안내 문구대로 실제 팁을 채우면 되며, <strong>선택하지 않은 다른 열에 팁이 남아 있어도 로봇이 건드리지 않으므로 빼거나 옮길 필요 없습니다.</strong> ③ 이전 로그는 자동으로 팁 배치를 덮어쓰지 않으며, 필요할 때만 우측 상단 <strong>[지난 로그 참고]</strong>에서 수동으로 불러올 수 있습니다.
       </div>
     </div>
   );
