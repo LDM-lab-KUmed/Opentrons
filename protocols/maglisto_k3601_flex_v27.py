@@ -226,6 +226,30 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
             minimum=0,
             maximum=16777215,
         )
+        parameters.add_int(
+            variable_name=f"c2_mask_{idx}",
+            display_name=f"C2 Used C{c_start}-C{c_end}",
+            description=f"24-bit C2 deep-well USED mask Col {c_start}-{c_end} (1=used, 0=clean).",
+            default=0,
+            minimum=0,
+            maximum=16777215,
+        )
+    parameters.add_int(
+        variable_name="c2_start_col",
+        display_name="C2 Start Col (0=Auto)",
+        description="Preferred C2 start col 1-12 for plate reuse (0=auto).",
+        default=0,
+        minimum=0,
+        maximum=12,
+    )
+    parameters.add_int(
+        variable_name="c2_start_row",
+        display_name="C2 Start Row (0=Auto)",
+        description="Preferred C2 start row 1-8 (A-H) for partial reuse (0=auto).",
+        default=0,
+        minimum=0,
+        maximum=8,
+    )
     parameters.add_bool(
         variable_name="wet_run_confirmed",
         display_name="Wet Run Safety Confirmed",
@@ -570,32 +594,127 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         if p8.has_tip:
             p8.drop_tip(trash)
 
+    # ======================== C2 96-WELL DEEP-WELL PLATE REUSE ALLOCATOR ========================
+    # Bit=1 means USED/dirty, Bit=0 means CLEAN. Matches backend/src/plates.rs bit-for-bit!
+    c2_masks = [int(p.c2_mask_0), int(p.c2_mask_1), int(p.c2_mask_2), int(p.c2_mask_3)]
+    c2_used: list[list[bool]] = [
+        [bool((c2_masks[c // 3] >> ((c % 3) * 8 + r)) & 1) for r in range(8)]
+        for c in range(12)
+    ]
+    row_names = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    c2_stages = 4 if two_stage_polish else 3
+
+    def _alloc_c2(grid: list[list[bool]], pref_col: int, pref_row: int):
+        col_order = (
+            [((pref_col - 1) + off) % 12 for off in range(12)]
+            if 1 <= pref_col <= 12
+            else list(range(12))
+        )
+        reserved = [False] * 12
+        all_sc: list[list[int]] = [[] for _ in range(c2_stages)]
+        if full_cols > 0:
+            clean_full = [c for c in col_order if all(not grid[c][r] for r in range(8))]
+            if len(clean_full) < full_cols * c2_stages:
+                return None
+            for s_i in range(c2_stages):
+                for g_i in range(full_cols):
+                    c_pick = clean_full[s_i * full_cols + g_i]
+                    all_sc[s_i].append(c_pick)
+                    reserved[c_pick] = True
+        part_alloc: tuple[int, list[int]] | None = None
+        if rem_samples > 0:
+            max_r0 = 8 - rem_samples
+            row_order: list[int] = []
+            if 1 <= pref_row <= max_r0 + 1:
+                row_order.append(pref_row - 1)
+            for r0 in range(max_r0 + 1):
+                if r0 not in row_order:
+                    row_order.append(r0)
+            for r0 in row_order:
+                clean_p = [
+                    c
+                    for c in col_order
+                    if (not reserved[c]) and all(not grid[c][r] for r in range(r0, r0 + rem_samples))
+                ]
+                if len(clean_p) >= c2_stages:
+                    part_alloc = (r0, clean_p[:c2_stages])
+                    break
+            if part_alloc is None:
+                return None
+        return (all_sc, part_alloc)
+
+    c2_alloc = _alloc_c2(c2_used, int(p.c2_start_col), int(p.c2_start_row))
+    c2_replaced = False
+    if c2_alloc is None:
+        protocol.pause(
+            "C2 PLATE FULL: Not enough clean wells on C2 96 Deep-Well Plate! "
+            "Replace C2 with a NEW clean 96 Deep-Well Plate, then press Resume."
+        )
+        c2_used = [[False] * 8 for _ in range(12)]
+        c2_alloc = _alloc_c2(c2_used, 0, 0)
+        c2_replaced = True
+    assert c2_alloc is not None
+    all_stage_cols, partial_stage_alloc = c2_alloc
+
     # ======================== TARGETS (ALL + PARTIAL) ========================
-    # n <= 24: stride=3 -> Cols 1-3 (crude), 4-6 (inter), 7-9 (clean), 10-12 (2nd magnetic polish, NO C4!)
-    # n > 24 : stride=4 -> Cols 1-4 (crude), 5-8 (inter), 9-12 (clean)
-    col_stride = 3 if can_polish_in_plate else 4
     targets: list[tuple[str, protocol_api.Well, protocol_api.Well, protocol_api.Well, protocol_api.Well, int]] = []
     for idx in range(full_cols):
-        polish_col = (3 * col_stride + idx) if can_polish_in_plate else (2 * col_stride + idx)
+        crude_c = all_stage_cols[0][idx]
+        inter_c = all_stage_cols[1][idx]
+        clean_c = all_stage_cols[2][idx]
+        polish_c = all_stage_cols[3][idx] if two_stage_polish else clean_c
         targets.append((
             "ALL",
-            plate.rows()[0][idx],
-            plate.rows()[0][col_stride + idx],
-            plate.rows()[0][2 * col_stride + idx],
-            plate.rows()[0][polish_col],
+            plate.rows()[0][crude_c],
+            plate.rows()[0][inter_c],
+            plate.rows()[0][clean_c],
+            plate.rows()[0][polish_c],
             idx,
         ))
+    partial_row_start = 0
     if rem_samples > 0:
-        _, target_row = PARTIAL_NOZZLE_MAP[rem_samples]
-        polish_col = (3 * col_stride + full_cols) if can_polish_in_plate else (2 * col_stride + full_cols)
+        assert partial_stage_alloc is not None
+        partial_row_start, p_cols = partial_stage_alloc
+        target_row = row_names[partial_row_start + rem_samples - 1]
+        p_polish_c = p_cols[3] if two_stage_polish else p_cols[2]
         targets.append((
             "PARTIAL",
-            plate.rows_by_name()[target_row][full_cols],
-            plate.rows_by_name()[target_row][col_stride + full_cols],
-            plate.rows_by_name()[target_row][2 * col_stride + full_cols],
-            plate.rows_by_name()[target_row][polish_col],
+            plate.rows_by_name()[target_row][p_cols[0]],
+            plate.rows_by_name()[target_row][p_cols[1]],
+            plate.rows_by_name()[target_row][p_cols[2]],
+            plate.rows_by_name()[target_row][p_polish_c],
             full_cols,
         ))
+
+    def _c2_sample_wells_for_stage(stage_idx: int) -> list[protocol_api.Well]:
+        eff_stage = stage_idx if stage_idx < c2_stages else (c2_stages - 1)
+        out: list[protocol_api.Well] = []
+        for s in range(n_samples):
+            g_i = s // 8
+            r_loc = s % 8
+            if g_i < full_cols:
+                out.append(plate.columns()[all_stage_cols[eff_stage][g_i]][r_loc])
+            else:
+                assert partial_stage_alloc is not None
+                out.append(plate.columns()[partial_stage_alloc[1][eff_stage]][partial_row_start + r_loc])
+        return out
+
+    plate_sample_wells = _c2_sample_wells_for_stage(0)
+    clean_sample_wells = _c2_sample_wells_for_stage(2)
+    polish_sample_wells = _c2_sample_wells_for_stage(3)
+    c2_cols_summary = sorted(
+        {c + 1 for sc in all_stage_cols for c in sc}
+        | ({c + 1 for c in partial_stage_alloc[1]} if partial_stage_alloc is not None else set())
+    )
+    c2_zone_desc = (
+        f"Cols {c2_cols_summary[0]}-{c2_cols_summary[-1]}"
+        if len(c2_cols_summary) > 1 and c2_cols_summary[-1] - c2_cols_summary[0] + 1 == len(c2_cols_summary)
+        else f"Cols {c2_cols_summary}"
+    )
+    if rem_samples > 0:
+        c2_zone_desc += f" ({row_names[partial_row_start]}-{row_names[partial_row_start + rem_samples - 1]})"
+    if c2_replaced:
+        c2_zone_desc += " [NEW PLATE]"
 
     # C3 12-Well Reservoir: A1=P2, A2=PC, A3-A4=PB, A5=EMPTY (NanoBeads in A1:A6), A6-A9=WE, A10=DW/Elution
     p2 = res["A1"]
@@ -709,17 +828,16 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
     protocol.pause(
-        f"[MagListo v27 | 1.7mL Tubes + A2/C4 200uL + D2/B4 1000uL + A3 50mL EtOH | {n_samples} samples ({mode_desc})] "
+        f"[MagListo v27 | C2 {c2_zone_desc} | {n_samples} samples ({mode_desc})] "
         "VERIFY: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in D6->B6 (6/tube), NanoBeads in A6 (+D5 if >24), <=8: Cols 4-5 clean output tubes; "
         "(2) A4, B1, B3 EMPTY; (3) A2/C4 200uL + D2/B4 1000uL tip lids REMOVED; "
-        "(4) A3 80% EtOH 50mL Conical Rack (A1 45-50mL, +A2 if >18, lids OPEN), B2 Empty Waste, C1 MagBlock, C2 EMPTY Deep-Well, C3 Opentrons Tough 22mL Reagents (A1-A4, A6-A10, +3mL dead vol), D1 HS (1000 rpm), D3 Trash."
+        f"(4) A3 80% EtOH 50mL Conical Rack (A1 45-50mL, +A2 if >18, lids OPEN), B2 Empty Waste, C1 MagBlock, C2 Deep-Well ({c2_zone_desc} CLEAN), C3 Opentrons Tough 22mL Reagents (A1-A4, A6-A10, +3mL dead vol), D1 HS (1000 rpm), D3 Trash."
     )
 
     # ======================== STEP 1: PM1 (A1:D6..B6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
     tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, ..., A6..D6
     pm1_tubes = [tube_rack["D6"], tube_rack["C6"], tube_rack["B6"]]       # Up to 3x 1.7mL PM1 tubes (6 samples/tube = 18/rack)
     bead_tubes = [tube_rack["A6"], tube_rack["D5"]]                       # A6: NanoBeads #1 (1-24 or 1-16), D5: #2 (17-32 if n>24)
-    plate_sample_wells = [plate.columns()[s // 8][s % 8] for s in range(n_samples)]
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
         """Multi-dispense 200 uL PM1 from A1 D6..B6 1.7mL conical tubes (+40 uL disposal vol, vigorous jet-mix)."""
@@ -854,7 +972,6 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     # Precision 200 uL single tip (p1) draws NanoBeads from A1:A6 (+ D5 if n>24) 1.7mL conical tube:
     # - Vigorous jet-mixing (350/500 uL/s, 10x 150uL first draw / 4x subsequent, slow last cycle)
     # - Multi-dispense 3x 50 uL + 20 uL disposal (170 uL <= 200 uL), non-contact at top(-3) -> ZERO Gripper swaps!
-    clean_sample_wells = [plate.columns()[2 * col_stride + (s // 8)][s % 8] for s in range(n_samples)]
     per_bead_tube = 24 if n_samples <= 24 else 16
     prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     try:
@@ -1147,8 +1264,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     # ======================== STEP 10: FINAL CLEAN DNA RECOVERY INTO A1 1.7mL TUBES (200uL PRECISION from A2) ========================
     if two_stage_polish:
-        # Stage 10a: In-plate 2nd magnetic polish on C1 (plate stays on MagBlock! Cols 7-9 -> Cols 10-12, zero C4 needed!)
-        polish_sample_wells = [plate.columns()[3 * col_stride + (s // 8)][s % 8] for s in range(n_samples)]
+        # Stage 10a: In-plate 2nd magnetic polish on C1 (plate stays on MagBlock! zero C4 needed!)
         prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
         p1.flow_rate.aspirate = 10
         p1.flow_rate.dispense = 20
@@ -1166,7 +1282,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         finally:
             p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
 
-        protocol.delay(minutes=POLISH_MAG_MIN, msg="Secondary in-plate magnetic bead polish on C1 (45s, Cols 10-12)")
+        protocol.delay(minutes=POLISH_MAG_MIN, msg=f"Secondary in-plate magnetic bead polish on C1 (45s, {c2_zone_desc})")
 
         # Stage 10b: Left 1ch with fresh 200uL tips @ 8 uL/s ultra-gentle, z=0.6mm -> clean 1.7mL output tubes in A1!
         src_wells = polish_sample_wells
@@ -1214,7 +1330,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
 
     tube_loc = "A1 Cols 4-5 (A4-D5)" if n_samples <= 8 else "A1 clean 1.7mL tubes"
     protocol.comment(
-        f"DONE [MagListo v27 | 1.7mL -> 1.7mL | A2/C4 200uL | {n_samples} samples ({mode_desc})]: "
+        f"DONE [MagListo v27 | C2 {c2_zone_desc} | A2/C4 200uL | {n_samples} samples ({mode_desc})]: "
         f"Clean DNA in {tube_loc} ({elution_recovery_ul} uL from {elution_add_ul} uL elution). "
         f"Total tips used: {tips_1000_used}x 1000uL + {tips_200_used}x 200uL = {tips_1000_used + tips_200_used}."
     )

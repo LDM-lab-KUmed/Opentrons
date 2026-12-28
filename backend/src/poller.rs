@@ -473,6 +473,14 @@ pub fn spawn_background_poller(state: AppState) {
                             eff_elution,
                         )
                         .await;
+                        crate::plates::record_c2_plate_consumption(
+                            &state.pool,
+                            run.id,
+                            kit_key,
+                            run.sample_count,
+                            eff_elution,
+                        )
+                        .await;
                     }
 
                     if let Some(batch_id) = run.batch_id {

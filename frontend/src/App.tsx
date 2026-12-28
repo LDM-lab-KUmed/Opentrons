@@ -55,7 +55,7 @@ const ASSAY_META: Array<{
 ];
 
 const CHECKLIST_ITEMS = [
-  { key: 'plate_loaded', label: 'A1 24구 튜브랙에 펠릿 + PM1(6열 D6~B6) + NanoBeads(A6, MagListo) + 새 회수 튜브(8개 이하 동시 장착, 뚜껑 개방)와 C2 빈 딥웰을 올렸어요' },
+  { key: 'plate_loaded', label: 'A1 24구 튜브랙에 펠릿 + PM1(6열 D6~B6) + NanoBeads(A6, MagListo) + 새 회수 튜브(8개 이하 동시 장착, 뚜껑 개방)와 C2 96 딥웰(재활용 구역 또는 새 플레이트)을 올렸어요' },
   { key: 'tips_ok', label: '팁랙 뚜껑을 모두 벗겼어요 (활성: A2 200 µL · D2 1000 µL / 여분: C4 200 µL · B4 1000 µL)' },
   { key: 'modules_ok', label: 'D1 Heater-Shaker(96웰 어댑터·위 비움), C1 자석 블록, C3 Opentrons Tough 22 mL 리저버(A1~A10 · A5 비움 · +3 mL 여유), A3 50 mL 80% EtOH 튜브랙을 확인했어요' },
   { key: 'trash_ok', label: 'A4(스왑 버퍼)·B1·B3는 비워두고, B2 폐액통·D3 쓰레기통을 비워두었어요' },
@@ -451,6 +451,7 @@ export const App: React.FC = () => {
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onRunOrTipChange);
     es.addEventListener('tips_updated', onTipsOnly);
+    es.addEventListener('plate_updated', onTipsOnly);
     es.addEventListener('robot_error', onRobotError);
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);

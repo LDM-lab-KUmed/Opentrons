@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
-import type { AssayType, TipStatusResponse } from '../types';
+import type { AssayType, PlateStatusResponse, TipStatusResponse } from '../types';
+import { PlateReusePlanner } from './PlateReusePlanner';
 import { TipRackPlanner } from './TipRackPlanner';
 
 export type GuideKitKey = 'maglisto' | 'dabead' | 'pcr' | 'gel' | 'midiprep';
@@ -331,6 +332,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
 
   const nSamples = Math.max(1, Math.min(32, sampleCount));
   const [tipStatus, setTipStatus] = useState<TipStatusResponse | null>(null);
+  const [plateStatus, setPlateStatus] = useState<PlateStatusResponse | null>(null);
 
   const loadTipStatus = useCallback(() => {
     if (!isMiniprep) return;
@@ -340,9 +342,18 @@ export const DeckSetupGuide: React.FC<Props> = ({
       .catch(() => {});
   }, [isMiniprep, isDabead, nSamples, elutionVolumeUl]);
 
+  const loadPlateStatus = useCallback(() => {
+    if (!isMiniprep) return;
+    api
+      .getPlateStatus(isDabead ? 'dabead' : 'maglisto', nSamples, elutionVolumeUl > 0 ? elutionVolumeUl : 30)
+      .then(setPlateStatus)
+      .catch(() => {});
+  }, [isMiniprep, isDabead, nSamples, elutionVolumeUl]);
+
   useEffect(() => {
     loadTipStatus();
-  }, [loadTipStatus, refreshKey]);
+    loadPlateStatus();
+  }, [loadTipStatus, loadPlateStatus, refreshKey]);
   const sampleWells = describeSampleWells(nSamples);
   const tubeCountInA1 = isMaglisto ? Math.min(18, nSamples) : Math.min(24, nSamples);
   const etohTubeLimit = isDabead ? 22 : 18;
@@ -440,7 +451,20 @@ export const DeckSetupGuide: React.FC<Props> = ({
     },
     // Row C
     { slot: 'C1', title: 'Magnetic Block GEN1', sub: '자석 모듈 · 위 비워두기', kind: 'module', icon: 'mag', badge: '자석' },
-    { slot: 'C2', title: '빈 96 Deep-Well 플레이트', sub: `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`, kind: 'plate', icon: 'deepwell', badge: '작업용' },
+    {
+      slot: 'C2',
+      title: plateStatus?.plan.needs_new_plate
+        ? '★ 새 96 Deep-Well 교체 필수!'
+        : '96 Deep-Well 플레이트 (재활용)',
+      sub: plateStatus
+        ? plateStatus.plan.needs_new_plate
+          ? `기존 플레이트 잔여(${plateStatus.remaining_wells}웰) 부족 → 새 플레이트로 교체`
+          : `잔여 ${plateStatus.remaining_wells}/96웰 · 이번 예정 ${plateStatus.plan.planned_well_count}웰 (재사용 ${plateStatus.reuse_count}회)`
+        : `비워서 올림 (${sampleWells} 자동 이송 · 2차 정제 포함)`,
+      kind: plateStatus?.plan.needs_new_plate ? 'reagent' : 'plate',
+      icon: 'deepwell',
+      badge: plateStatus?.plan.needs_new_plate ? '교체 필요' : '재활용',
+    },
     { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A1~A10 채우기 (A5 비움 · PM1/비드 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
     {
       slot: 'C4',
@@ -518,6 +542,17 @@ export const DeckSetupGuide: React.FC<Props> = ({
           tipStatus={tipStatus}
           adminPin={adminPin}
           onUpdated={loadTipStatus}
+        />
+      )}
+
+      {isMiniprep && plateStatus && (
+        <PlateReusePlanner
+          kit={isDabead ? 'dabead' : 'maglisto'}
+          sampleCount={nSamples}
+          elutionVolumeUl={estTarget}
+          plateStatus={plateStatus}
+          adminPin={adminPin}
+          onUpdated={loadPlateStatus}
         />
       )}
 

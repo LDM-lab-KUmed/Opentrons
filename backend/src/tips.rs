@@ -497,6 +497,7 @@ pub(crate) async fn inject_protocol_runtime_params(
     if protocol_text.contains("wet_run_confirmed") {
         rt_params["wet_run_confirmed"] = json!(true);
     }
+    crate::plates::inject_c2_runtime_params(pool, protocol_text, rt_params).await;
     if is_mock_robot {
         if let Some(outcome) = mock_outcome {
             rt_params["mock_outcome"] = json!(outcome);

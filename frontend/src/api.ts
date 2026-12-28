@@ -191,5 +191,31 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) },
       adminPin,
     ),
+  getPlateStatus: (kit: string, sampleCount: number, elutionVolumeUl: number) =>
+    apiFetch<import('./types').PlateStatusResponse>(
+      `/api/plate/status?kit=${encodeURIComponent(kit)}&sample_count=${sampleCount}&elution_volume_ul=${elutionVolumeUl}`,
+    ),
+  setPlateInventory: (
+    payload: {
+      used_mask?: string;
+      preferred_start_col?: number;
+      preferred_start_row?: number;
+      plate_label?: string;
+    },
+    adminPin: string,
+  ) =>
+    apiFetch<{ ok: boolean }>(
+      '/api/plate/set',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
+  resetPlateInventory: (adminPin: string) =>
+    apiFetch<{ ok: boolean }>('/api/plate/reset', { method: 'POST' }, adminPin),
+  syncPlateFromLogs: (payload: { run_ids?: number[]; max_runs?: number }, adminPin: string) =>
+    apiFetch<{ ok: boolean; applied_runs: number; used_wells: number; used_mask: string }>(
+      '/api/plate/sync-from-logs',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
 };
 

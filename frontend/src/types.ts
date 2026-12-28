@@ -142,3 +142,53 @@ export interface TipStatusResponse {
   recommendation_ko: string;
 }
 
+export interface PlateAlternativeOption {
+  start_col: number;
+  start_row: number;
+  label_ko: string;
+  cols_used: number[];
+}
+
+export interface PlatePlanSummary {
+  needs_new_plate: boolean;
+  stages: number;
+  stage_names: string[];
+  planned_mask: string;
+  next_used_mask: string;
+  planned_well_count: number;
+  chosen_start_col: number;
+  chosen_start_row: number;
+  summary_ko: string;
+}
+
+export interface PlateRunLogItem {
+  id: number;
+  protocol_name: string;
+  sample_count: number;
+  elution_volume_ul: number;
+  triggered_by: string;
+  status: string;
+  c2_used_wells_mask: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface PlateStatusResponse {
+  slot: string;
+  plate_label: string;
+  kit: string;
+  sample_count: number;
+  elution_volume_ul: number;
+  used_mask: string;
+  used_wells: number;
+  remaining_wells: number;
+  reuse_count: number;
+  preferred_start_col: number;
+  preferred_start_row: number;
+  plan: PlatePlanSummary;
+  alternatives: PlateAlternativeOption[];
+  recent_runs: PlateRunLogItem[];
+  updated_at: string;
+}
+
+

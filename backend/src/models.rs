@@ -267,3 +267,95 @@ pub struct TipSetInput {
     pub a2_present_mask: Option<String>, // 96-char '0'/'1' column-major
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+pub struct PlateInventoryRow {
+    pub slot: String,
+    pub plate_label: String,
+    pub used_mask: String,
+    pub preferred_start_col: i32,
+    pub preferred_start_row: i32,
+    pub reuse_count: i32,
+    pub last_run_id: Option<i64>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlateAlternativeOption {
+    pub start_col: i32, // 1..=12
+    pub start_row: i32, // 1..=8 (1=A..8=H)
+    pub label_ko: String,
+    pub cols_used: Vec<i32>, // 1-based column numbers
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PlatePlanSummary {
+    pub needs_new_plate: bool,
+    pub stages: i32,
+    pub stage_names: Vec<String>,
+    pub planned_mask: String, // 96-char '0' (unused) | '1' (crude) | '2' (inter) | '3' (clean) | '4' (polish)
+    pub next_used_mask: String,
+    pub planned_well_count: i32,
+    pub chosen_start_col: i32,
+    pub chosen_start_row: i32,
+    pub summary_ko: String,
+}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct PlateRunLogItem {
+    pub id: i64,
+    pub protocol_name: String,
+    pub sample_count: i32,
+    pub elution_volume_ul: i32,
+    pub triggered_by: String,
+    pub status: String,
+    pub c2_used_wells_mask: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlateStatusQuery {
+    #[serde(default)]
+    pub kit: Option<String>,
+    #[serde(default)]
+    pub sample_count: Option<i32>,
+    #[serde(default)]
+    pub elution_volume_ul: Option<i32>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlateStatusResponse {
+    pub slot: String,
+    pub plate_label: String,
+    pub kit: String,
+    pub sample_count: i32,
+    pub elution_volume_ul: i32,
+    pub used_mask: String,
+    pub used_wells: i32,
+    pub remaining_wells: i32,
+    pub reuse_count: i32,
+    pub preferred_start_col: i32,
+    pub preferred_start_row: i32,
+    pub plan: PlatePlanSummary,
+    pub alternatives: Vec<PlateAlternativeOption>,
+    pub recent_runs: Vec<PlateRunLogItem>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlateSetInput {
+    pub used_mask: Option<String>,
+    pub preferred_start_col: Option<i32>, // 0=Auto, 1..=12
+    pub preferred_start_row: Option<i32>, // 0=Auto, 1..=8
+    pub plate_label: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PlateSyncFromLogsInput {
+    #[serde(default)]
+    pub run_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    pub max_runs: Option<i32>,
+}
+
+

@@ -24,6 +24,7 @@ use crate::models::{
     UpdateGapPolicyInput, UpdateRequestStatusInput, UpdateSampleRequestInput,
     WellAssignmentWithRequester,
 };
+use crate::plates;
 use crate::poller::{ensure_today_batches, record_system_error, sync_run_errors_from_robot, AppState};
 use crate::tips;
 use crate::well_mapper::assign_wells;
@@ -37,6 +38,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tips/status", get(tips::get_tip_status))
         .route("/api/tips/reset", post(tips::reset_tip_inventory))
         .route("/api/tips/set", post(tips::set_tip_inventory))
+        // C2 96-well deep-well plate reuse tracking & planner
+        .route("/api/plate/status", get(plates::get_plate_status))
+        .route("/api/plate/set", post(plates::set_plate_inventory))
+        .route("/api/plate/reset", post(plates::reset_plate_inventory))
+        .route("/api/plate/sync-from-logs", post(plates::sync_plate_from_logs))
         // Batches & Reservation Tab
         .route("/api/batches/today", get(get_today_batches))
         .route("/api/batches", get(list_batches))

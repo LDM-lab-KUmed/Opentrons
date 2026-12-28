@@ -1,5 +1,6 @@
 mod config;
 mod models;
+mod plates;
 mod poller;
 mod robot_client;
 mod routes;
