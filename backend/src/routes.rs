@@ -38,6 +38,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/tips/status", get(tips::get_tip_status))
         .route("/api/tips/reset", post(tips::reset_tip_inventory))
         .route("/api/tips/set", post(tips::set_tip_inventory))
+        .route("/api/tips/sync-from-logs", post(tips::sync_tips_from_logs))
         // C2 96-well deep-well plate reuse tracking & planner
         .route("/api/plate/status", get(plates::get_plate_status))
         .route("/api/plate/set", post(plates::set_plate_inventory))

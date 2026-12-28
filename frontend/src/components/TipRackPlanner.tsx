@@ -39,49 +39,58 @@ function getD2PickCounts(kit: 'maglisto' | 'dabead', nSamples: number) {
 }
 
 /**
- * Builds the exact recommended minimum 96-well template on D2 so 8-channel ALL & PARTIAL_COLUMN
- * ALWAYS work with zero collisions (up to 96 tips on D2; overflow covered by B4 spare rack).
+ * Builds a collision-free 96-well template on D2 starting from `startCol` (0..11, wrapping)
+ * so users NEVER have to move tips back to Column 1.
  */
-function buildRecommendedD2Template(kit: 'maglisto' | 'dabead', nSamples: number) {
+function buildRecommendedD2Template(
+  kit: 'maglisto' | 'dabead',
+  nSamples: number,
+  startCol = 0,
+) {
   const { rem, allPicks, partialPicks, p1Picks } = getD2PickCounts(kit, nSamples);
   const role = new Array<'none' | 'all' | 'partial' | '1ch'>(96).fill('none');
   const grid = Array.from({ length: 12 }, () => new Array<boolean>(8).fill(false));
+  const colOrder = Array.from({ length: 12 }, (_, i) => (startCol + i) % 12);
 
+  let cursorIdx = 0;
   // 1) Reserve intact full columns for 8ch ALL
-  let colCursor = 0;
-  for (let k = 0; k < allPicks && colCursor < 12; k++) {
+  for (let k = 0; k < allPicks && cursorIdx < 12; k++) {
+    const c = colOrder[cursorIdx];
     for (let r = 0; r < 8; r++) {
-      grid[colCursor][r] = true;
-      role[colCursor * 8 + r] = 'all';
+      grid[c][r] = true;
+      role[c * 8 + r] = 'all';
     }
-    colCursor++;
+    cursorIdx++;
   }
 
   // 2) Pack contiguous top-to-bottom rem-tip blocks for 8ch PARTIAL_COLUMN
   let pRem = partialPicks;
-  while (pRem > 0 && colCursor < 12) {
+  while (pRem > 0 && cursorIdx < 12) {
+    const c = colOrder[cursorIdx];
     let rowCursor = 0;
     while (pRem > 0 && rowCursor + rem <= 8) {
       for (let r = rowCursor; r < rowCursor + rem; r++) {
-        grid[colCursor][r] = true;
-        role[colCursor * 8 + r] = 'partial';
+        grid[c][r] = true;
+        role[c * 8 + r] = 'partial';
       }
       rowCursor += rem;
       pRem--;
     }
-    colCursor++;
+    cursorIdx++;
   }
 
   // 3) Place p1 (Step 1 + EtOH) single tips cleanly into remaining empty slots
   let s1Rem = p1Picks;
-  for (let c = colCursor; c < 12 && s1Rem > 0; c++) {
+  for (let i = cursorIdx; i < 12 && s1Rem > 0; i++) {
+    const c = colOrder[i];
     for (let r = 0; r < 8 && s1Rem > 0; r++) {
       grid[c][r] = true;
       role[c * 8 + r] = '1ch';
       s1Rem--;
     }
   }
-  for (let c = 0; c < colCursor && s1Rem > 0; c++) {
+  for (let i = 0; i < cursorIdx && s1Rem > 0; i++) {
+    const c = colOrder[i];
     for (let r = 0; r < 8 && s1Rem > 0; r++) {
       if (!grid[c][r]) {
         grid[c][r] = true;
@@ -97,7 +106,87 @@ function buildRecommendedD2Template(kit: 'maglisto' | 'dabead', nSamples: number
       requiredBits[c * 8 + r] = grid[c][r];
     }
   }
-  return { requiredBits, role, overflowNeedsB4: allPicks + partialPicks > 0 && (pRem > 0 || s1Rem > 0) };
+  return {
+    requiredBits,
+    role,
+    overflowNeedsB4: allPicks + partialPicks > 0 && (pRem > 0 || s1Rem > 0),
+  };
+}
+
+/**
+ * Keeps ALL existing tips in place and computes the minimal empty wells to top up
+ * so the user NEVER has to move existing tips by hand!
+ */
+function buildMinimalTopUpPlan(
+  kit: 'maglisto' | 'dabead',
+  nSamples: number,
+  currentBits: boolean[],
+  missingAll: number,
+  missingPartial: number,
+  missing1ch: number,
+) {
+  const { rem } = getD2PickCounts(kit, nSamples);
+  const nextBits = [...currentBits];
+  const topUpRole = new Array<'none' | 'all' | 'partial' | '1ch'>(96).fill('none');
+  let addedCount = 0;
+
+  // 1) Fill columns with fewest missing tips first for missing ALL cols
+  const colMissing = Array.from({ length: 12 }, (_, c) => {
+    let empty = 0;
+    for (let r = 0; r < 8; r++) if (!nextBits[c * 8 + r]) empty++;
+    return { c, empty };
+  })
+    .filter((x) => x.empty > 0)
+    .sort((a, b) => a.empty - b.empty || a.c - b.c);
+
+  let leftAll = missingAll;
+  for (const { c } of colMissing) {
+    if (leftAll <= 0) break;
+    for (let r = 0; r < 8; r++) {
+      const idx = c * 8 + r;
+      if (!nextBits[idx]) {
+        nextBits[idx] = true;
+        topUpRole[idx] = 'all';
+        addedCount++;
+      }
+    }
+    leftAll--;
+  }
+
+  // 2) Fill empty columns (or empty contiguous top blocks) for missing PARTIAL blocks
+  let leftPartial = missingPartial;
+  if (rem > 0 && leftPartial > 0) {
+    for (let c = 0; c < 12 && leftPartial > 0; c++) {
+      const colEmpty = Array.from({ length: 8 }, (_, r) => !nextBits[c * 8 + r]).every(Boolean);
+      if (!colEmpty) continue;
+      let r = 0;
+      while (leftPartial > 0 && r + rem <= 8) {
+        for (let k = r; k < r + rem; k++) {
+          nextBits[c * 8 + k] = true;
+          topUpRole[c * 8 + k] = 'partial';
+          addedCount++;
+        }
+        r += rem;
+        leftPartial--;
+      }
+    }
+  }
+
+  // 3) Fill any remaining empty slots for missing 1ch tips
+  let left1ch = missing1ch;
+  for (let c = 0; c < 12 && left1ch > 0; c++) {
+    for (let r = 0; r < 8 && left1ch > 0; r++) {
+      const idx = c * 8 + r;
+      if (!nextBits[idx]) {
+        nextBits[idx] = true;
+        topUpRole[idx] = '1ch';
+        addedCount++;
+        left1ch--;
+      }
+    }
+  }
+
+  return { nextBits, topUpRole, addedCount };
 }
 
 type D2WellSimRole = 'none' | 'sim_all' | 'sim_partial' | 'sim_1ch' | 'blocked';
@@ -410,9 +499,45 @@ export const TipRackPlanner: React.FC<Props> = ({
     };
   }, [finishDrag]);
 
-  const recD2 = useMemo(() => buildRecommendedD2Template(kit, sampleCount), [kit, sampleCount]);
   const simD2 = useMemo(() => simulateUserD2Mask(kit, sampleCount, d2Bits), [kit, sampleCount, d2Bits]);
-  const { fullCols, rem } = useMemo(() => getD2PickCounts(kit, sampleCount), [kit, sampleCount]);
+  const { fullCols, rem, allPicks, partialPicks, p1Picks } = useMemo(
+    () => getD2PickCounts(kit, sampleCount),
+    [kit, sampleCount],
+  );
+  const topUpD2 = useMemo(
+    () =>
+      simD2.readyOnD2
+        ? { nextBits: d2Bits, topUpRole: new Array<'none' | 'all' | 'partial' | '1ch'>(96).fill('none'), addedCount: 0 }
+        : buildMinimalTopUpPlan(
+            kit,
+            sampleCount,
+            d2Bits,
+            simD2.missingAll,
+            simD2.missingPartial,
+            simD2.missing1ch,
+          ),
+    [kit, sampleCount, d2Bits, simD2],
+  );
+
+  // Summarize which columns the robot will actually pick from right now (no hand-moving needed!)
+  const plannedD2ColsText = useMemo(() => {
+    const cols = new Set<number>();
+    for (let c = 0; c < 12; c++) {
+      for (let r = 0; r < 8; r++) {
+        const sr = simD2.simRole[c * 8 + r];
+        if (sr === 'sim_all' || sr === 'sim_partial' || sr === 'sim_1ch') {
+          cols.add(c + 1);
+        }
+      }
+    }
+    if (cols.size === 0) return '';
+    const arr = Array.from(cols).sort((a, b) => a - b);
+    const contig = arr.every((v, i) => i === 0 || v === arr[i - 1] + 1);
+    return contig && arr.length > 1 ? `${arr[0]}~${arr[arr.length - 1]}열` : arr.map((c) => `${c}열`).join('·');
+  }, [simD2.simRole]);
+
+  const needColsApprox = Math.max(1, Math.min(12, tipStatus.d2_1000.needed_cols));
+  const rightStartCol = Math.max(0, 12 - needColsApprox);
 
   const need200 = tipStatus.a2_200.needed_tips;
   const a2PresentCount = a2Bits.filter(Boolean).length;
@@ -429,6 +554,25 @@ export const TipRackPlanner: React.FC<Props> = ({
     return s;
   }, [a2Bits, need200]);
   const a2Ready = a2PresentCount >= need200;
+
+  const handleSyncTipsFromLogs = async () => {
+    if (!adminPin || saving) return;
+    setSaving(true);
+    try {
+      const res = await api.syncTipsFromLogs({ max_runs: 3 }, adminPin);
+      setD2Bits(maskToBits(res.d2_present_mask));
+      setA2Bits(maskToBits(res.a2_present_mask));
+      setSavedNotice(
+        `지난 로그 ${res.applied_runs}건 반영 완료 (D2 ${res.d2_remaining_tips}개 · A2 ${res.a2_remaining_tips}개 남음) ✓`,
+      );
+      onUpdated();
+      window.setTimeout(() => setSavedNotice(null), 2800);
+    } catch {
+      setSavedNotice('로그 동기화 실패 (담당자 PIN을 확인하세요)');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const toggleCell = (rack: 'd2' | 'a2', idx: number, startDrag = false) => {
     if (!adminPin) return;
@@ -496,17 +640,35 @@ export const TipRackPlanner: React.FC<Props> = ({
     }
   };
 
-  const applyRequiredPreset = (rack: 'd2' | 'a2') => {
+  const applyD2TopUpInPlace = () => {
+    if (!adminPin || saving || topUpD2.addedCount === 0) return;
+    setD2Bits(topUpD2.nextBits);
+    persistMasks(
+      topUpD2.nextBits,
+      a2Bits,
+      `기존 팁 유지 + 빈 칸 ${topUpD2.addedCount}개 최소 보충 반영됨 ✓`,
+    );
+  };
+
+  const applyD2StartColPreset = (startCol: number, label: string) => {
     if (!adminPin || saving) return;
-    if (rack === 'd2') {
-      const next = [...recD2.requiredBits];
-      setD2Bits(next);
-      persistMasks(next, a2Bits, `D2 필수 8채널 위치(${next.filter(Boolean).length}개) 자동 체크됨 ✓`);
-    } else {
-      const next = Array.from({ length: 96 }, (_, i) => i < need200);
-      setA2Bits(next);
-      persistMasks(d2Bits, next, `A2 필수 200 µL 위치(${need200}개) 자동 체크됨 ✓`);
+    const tpl = buildRecommendedD2Template(kit, sampleCount, startCol);
+    setD2Bits(tpl.requiredBits);
+    persistMasks(tpl.requiredBits, a2Bits, `D2 [${label}] 배치(${tpl.requiredBits.filter(Boolean).length}개) 반영됨 ✓`);
+  };
+
+  const applyA2TopUpInPlace = () => {
+    if (!adminPin || saving || a2Ready) return;
+    const next = [...a2Bits];
+    let need = need200 - a2PresentCount;
+    for (let i = 0; i < 96 && need > 0; i++) {
+      if (!next[i]) {
+        next[i] = true;
+        need--;
+      }
     }
+    setA2Bits(next);
+    persistMasks(d2Bits, next, `A2 기존 팁 유지 + ${need200 - a2PresentCount}개 최소 보충 반영됨 ✓`);
   };
 
   const applyAllOrClear = (rack: 'd2' | 'a2', fill: boolean) => {
@@ -537,9 +699,18 @@ export const TipRackPlanner: React.FC<Props> = ({
   ].filter(Boolean);
   const d2WarnText = !simD2.readyOnD2
     ? d2ShortageParts.length > 0
-      ? `D2 부족(${d2ShortageParts.join(' · ')} → 채우거나 B4 여분 자동 스왑)`
-      : `D2 1랙 파킹 예약 초과(필요 ${tipStatus.d2_1000.needed_tips}개) → B4 여분 1000 µL 필수 (자동 스왑)`
+      ? `D2 부족(${d2ShortageParts.join(' · ')} → 아래 주황 점선 ${topUpD2.addedCount}개만 보충하거나 B4 여분 팁랙 자동 스왑)`
+      : `D2 1랙 파킹 예약 초과(필요 ${tipStatus.d2_1000.needed_tips}개) → D2 건드리지 말고 B4 여분 1000 µL만 올리면 자동 스왑`
     : null;
+
+  const sampleFlexRuleKo =
+    fullCols === 0 && rem > 1
+      ? `${sampleCount}샘플은 팁을 1열로 옮길 필요 없이, 아무 열에나 위쪽부터 ${rem}개 연속(${ROW_LABELS[0]}~${ROW_LABELS[rem - 1]} 또는 아래 ${rem}개) × ${partialPicks}블록 + 1채널 ${p1Picks}개만 있으면 자동 실행됩니다.`
+      : fullCols > 0 && rem > 0
+        ? `${sampleCount}샘플은 아무 열에나 온전한 8개 열 × ${allPicks}열 + ${rem}개 연속 × ${partialPicks}블록 + 1채널 ${p1Picks}개가 있으면 위치와 무관하게 자동 실행됩니다.`
+        : fullCols > 0
+          ? `${sampleCount}샘플은 아무 열에나 온전한 8개 열 × ${allPicks}열 + 1채널 ${p1Picks}개가 있으면 위치와 무관하게 8채널로 자동 실행됩니다.`
+          : `1샘플은 아무 위치에나 1000 µL 팁 ${tipStatus.d2_1000.needed_tips}개만 있으면 위치 상관없이 자동 실행됩니다.`;
 
   return (
     <div className="tip-inventory-box">
@@ -557,33 +728,79 @@ export const TipRackPlanner: React.FC<Props> = ({
         <div style={{ fontSize: 12.8 }}>
           <strong>
             {simD2.readyOnD2 && a2Ready
-              ? '✅ 8채널 멀티채널 100% 준비 완료!'
+              ? '✅ 손으로 팁을 옮길 필요 없습니다! 현재 남은 위치 그대로 자동 실행 가능'
               : d2ShortageParts.length === 0 && simD2.needsPreReserveSwap && a2Ready
-                ? '📦 B4 여분 1000 µL 팁랙 배치 필수 (자동 스왑 예정):'
-                : '⚠️ 팁 배치 확인 필요 (아래 주황색 점선 위치에 팁을 꽂거나 B4/C4 여분 배치):'}
+                ? '📦 B4 여분 1000 µL 팁랙 배치 권장 (D2 팁 이동 불필요 · 자동 스왑):'
+                : '⚠️ 팁 보충 또는 여분 팁랙(B4/C4) 필요:'}
           </strong>{' '}
           {simD2.readyOnD2 && a2Ready
-            ? `현재 체크된 팁 위치만으로 [${modeBadge}] 충돌 없이 실행됩니다. (D2 ${d2PresentCount}개 · A2 ${a2PresentCount}개)`
+            ? `현재 체크된 팁(${plannedD2ColsText ? `D2 ${plannedD2ColsText}` : `D2 ${d2PresentCount}개`} · A2 ${a2PresentCount}개)으로 [${modeBadge}] 충돌 없이 실행됩니다.`
             : [
                 d2WarnText,
                 !a2Ready
-                  ? `A2 200 µL ${need200 - a2PresentCount}개 부족 (채우거나 C4 여분 자동 스왑)`
+                  ? `A2 200 µL ${need200 - a2PresentCount}개 부족 (빈 칸에 추가하거나 C4 여분 자동 스왑)`
                   : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <label style={{ fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={showRequiredGuide}
-              onChange={(e) => setShowRequiredGuide(e.target.checked)}
-            />
-            필수 배치 위치 표시
-          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            disabled={!adminPin || saving}
+            onClick={handleSyncTipsFromLogs}
+            title="최근 완료된 Miniprep 실행 로그를 기반으로 D2/A2 잔여 팁 위치를 자동 복원합니다"
+          >
+            📜 지난 로그로 팁 자동 업데이트
+          </button>
+          {!simD2.readyOnD2 && (
+            <label style={{ fontSize: 12, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={showRequiredGuide}
+                onChange={(e) => setShowRequiredGuide(e.target.checked)}
+              />
+              최소 보충 위치 표시
+            </label>
+          )}
           {savedNotice && <span className="applied-pill">{savedNotice}</span>}
         </div>
+      </div>
+
+      {/* Sample-count-aware placement rule & alternative options (no forced Column 1!) */}
+      <div className="plate-alt-row" style={{ marginBottom: 10 }}>
+        <span className="plate-alt-label">💡 {sampleFlexRuleKo}</span>
+        {!simD2.readyOnD2 && topUpD2.addedCount > 0 && (
+          <button
+            type="button"
+            className="plate-alt-chip active"
+            disabled={!adminPin || saving}
+            onClick={applyD2TopUpInPlace}
+            title="이미 꽂혀 있는 팁은 그대로 두고 부족한 빈 칸에만 최소한으로 추가 꽂았을 때 클릭"
+          >
+            ➕ 기존 팁 유지 + {topUpD2.addedCount}개만 최소 보충
+          </button>
+        )}
+        <button
+          type="button"
+          className="plate-alt-chip"
+          disabled={!adminPin || saving}
+          onClick={() => applyD2StartColPreset(rightStartCol, `오른쪽 ${rightStartCol + 1}~12열`)}
+          title={`왼쪽 열을 다 썼을 때, 오른쪽 ${rightStartCol + 1}~12열에 팁이 남아있는 상태로 체크`}
+        >
+          ▶ 오른쪽({rightStartCol + 1}~12열)에 배치
+        </button>
+        <button
+          type="button"
+          className="plate-alt-chip"
+          disabled={!adminPin || saving}
+          onClick={() => applyD2StartColPreset(0, `왼쪽 1~${needColsApprox}열`)}
+          title={`1~${needColsApprox}열에 최소 팁만 배치한 상태로 체크`}
+        >
+          ◀ 왼쪽(1~{needColsApprox}열)에 배치
+        </button>
       </div>
 
       <div className="tip-map-grid">
@@ -597,22 +814,24 @@ export const TipRackPlanner: React.FC<Props> = ({
               </span>
             </div>
             <span>
-              체크됨 <strong>{d2PresentCount}/96</strong> · 이번 필요{' '}
+              남은 팁 <strong>{d2PresentCount}/96</strong> · 이번 필요{' '}
               <strong>{tipStatus.d2_1000.needed_tips}개</strong>
             </span>
           </div>
 
           <div className="tip-toolbar">
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
-              onClick={() => applyRequiredPreset('d2')}
-              title="강조된 필수 8채널 위치에만 팁을 꽂았을 때 한 번에 체크"
-            >
-              ★ 필수 위치만 배치함 체크
-            </button>
+            {!simD2.readyOnD2 && topUpD2.addedCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                disabled={!adminPin || saving}
+                onClick={applyD2TopUpInPlace}
+                title="기존 팁은 옮기지 않고 부족한 빈 칸에만 최소 보충"
+              >
+                ➕ 최소 {topUpD2.addedCount}개 보충 완료 체크
+              </button>
+            )}
             <button
               type="button"
               className="btn"
@@ -620,7 +839,7 @@ export const TipRackPlanner: React.FC<Props> = ({
               disabled={!adminPin || saving}
               onClick={() => applyAllOrClear('d2', true)}
             >
-              새 팁랙 (96/96)
+              🆕 새 팁랙 (96/96)
             </button>
             <button
               type="button"
@@ -655,9 +874,8 @@ export const TipRackPlanner: React.FC<Props> = ({
                   const idx = c * 8 + r;
                   const present = d2Bits[idx];
                   const sim = simD2.simRole[idx];
-                  const isReq = showRequiredGuide && recD2.requiredBits[idx];
-                  const reqRole = recD2.role[idx];
-                  const isMissingReq = isReq && !present && !simD2.readyOnD2;
+                  const topUpRole = topUpD2.topUpRole[idx];
+                  const isMissingReq = showRequiredGuide && !simD2.readyOnD2 && !present && topUpRole !== 'none';
 
                   let stateCls = 'empty';
                   if (sim === 'blocked') stateCls = 'blocked';
@@ -666,11 +884,7 @@ export const TipRackPlanner: React.FC<Props> = ({
                   else if (present && sim === 'sim_1ch') stateCls = 'sim-1ch';
                   else if (present) stateCls = 'present';
 
-                  const reqRing = isMissingReq
-                    ? `req-missing req-${reqRole}`
-                    : isReq && !present
-                      ? `req-hint req-${reqRole}`
-                      : '';
+                  const reqRing = isMissingReq ? `req-missing req-${topUpRole}` : '';
 
                   return (
                     <button
@@ -687,15 +901,15 @@ export const TipRackPlanner: React.FC<Props> = ({
                         present ? '팁 있음' : '비어있음'
                       }${
                         sim === 'sim_all'
-                          ? ' → 8채널 전체 사용'
+                          ? ' → 이번 실행: 8채널 전체 사용'
                           : sim === 'sim_partial'
-                            ? ` → 부분 ${rem}채널 동시 사용`
+                            ? ` → 이번 실행: 부분 ${rem}채널 동시 사용`
                             : sim === 'sim_1ch'
-                              ? ' → 좌 1채널(Step1/EtOH) 사용'
+                              ? ' → 이번 실행: 좌 1채널(Step1/EtOH) 사용'
                               : sim === 'blocked'
                                 ? ' → ⚠️ 위쪽 팁이 부분 8채널을 가로막음!'
                                 : isMissingReq
-                                  ? ' → ★ 8채널 필수 배치 권장 위치'
+                                  ? ' → ➕ 기존 팁 유지 시 여기만 추가 보충 추천'
                                   : ''
                       }`}
                     />
@@ -710,7 +924,7 @@ export const TipRackPlanner: React.FC<Props> = ({
             <span><i className="dot sim-partial" />부분 {rem > 0 ? `${rem}ch` : '8ch'}</span>
             <span><i className="dot sim-1ch" />1ch(자투리 우선)</span>
             <span><i className="dot avail" />여유 팁</span>
-            <span><i className="dot req-ring" />필수 배치 위치</span>
+            {!simD2.readyOnD2 && <span><i className="dot req-ring" />최소 보충 추천</span>}
             {simD2.blockedCount > 0 && (
               <span style={{ color: '#dc2626', fontWeight: 700 }}>
                 <i className="dot blocked" />위쪽 충돌 팁({simD2.blockedCount})
@@ -725,26 +939,28 @@ export const TipRackPlanner: React.FC<Props> = ({
             <div>
               <strong>A2 200 µL 정밀 팁랙 (여분: C4)</strong>{' '}
               <span className="pill" style={{ marginLeft: 4, fontSize: 10.5 }}>
-                좌 1채널 전용
+                좌 1채널 전용 · 위치 무관
               </span>
             </div>
             <span>
-              체크됨 <strong>{a2PresentCount}/96</strong> · 이번 필요{' '}
+              남은 팁 <strong>{a2PresentCount}/96</strong> · 이번 필요{' '}
               <strong>{need200}개</strong> (용출 {elutionVolumeUl} µL)
             </span>
           </div>
 
           <div className="tip-toolbar">
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ padding: '4px 9px', fontSize: 11.5 }}
-              disabled={!adminPin || saving}
-              onClick={() => applyRequiredPreset('a2')}
-              title={`이번 실행에 꼭 필요한 ${need200}개 위치만 한 번에 체크`}
-            >
-              ★ 필수 {need200}개만 배치함 체크
-            </button>
+            {!a2Ready && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                disabled={!adminPin || saving}
+                onClick={applyA2TopUpInPlace}
+                title="기존 200 µL 팁은 옮기지 않고 부족한 개수만 빈 칸에 추가 보충"
+              >
+                ➕ 부족 {need200 - a2PresentCount}개 보충 완료 체크
+              </button>
+            )}
             <button
               type="button"
               className="btn"
@@ -752,7 +968,7 @@ export const TipRackPlanner: React.FC<Props> = ({
               disabled={!adminPin || saving}
               onClick={() => applyAllOrClear('a2', true)}
             >
-              새 팁랙 (96/96)
+              🆕 새 팁랙 (96/96)
             </button>
             <button
               type="button"
@@ -787,15 +1003,12 @@ export const TipRackPlanner: React.FC<Props> = ({
                   const idx = c * 8 + r;
                   const present = a2Bits[idx];
                   const isPlanned = a2PlannedIndices.has(idx);
-                  const isReq = showRequiredGuide && idx < need200;
-                  const isMissingReq = isReq && !present && !a2Ready;
-
                   const stateCls = present
                     ? isPlanned
                       ? 'sim-200'
                       : 'present-200'
                     : 'empty';
-                  const reqRing = isMissingReq ? 'req-missing' : '';
+                  const reqRing = !a2Ready && showRequiredGuide && !present && idx < need200 ? 'req-missing' : '';
 
                   return (
                     <button
@@ -821,7 +1034,7 @@ export const TipRackPlanner: React.FC<Props> = ({
           <div className="tip-map-legend">
             <span><i className="dot sim-partial" />이번 사용({Math.min(a2PresentCount, need200)})</span>
             <span><i className="dot avail-200" />여유 팁</span>
-            <span><i className="dot req-ring" />필수 배치 위치</span>
+            {!a2Ready && <span><i className="dot req-ring" />부족 보충</span>}
             <span style={{ marginLeft: 'auto', color: '#64748b' }}>
               {adminPin ? '칸 클릭·드래그 / 열 번호 클릭으로 체크' : '상단 담당자 PIN 해제 후 체크 가능'}
             </span>
@@ -830,7 +1043,7 @@ export const TipRackPlanner: React.FC<Props> = ({
       </div>
 
       <div style={{ fontSize: 11.5, color: '#475569', marginTop: 8, lineHeight: 1.45 }}>
-        <strong>사용 방법:</strong> ① 위 지도에서 <strong>필수 위치(점선/색상)</strong>를 보고 실제 팁랙에 팁을 꽂은 뒤, ② <strong>클릭·드래그</strong> 또는 <strong>[★ 필수 위치만 배치함 체크]</strong>로 실제 팁이 있는 칸을 표시하세요. 체크된 96칸 위치가 Opentrons Flex 프로토콜에 그대로 전달되어 빈 칸은 절대 집지 않고 <strong>8채널·부분 8채널</strong>로 안전하게 동작합니다.
+        <strong>사용 방법:</strong> ① 실행이 끝나면 잔여 팁 위치가 자동 차감되며, 필요 시 상단 <strong>[📜 지난 로그로 팁 자동 업데이트]</strong>로 복원할 수 있습니다. ② <strong>팁을 손으로 1열로 옮길 필요 없이</strong> 현재 남은 위치를 그대로 사용하며, 부족할 때만 <strong>[➕ 최소 보충]</strong> 또는 <strong>B4·C4 여분 팁랙</strong>을 올려두면 자동 스왑됩니다.
       </div>
     </div>
   );

@@ -80,6 +80,7 @@ export const PlateReusePlanner: React.FC<Props> = ({
   onUpdated,
 }) => {
   const [usedBits, setUsedBits] = useState<boolean[]>(() => maskToUsedBits(plateStatus.used_mask));
+  const [clickMode, setClickMode] = useState<'pick_zone' | 'edit_used'>('pick_zone');
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState(false);
@@ -142,6 +143,27 @@ export const PlateReusePlanner: React.FC<Props> = ({
     };
   }, [finishDrag]);
 
+  const remSamples = sampleCount % 8;
+
+  const pickZoneAt = (col: number, row: number) => {
+    if (!adminPin || saving) return;
+    if (usedBits[col * 8 + row]) {
+      showToast('이미 사용한 웰입니다. 깨끗한 칸을 클릭하거나 [오염 웰 수정]에서 해제하세요.');
+      return;
+    }
+    const startCol = col + 1;
+    const maxRowStart = remSamples > 0 ? Math.max(1, 9 - remSamples) : 1;
+    const startRow = remSamples > 0 ? Math.min(row + 1, maxRowStart) : 0;
+    const rowHint =
+      remSamples > 0
+        ? ` (${ROW_LABELS[startRow - 1]}~${ROW_LABELS[startRow - 1 + remSamples - 1]}행)`
+        : '';
+    persistPlate(
+      { preferred_start_col: startCol, preferred_start_row: startRow },
+      `이번 실험 구역을 ${startCol}열${rowHint} 시작으로 지정했습니다 ✓`,
+    );
+  };
+
   const toggleWell = (idx: number, startDrag = false) => {
     if (!adminPin) return;
     const nextVal = !usedBits[idx];
@@ -155,7 +177,7 @@ export const PlateReusePlanner: React.FC<Props> = ({
   };
 
   const paintWell = (idx: number, e: React.PointerEvent) => {
-    if (!dragRef.current) return;
+    if (clickMode !== 'edit_used' || !dragRef.current) return;
     if (e.pointerType === 'mouse' && e.buttons !== 1) {
       finishDrag();
       return;
@@ -170,8 +192,18 @@ export const PlateReusePlanner: React.FC<Props> = ({
     });
   };
 
-  const toggleColumn = (col: number) => {
+  const handleColHeaderClick = (col: number) => {
     if (!adminPin || saving) return;
+    if (clickMode === 'pick_zone') {
+      // Pick the first clean row in this column (default A row)
+      const firstClean = Array.from({ length: 8 }, (_, r) => r).find((r) => !usedBits[col * 8 + r]);
+      if (firstClean === undefined) {
+        showToast(`${col + 1}열은 모두 사용됨(오염) 상태입니다. 다른 열을 선택하세요.`);
+        return;
+      }
+      pickZoneAt(col, firstClean);
+      return;
+    }
     const allUsed = Array.from({ length: 8 }, (_, r) => usedBits[col * 8 + r]).every(Boolean);
     const next = [...usedBits];
     for (let r = 0; r < 8; r++) next[col * 8 + r] = !allUsed;
@@ -245,70 +277,26 @@ export const PlateReusePlanner: React.FC<Props> = ({
           <strong>
             {plan.needs_new_plate
               ? '🔄 새 C2 96 Deep-Well 플레이트 교체 필요:'
-              : '♻️ C2 96 Deep-Well 플레이트 재활용 모드:'}
+              : '♻️ C2 96 Deep-Well 사용 구역:'}
           </strong>{' '}
           {plan.summary_ko}
         </div>
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="pill" style={{ fontSize: 11 }}>
-            누적 재사용 {plateStatus.reuse_count}회 · 사용 {usedCount}/96 · 잔여 {remainingCount}웰
+            사용 {usedCount}/96 · 남음 {remainingCount}웰
           </span>
           {savedNotice && <span className="applied-pill">{savedNotice}</span>}
         </div>
       </div>
 
-      {/* Proposal chips: Auto vs User-selectable clean zones */}
-      {!plan.needs_new_plate && plateStatus.alternatives.length > 0 && (
-        <div className="plate-alt-row">
-          <span className="plate-alt-label">
-            배치 구역 선택 ({kit === 'dabead' ? 'DaBead' : 'MagListo'} {sampleCount}샘플 · 용출 {elutionVolumeUl} µL):
-          </span>
-          <button
-            type="button"
-            className={`plate-alt-chip ${!isManualOverride ? 'active' : ''}`}
-            disabled={!adminPin || saving}
-            onClick={() =>
-              persistPlate(
-                { preferred_start_col: 0, preferred_start_row: 0 },
-                'C2 자동 최적 재활용 추천으로 전환됨 ✓',
-              )
-            }
-          >
-            ✨ 자동 추천
-          </button>
-          {plateStatus.alternatives.map((alt) => {
-            const isActive =
-              isManualOverride &&
-              plateStatus.preferred_start_col === alt.start_col &&
-              plateStatus.preferred_start_row === alt.start_row;
-            return (
-              <button
-                key={`${alt.start_col}-${alt.start_row}`}
-                type="button"
-                className={`plate-alt-chip ${isActive ? 'active' : ''}`}
-                disabled={!adminPin || saving}
-                onClick={() =>
-                  persistPlate(
-                    { preferred_start_col: alt.start_col, preferred_start_row: alt.start_row },
-                    `C2 사용 구역 [${alt.label_ko}] 선택됨 ✓`,
-                  )
-                }
-              >
-                {alt.label_ko}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       <div className="plate-reuse-grid-layout">
-        {/* Left: Interactive 8x12 96-well C2 Deep-Well Plate Map */}
+        {/* Interactive 8x12 96-well C2 Deep-Well Plate Map */}
         <div className="tip-map-card">
           <div className="tip-map-header">
             <div>
-              <strong>C2 96 Deep-Well 플레이트 사용 현황</strong>{' '}
+              <strong>C2 96 Deep-Well 플레이트</strong>{' '}
               <span className="pill" style={{ marginLeft: 4, fontSize: 10.5 }}>
-                {plan.stages}단계 ({plan.stage_names.join('→')})
+                {kit === 'dabead' ? 'DaBead' : 'MagListo'} {sampleCount}개 · {elutionVolumeUl}µL ({plan.stages}단계)
               </span>
             </div>
             <span>
@@ -320,13 +308,47 @@ export const PlateReusePlanner: React.FC<Props> = ({
           <div className="tip-toolbar">
             <button
               type="button"
-              className="btn btn-primary"
+              className={`btn ${clickMode === 'pick_zone' ? 'btn-primary' : ''}`}
+              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              onClick={() => setClickMode('pick_zone')}
+              title="플레이트에서 깨끗한 칸을 한 번 클릭하면 그 위치부터 이번 실험 구역으로 바로 지정됩니다"
+            >
+              🎯 사용할 구역 직접 클릭
+            </button>
+            <button
+              type="button"
+              className={`btn ${clickMode === 'edit_used' ? 'btn-primary' : ''}`}
+              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              onClick={() => setClickMode('edit_used')}
+              title="이미 사용한(오염된) 웰을 직접 클릭/드래그하여 표시합니다"
+            >
+              ✏️ 이미 쓴 웰 수정
+            </button>
+            {isManualOverride && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                disabled={!adminPin || saving}
+                onClick={() =>
+                  persistPlate(
+                    { preferred_start_col: 0, preferred_start_row: 0 },
+                    'C2 자동 추천 위치로 되돌렸습니다 ✓',
+                  )
+                }
+              >
+                ✨ 자동 추천
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
               disabled={!adminPin || saving || plateStatus.recent_runs.length === 0}
               onClick={() => handleSyncFromLogs()}
               title="최근 완료된 Miniprep 실행 로그를 불러와 C2 사용 구역을 자동 복원합니다"
             >
-              📜 지난 로그 불러와 반영 ({plateStatus.recent_runs.length}건)
+              📜 지난 로그 반영 ({plateStatus.recent_runs.length})
             </button>
             <button
               type="button"
@@ -336,7 +358,7 @@ export const PlateReusePlanner: React.FC<Props> = ({
               onClick={handleResetPlate}
               title="C2에 새 96 Deep-Well 플레이트를 올렸을 때 클릭"
             >
-              🆕 새 플레이트 교체 (0/96 초기화)
+              🆕 새 플레이트
             </button>
             <button
               type="button"
@@ -344,7 +366,7 @@ export const PlateReusePlanner: React.FC<Props> = ({
               style={{ padding: '4px 9px', fontSize: 11.5 }}
               onClick={() => setShowLogs((v) => !v)}
             >
-              {showLogs ? '지난 로그 닫기 ▲' : `지난 로그 상세 (${plateStatus.recent_runs.length}) ▼`}
+              {showLogs ? '로그 닫기 ▲' : '로그 보기 ▼'}
             </button>
           </div>
 
@@ -356,8 +378,14 @@ export const PlateReusePlanner: React.FC<Props> = ({
                 type="button"
                 className="tip-96-col-hdr"
                 disabled={!adminPin || saving}
-                onClick={() => toggleColumn(c)}
-                title={adminPin ? `클릭하여 ${c + 1}열 전체 사용됨/깨끗함 토글` : 'PIN 입력 후 수정 가능'}
+                onClick={() => handleColHeaderClick(c)}
+                title={
+                  !adminPin
+                    ? 'PIN 입력 후 선택 가능'
+                    : clickMode === 'pick_zone'
+                      ? `클릭 → ${c + 1}열부터 이번 실험 구역으로 선택`
+                      : `클릭 → ${c + 1}열 전체 사용됨/깨끗함 토글`
+                }
               >
                 {c + 1}
               </button>
@@ -373,10 +401,10 @@ export const PlateReusePlanner: React.FC<Props> = ({
                   const isPlanned = !plan.needs_new_plate && stageCode !== '0';
 
                   let cls = 'plate-clean';
-                  let label = '깨끗함(사용 가능)';
+                  let label = '깨끗함(클릭하여 이 위치부터 사용)';
                   if (isUsed) {
                     cls = 'plate-used';
-                    label = '이미 사용됨(오염)';
+                    label = '이전 사용됨(오염)';
                   } else if (isPlanned) {
                     if (stageCode === '1') {
                       cls = 'plate-stage-1';
@@ -401,10 +429,14 @@ export const PlateReusePlanner: React.FC<Props> = ({
                       disabled={!adminPin}
                       onPointerDown={(e) => {
                         e.preventDefault();
-                        toggleWell(idx, true);
+                        if (clickMode === 'pick_zone') {
+                          pickZoneAt(c, r);
+                        } else {
+                          toggleWell(idx, true);
+                        }
                       }}
                       onPointerEnter={(e) => paintWell(idx, e)}
-                      title={`${rowChar}${c + 1} | ${label} (클릭/드래그로 사용 여부 변경)`}
+                      title={`${rowChar}${c + 1} | ${label}`}
                     />
                   );
                 })}
@@ -413,16 +445,20 @@ export const PlateReusePlanner: React.FC<Props> = ({
           </div>
 
           <div className="tip-map-legend">
-            <span><i className="dot plate-used" />이전 사용됨(오염)</span>
+            <span><i className="dot plate-used" />이전 사용됨</span>
             <span><i className="dot plate-stage-1" />1차 Crude</span>
             {kit === 'maglisto' && <span><i className="dot plate-stage-2" />2차 Inter</span>}
-            <span><i className="dot plate-stage-3" />Clean(결합·세척)</span>
+            <span><i className="dot plate-stage-3" />Clean</span>
             {plan.stages >= (kit === 'dabead' ? 3 : 4) && (
               <span><i className="dot plate-stage-4" />2차 Polish</span>
             )}
             <span><i className="dot plate-clean" />깨끗함</span>
-            <span style={{ marginLeft: 'auto', color: '#64748b' }}>
-              {adminPin ? '칸 클릭·드래그 / 열 번호 클릭으로 오염 구역 표시' : '상단 담당자 PIN 해제 후 수정 가능'}
+            <span style={{ marginLeft: 'auto', color: '#475569', fontWeight: 600 }}>
+              {!adminPin
+                ? '상단 담당자 PIN 해제 후 선택 가능'
+                : clickMode === 'pick_zone'
+                  ? '💡 원하는 시작 칸을 한 번 클릭하면 바로 그 구역으로 지정됩니다'
+                  : '✏️ 클릭·드래그로 이미 사용한 웰을 표시하세요'}
             </span>
           </div>
         </div>

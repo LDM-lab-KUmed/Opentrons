@@ -191,6 +191,19 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) },
       adminPin,
     ),
+  syncTipsFromLogs: (payload: { run_ids?: number[]; max_runs?: number }, adminPin: string) =>
+    apiFetch<{
+      ok: boolean;
+      applied_runs: number;
+      d2_remaining_tips: number;
+      a2_remaining_tips: number;
+      d2_present_mask: string;
+      a2_present_mask: string;
+    }>(
+      '/api/tips/sync-from-logs',
+      { method: 'POST', body: JSON.stringify(payload) },
+      adminPin,
+    ),
   getPlateStatus: (kit: string, sampleCount: number, elutionVolumeUl: number) =>
     apiFetch<import('./types').PlateStatusResponse>(
       `/api/plate/status?kit=${encodeURIComponent(kit)}&sample_count=${sampleCount}&elution_volume_ul=${elutionVolumeUl}`,

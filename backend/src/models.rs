@@ -298,6 +298,14 @@ pub struct TipSetInput {
     pub a2_present_mask: Option<String>, // 96-char '0'/'1' column-major
 }
 
+#[derive(Debug, Deserialize)]
+pub struct TipSyncFromLogsInput {
+    #[serde(default)]
+    pub run_ids: Option<Vec<i64>>,
+    #[serde(default)]
+    pub max_runs: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct PlateInventoryRow {
     pub slot: String,

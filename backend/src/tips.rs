@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::models::{
     SseEvent, TipInventoryRow, TipRackSummary, TipResetInput, TipSetInput, TipStatusQuery,
-    TipStatusResponse,
+    TipStatusResponse, TipSyncFromLogsInput,
 };
 use crate::poller::AppState;
 use crate::routes::{err_resp, require_admin};
@@ -761,6 +761,123 @@ pub(crate) async fn reset_tip_inventory(
         timestamp: Utc::now(),
     });
     Ok(Json(json!({ "ok": true, "reset": slot })))
+}
+
+pub(crate) async fn sync_tips_from_logs(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(input): Json<TipSyncFromLogsInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_admin(&headers, &state)?;
+
+    #[derive(sqlx::FromRow)]
+    struct TipReplayRow {
+        id: i64,
+        protocol_name: String,
+        sample_count: i32,
+        elution_volume_ul: i32,
+    }
+
+    let rows: Vec<TipReplayRow> = if let Some(ids) = input.run_ids.filter(|v| !v.is_empty()) {
+        sqlx::query_as::<_, TipReplayRow>(
+            r#"
+            SELECT id, protocol_name, sample_count, elution_volume_ul
+            FROM runs
+            WHERE id = ANY($1) AND assay_type = 'miniprep'
+            ORDER BY started_at ASC, id ASC
+            "#,
+        )
+        .bind(&ids)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    } else {
+        let limit = input.max_runs.unwrap_or(3).clamp(1, 15);
+        let mut recent = sqlx::query_as::<_, TipReplayRow>(
+            r#"
+            SELECT id, protocol_name, sample_count, elution_volume_ul
+            FROM runs
+            WHERE status = 'succeeded' AND assay_type = 'miniprep'
+            ORDER BY started_at DESC, id DESC
+            LIMIT $1
+            "#,
+        )
+        .bind(limit)
+        .fetch_all(&state.pool)
+        .await
+        .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        recent.reverse();
+        recent
+    };
+
+    let mut d2_mask = full_mask_96();
+    let mut a2_mask = full_mask_96();
+    let mut last_id: Option<i64> = None;
+
+    for r in &rows {
+        let kit = detect_kit_key("", &r.protocol_name);
+        let eff_elution = r.elution_volume_ul.clamp(15, 100);
+        let (_, _, need_200_tips) = estimate_tip_usage(kit, r.sample_count, eff_elution);
+        let (_, next_d2) = simulate_d2_bitmask_run(kit, r.sample_count, &d2_mask);
+        let (_, next_a2) = simulate_a2_bitmask_run(need_200_tips, &a2_mask);
+        d2_mask = next_d2;
+        a2_mask = next_a2;
+        last_id = Some(r.id);
+    }
+
+    let d2_rem = mask_count_present(&d2_mask);
+    let d2_used_tips = 96 - d2_rem;
+    let d2_used_cols = 12 - mask_count_full_cols(&d2_mask);
+    let a2_rem = mask_count_present(&a2_mask);
+    let a2_used_tips = 96 - a2_rem;
+
+    sqlx::query(
+        r#"
+        UPDATE tip_inventory
+        SET used_cols = $1, used_tips = $2, present_mask = $3, last_run_id = $4, updated_at = NOW()
+        WHERE rack_slot = 'D2_1000'
+        "#,
+    )
+    .bind(d2_used_cols)
+    .bind(d2_used_tips)
+    .bind(&d2_mask)
+    .bind(last_id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    sqlx::query(
+        r#"
+        UPDATE tip_inventory
+        SET used_tips = $1, used_cols = $2, present_mask = $3, last_run_id = $4, updated_at = NOW()
+        WHERE rack_slot = 'A2_200'
+        "#,
+    )
+    .bind(a2_used_tips)
+    .bind(a2_used_tips / 8)
+    .bind(&a2_mask)
+    .bind(last_id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| err_resp(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
+    let _ = state.events_tx.send(SseEvent {
+        event_type: "tips_updated".to_string(),
+        batch_id: None,
+        run_id: last_id,
+        status: None,
+        message: Some(format!("지난 실행 로그 {}건으로 팁 잔량 자동 복원됨", rows.len())),
+        timestamp: Utc::now(),
+    });
+
+    Ok(Json(json!({
+        "ok": true,
+        "applied_runs": rows.len(),
+        "d2_remaining_tips": d2_rem,
+        "a2_remaining_tips": a2_rem,
+        "d2_present_mask": d2_mask,
+        "a2_present_mask": a2_mask,
+    })))
 }
 
 #[cfg(test)]
