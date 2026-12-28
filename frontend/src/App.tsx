@@ -1009,70 +1009,8 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="brand-group">
-          <div className="brand-logo-wrap">
-            <img src="/ldm-logo.jpg?v=2" alt="LDM LAB Logo" className="brand-logo" />
-          </div>
-          <div>
-            <h1>LDM LAB</h1>
-            <div className="topbar-sub">
-              <span>Opentrons Flex Automation</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="status-pills">
-          <span className={`status-chip ${health?.ok ? 'ok' : 'err'}`}>
-            <span className="status-dot" />
-            서버 {health?.ok ? '정상' : '점검 필요'}
-          </span>
-          <span className={`status-chip ${health?.robot.connected ? 'ok' : 'err'}`}>
-            <span className="status-dot" />
-            로봇 {health?.robot.connected ? '연결됨' : '미연결'}
-          </span>
-          {activeRun && (
-            <span className="status-chip warn">
-              <span className="status-dot" />
-              {assayLabelKo(activeRun.assay_type)} {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
-            </span>
-          )}
-        </div>
-      </header>
-
-      {/* Main Top Navigation */}
-      <nav className="tabs" role="tablist">
-        <button
-          className={`tab-btn ${tab === 'reservation' ? 'active' : ''}`}
-          onClick={() => setTab('reservation')}
-        >
-          예약 배치
-        </button>
-        <button
-          className={`tab-btn ${tab === 'quickrun' ? 'active' : ''}`}
-          onClick={() => setTab('quickrun')}
-        >
-          즉시 전송
-        </button>
-        <button
-          className={`tab-btn ${tab === 'guide' ? 'active' : ''}`}
-          onClick={() => setTab('guide')}
-        >
-          덱 배치 & 가이드
-        </button>
-        <button
-          className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
-          onClick={() => setTab('history')}
-        >
-          기록 · 프로토콜
-        </button>
-      </nav>
-
-      {errorMsg && <div className="banner error">{errorMsg}</div>}
-      {notice && <div className="banner info">{notice}</div>}
-
-      {/* Global Live Active Robot Monitor Card (real-time progress bar + stages + live action) */}
-      {activeRun && (() => {
+      {/* #1 TOPMOST LIVE STATUS BAR: Active Run Progress (sticky) / Post-Run Completion Result / Idle Standby */}
+      {activeRun ? (() => {
         const pct = Math.max(0, Math.min(100, activeRun.progress_pct ?? 0));
         const curStep = activeRun.current_step ?? 0;
         const totSteps = activeRun.total_steps ?? 0;
@@ -1205,10 +1143,7 @@ export const App: React.FC = () => {
             )}
           </div>
         );
-      })()}
-
-      {/* Post-Run Completion / Result Confirmation Card (persists across refreshes until dismissed or next run starts) */}
-      {!activeRun && latestFinishedRun && (() => {
+      })() : latestFinishedRun ? (() => {
         const isOk = latestFinishedRun.status === 'succeeded';
         const isStopped = latestFinishedRun.status === 'stopped';
         const startMs = new Date(latestFinishedRun.started_at).getTime();
@@ -1307,7 +1242,79 @@ export const App: React.FC = () => {
             )}
           </div>
         );
-      })()}
+      })() : (
+        <div className="run-standby-strip">
+          <span className={`run-standby-dot ${health?.robot.connected ? 'ok' : 'err'}`} />
+          <strong>실시간 진행 모니터</strong>
+          <span style={{ color: '#475569' }}>
+            {health?.robot.connected
+              ? '로봇 대기 중 · 실험을 시작하면 진행률(%)·단계(1~8)·남은 타이머가 화면 맨 위에 실시간 표시됩니다.'
+              : '로봇 연결 대기 중 · 장비가 연결되고 실행되면 실시간 진행률이 여기에 표시됩니다.'}
+          </span>
+        </div>
+      )}
+
+      <header className="topbar">
+        <div className="brand-group">
+          <div className="brand-logo-wrap">
+            <img src="/ldm-logo.jpg?v=2" alt="LDM LAB Logo" className="brand-logo" />
+          </div>
+          <div>
+            <h1>LDM LAB</h1>
+            <div className="topbar-sub">
+              <span>Opentrons Flex Automation</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="status-pills">
+          <span className={`status-chip ${health?.ok ? 'ok' : 'err'}`}>
+            <span className="status-dot" />
+            서버 {health?.ok ? '정상' : '점검 필요'}
+          </span>
+          <span className={`status-chip ${health?.robot.connected ? 'ok' : 'err'}`}>
+            <span className="status-dot" />
+            로봇 {health?.robot.connected ? '연결됨' : '미연결'}
+          </span>
+          {activeRun && (
+            <span className="status-chip warn">
+              <span className="status-dot" />
+              {assayLabelKo(activeRun.assay_type)} {activeRun.status === 'idle' ? '실행 대기' : runStatusKo(activeRun.status)}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {/* Main Top Navigation */}
+      <nav className="tabs" role="tablist">
+        <button
+          className={`tab-btn ${tab === 'reservation' ? 'active' : ''}`}
+          onClick={() => setTab('reservation')}
+        >
+          예약 배치
+        </button>
+        <button
+          className={`tab-btn ${tab === 'quickrun' ? 'active' : ''}`}
+          onClick={() => setTab('quickrun')}
+        >
+          즉시 전송
+        </button>
+        <button
+          className={`tab-btn ${tab === 'guide' ? 'active' : ''}`}
+          onClick={() => setTab('guide')}
+        >
+          덱 배치 & 가이드
+        </button>
+        <button
+          className={`tab-btn ${tab === 'history' ? 'active' : ''}`}
+          onClick={() => setTab('history')}
+        >
+          기록 · 프로토콜
+        </button>
+      </nav>
+
+      {errorMsg && <div className="banner error">{errorMsg}</div>}
+      {notice && <div className="banner info">{notice}</div>}
 
       {/* Global Visual Robot Error Alert (with SVG diagram + step-by-step Korean guide) */}
       {liveRobotError && liveRobotError.id !== dismissedErrorId && (
