@@ -1484,6 +1484,82 @@ tbody tr:hover {
   font-weight: 800;
 }
 
+.tr-well.pickable {
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.tr-well.pickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+  border-color: #2563eb;
+}
+
+.a1-reagent-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.a1-picker-label {
+  font-weight: 700;
+  color: #334155;
+  margin-right: 2px;
+}
+
+.a1-mode-btn {
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.a1-mode-btn.pm1 {
+  color: #9a3412;
+  border-color: #fdba74;
+  background: #fff7ed;
+}
+
+.a1-mode-btn.pm1.active {
+  background: #ea580c;
+  border-color: #c2410c;
+  color: #ffffff;
+}
+
+.a1-mode-btn.bead {
+  color: #581c87;
+  border-color: #d8b4fe;
+  background: #faf5ff;
+}
+
+.a1-mode-btn.bead.active {
+  background: #7e22ce;
+  border-color: #6b21a8;
+  color: #ffffff;
+}
+
+.a1-well-select {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #1e293b;
+  background: #ffffff;
+  cursor: pointer;
+}
+
 @media (max-width: 900px) {
   .reagent-visual-layout {
     grid-template-columns: 1fr;

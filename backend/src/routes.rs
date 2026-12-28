@@ -982,6 +982,39 @@ fn validate_elution_volume(elution_ul: Option<i32>) -> Result<(), (StatusCode, J
     Ok(())
 }
 
+fn normalize_a1_well(raw: Option<&str>) -> Result<Option<String>, (StatusCode, Json<Value>)> {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let upper = s.to_ascii_uppercase();
+    let bytes = upper.as_bytes();
+    if bytes.len() == 2 && matches!(bytes[0], b'A'..=b'D') && matches!(bytes[1], b'1'..=b'6') {
+        Ok(Some(upper))
+    } else {
+        Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            format!("A1 24구 튜브랙 위치 형식이 올바르지 않습니다 (A1~D6만 가능, 입력값: {}).", s),
+        ))
+    }
+}
+
+fn validate_a1_reagent_wells(
+    pm1_well: Option<&str>,
+    bead_well: Option<&str>,
+) -> Result<(Option<String>, Option<String>), (StatusCode, Json<Value>)> {
+    let pm1 = normalize_a1_well(pm1_well)?;
+    let bead = normalize_a1_well(bead_well)?;
+    let eff_pm1 = pm1.as_deref().unwrap_or("D6");
+    let eff_bead = bead.as_deref().unwrap_or("A6");
+    if (pm1.is_some() || bead.is_some()) && eff_pm1 == eff_bead {
+        return Err(err_resp(
+            StatusCode::BAD_REQUEST,
+            format!("A1 PM1 위치({})와 NanoBeads 위치({})는 같을 수 없습니다.", eff_pm1, eff_bead),
+        ));
+    }
+    Ok((pm1, bead))
+}
+
 fn load_protocol_bytes(
     state: &AppState,
     p: &Protocol,
@@ -1196,12 +1229,20 @@ async fn trigger_run(
         (json!({}), None)
     };
 
+    let (pm1_well_opt, bead_well_opt) =
+        validate_a1_reagent_wells(input.pm1_well.as_deref(), input.bead_well.as_deref())?;
     let mut rt_params = json!({
         "batch_mode": batch.mode,
         "sample_count": effective_sample_count,
     });
     if let Some(elution_ul) = input.elution_volume_ul {
         rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
+    if let Some(w) = pm1_well_opt.filter(|_| protocol_text.contains("variable_name=\"pm1_well\"")) {
+        rt_params["pm1_well"] = json!(w);
+    }
+    if let Some(w) = bead_well_opt.filter(|_| protocol_text.contains("variable_name=\"bead_well\"")) {
+        rt_params["bead_well"] = json!(w);
     }
     tips::inject_protocol_runtime_params(
         &state.pool,
@@ -1424,12 +1465,20 @@ async fn trigger_quick_run(
         }
     };
 
+    let (pm1_well_opt, bead_well_opt) =
+        validate_a1_reagent_wells(input.pm1_well.as_deref(), input.bead_well.as_deref())?;
     let mut rt_params = json!({
         "batch_mode": input.batch_mode.as_deref().unwrap_or("MORNING_OV"),
         "sample_count": input.sample_count,
     });
     if let Some(elution_ul) = input.elution_volume_ul.filter(|v| (0..=100).contains(v)) {
         rt_params["elution_volume_ul"] = json!(elution_ul);
+    }
+    if let Some(w) = pm1_well_opt.filter(|_| protocol_text.contains("variable_name=\"pm1_well\"")) {
+        rt_params["pm1_well"] = json!(w);
+    }
+    if let Some(w) = bead_well_opt.filter(|_| protocol_text.contains("variable_name=\"bead_well\"")) {
+        rt_params["bead_well"] = json!(w);
     }
     tips::inject_protocol_runtime_params(
         &state.pool,

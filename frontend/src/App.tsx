@@ -365,6 +365,16 @@ export const App: React.FC = () => {
   const [guideKit, setGuideKit] = useState<GuideKitKey>('maglisto');
   const [guideSamples, setGuideSamples] = useState<number>(4);
   const [guideElution, setGuideElution] = useState<number>(30);
+  const [pm1Well, setPm1WellState] = useState<string>(() => localStorage.getItem('ldm_a1_pm1_well') || 'D6');
+  const [beadWell, setBeadWellState] = useState<string>(() => localStorage.getItem('ldm_a1_bead_well') || 'A6');
+  const setPm1Well = useCallback((well: string) => {
+    setPm1WellState(well);
+    localStorage.setItem('ldm_a1_pm1_well', well);
+  }, []);
+  const setBeadWell = useCallback((well: string) => {
+    setBeadWellState(well);
+    localStorage.setItem('ldm_a1_bead_well', well);
+  }, []);
   const [appliedGuide, setAppliedGuide] = useState<{
     kitKey: GuideKitKey;
     sampleCount: number;
@@ -883,13 +893,15 @@ export const App: React.FC = () => {
           protocol_id: batchProtocolId,
           sample_count: runSampleCount,
           elution_volume_ul: runElutionUl,
+          pm1_well: pm1Well,
+          bead_well: beadWell,
           mock_outcome: isMockEnv ? mockOutcome : undefined,
         },
         adminPin,
       );
       const msg = isMockEnv
-        ? `가상 로봇(mock-robot)에 프로토콜을 전송했습니다 (${runSampleCount}개 · 용출 ${runElutionUl} µL · 실행 대기 중). 상단 [로봇 시작] 버튼으로 테스트할 수 있습니다.`
-        : `Opentrons Flex로 프로토콜 전송 완료! (${runSampleCount}개 · 용출 ${runElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
+        ? `가상 로봇(mock-robot)에 프로토콜을 전송했습니다 (${runSampleCount}개 · 용출 ${runElutionUl} µL · PM1 ${pm1Well} · Bead ${beadWell} · 실행 대기 중). 상단 [로봇 시작] 버튼으로 테스트할 수 있습니다.`
+        : `Opentrons Flex로 프로토콜 전송 완료! (${runSampleCount}개 · 용출 ${runElutionUl} µL · PM1 ${pm1Well} · Bead ${beadWell} · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
       setLiveRobotError(null);
@@ -918,6 +930,8 @@ export const App: React.FC = () => {
           protocol_id: qrProtocolId,
           sample_count: qrSampleCount,
           elution_volume_ul: qrElutionUl,
+          pm1_well: pm1Well,
+          bead_well: beadWell,
           triggered_by: operatorName,
           checklist_snapshot: qrChecklist,
           mock_outcome: isMockEnv ? mockOutcome : undefined,
@@ -925,8 +939,8 @@ export const App: React.FC = () => {
         adminPin,
       );
       const msg = isMockEnv
-        ? `가상 로봇(mock-robot)에 ${assayLabelKo(qrAssay)} 프로토콜을 전송했습니다 (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · 실행 대기 중).`
-        : `Opentrons Flex로 ${assayLabelKo(qrAssay)} 프로토콜 전송 완료! (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
+        ? `가상 로봇(mock-robot)에 ${assayLabelKo(qrAssay)} 프로토콜을 전송했습니다 (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · PM1 ${pm1Well} · Bead ${beadWell} · 실행 대기 중).`
+        : `Opentrons Flex로 ${assayLabelKo(qrAssay)} 프로토콜 전송 완료! (${qrSampleCount}개 · 용출 ${qrElutionUl} µL · PM1 ${pm1Well} · Bead ${beadWell} · 아직 실행 안 됨). Flex 화면/앱에서 셋팅 확인 후 시작하세요.`;
       setNotice(msg);
       setRunFeedback({ kind: 'ok', text: msg });
       setLiveRobotError(null);
@@ -2073,6 +2087,10 @@ export const App: React.FC = () => {
                     elutionVolumeUl={appliedBatchGuide.elutionUl}
                     adminPin={adminPin}
                     refreshKey={tipRefreshKey}
+                    pm1Well={pm1Well}
+                    beadWell={beadWell}
+                    onChangePm1Well={setPm1Well}
+                    onChangeBeadWell={setBeadWell}
                   />
                 )}
               </div>
@@ -2377,6 +2395,10 @@ export const App: React.FC = () => {
                 elutionVolumeUl={appliedQrGuide.elutionUl}
                 adminPin={adminPin}
                 refreshKey={tipRefreshKey}
+                pm1Well={pm1Well}
+                beadWell={beadWell}
+                onChangePm1Well={setPm1Well}
+                onChangeBeadWell={setBeadWell}
               />
             )}
           </div>
@@ -2581,6 +2603,10 @@ export const App: React.FC = () => {
               elutionVolumeUl={appliedGuide.elutionUl}
               adminPin={adminPin}
               refreshKey={tipRefreshKey}
+              pm1Well={pm1Well}
+              beadWell={beadWell}
+              onChangePm1Well={setPm1Well}
+              onChangeBeadWell={setBeadWell}
             />
           </div>
         </div>

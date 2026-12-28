@@ -101,6 +101,8 @@ export const api = {
       protocol_id?: number;
       sample_count?: number;
       elution_volume_ul?: number;
+      pm1_well?: string;
+      bead_well?: string;
       mock_outcome?: string;
     },
     adminPin: string,
@@ -116,6 +118,8 @@ export const api = {
       protocol_id?: number;
       sample_count: number;
       elution_volume_ul?: number;
+      pm1_well?: string;
+      bead_well?: string;
       batch_mode?: string;
       triggered_by: string;
       checklist_snapshot: Record<string, boolean>;

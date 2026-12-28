@@ -13,6 +13,10 @@ interface Props {
   compact?: boolean;
   adminPin?: string;
   refreshKey?: number;
+  pm1Well?: string;
+  beadWell?: string;
+  onChangePm1Well?: (well: string) => void;
+  onChangeBeadWell?: (well: string) => void;
 }
 
 type SlotIconKind =
@@ -325,6 +329,10 @@ export const DeckSetupGuide: React.FC<Props> = ({
   compact = false,
   adminPin = '',
   refreshKey = 0,
+  pm1Well = 'D6',
+  beadWell = 'A6',
+  onChangePm1Well,
+  onChangeBeadWell,
 }) => {
   const isMaglisto = kitKey === 'maglisto';
   const isDabead = kitKey === 'dabead';
@@ -333,6 +341,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
   const nSamples = Math.max(1, Math.min(32, sampleCount));
   const [tipStatus, setTipStatus] = useState<TipStatusResponse | null>(null);
   const [plateStatus, setPlateStatus] = useState<PlateStatusResponse | null>(null);
+  const [a1PickMode, setA1PickMode] = useState<'pm1' | 'bead'>('pm1');
   const tipReqIdRef = useRef(0);
   const plateReqIdRef = useRef(0);
 
@@ -385,28 +394,86 @@ export const DeckSetupGuide: React.FC<Props> = ({
 
   const c3Wells = buildC3WellSlots(isDabead, nSamples, actualElutionAdd);
 
-  // MagListo PM1 tubes in A1 Col 6 (D6 -> C6 -> B6, 6 samples/tube) + NanoBeads in A6 (+ D5 if n>24)
+  // Reserved sample wells on A1 24-tube rack (Pellets + DNA output tubes for n <= 8)
+  const a1AllWells = [
+    'A1', 'B1', 'C1', 'D1', 'A2', 'B2', 'C2', 'D2', 'A3', 'B3', 'C3', 'D3',
+    'A4', 'B4', 'C4', 'D4', 'A5', 'B5', 'C5', 'D5', 'A6', 'B6', 'C6', 'D6',
+  ];
+  const reservedA1Set = new Set<string>();
+  for (let i = 0; i < tubeCountInA1; i++) reservedA1Set.add(a1AllWells[i]);
+  if (isMaglisto && nSamples <= 8) {
+    for (let i = 0; i < nSamples; i++) reservedA1Set.add(a1AllWells[12 + i]);
+  }
+  const availableA1Wells = a1AllWells.filter((w) => !reservedA1Set.has(w));
+
+  // Normalize effective PM1 and Bead well (auto-fallback if sample count grew into a custom well)
+  const effBeadWell =
+    isMaglisto && availableA1Wells.includes(beadWell)
+      ? beadWell
+      : availableA1Wells.includes('A6')
+        ? 'A6'
+        : availableA1Wells[availableA1Wells.length - 1] ?? 'A6';
+  const effPm1Well =
+    isMaglisto && availableA1Wells.includes(pm1Well) && pm1Well !== effBeadWell
+      ? pm1Well
+      : availableA1Wells.find((w) => w === 'D6' && w !== effBeadWell) ??
+        availableA1Wells.find((w) => w !== effBeadWell) ??
+        'D6';
+
+  // MagListo PM1 tubes (starting at effPm1Well, 6 samples/tube) + NanoBeads (starting at effBeadWell)
   const pm1Map = new Map<string, number>();
   const beadMap = new Map<string, number>();
+  const pm1WellOrder: string[] = [];
+  let beadSecondaryWell = 'D5';
   if (isMaglisto) {
-    const pm1Positions = ['D6', 'C6', 'B6'];
-    const batch1 = Math.min(18, nSamples);
-    for (let i = 0; i < 3; i++) {
-      const cnt = Math.min(6, Math.max(0, batch1 - i * 6));
-      if (cnt > 0) pm1Map.set(pm1Positions[i], calcPm1TubeMl(cnt));
+    pm1WellOrder.push(effPm1Well);
+    for (const cand of ['D6', 'C6', 'B6', 'A6', 'D5', 'C5', 'B5', 'A5', 'D4', 'C4', 'B4', 'A4', 'D3', 'C3', 'B3', 'A3']) {
+      if (pm1WellOrder.length >= 3) break;
+      if (!pm1WellOrder.includes(cand) && cand !== effBeadWell && !reservedA1Set.has(cand)) {
+        pm1WellOrder.push(cand);
+      }
     }
+    const batch1 = Math.min(18, nSamples);
+    for (let i = 0; i < pm1WellOrder.length; i++) {
+      const cnt = Math.min(6, Math.max(0, batch1 - i * 6));
+      if (cnt > 0) pm1Map.set(pm1WellOrder[i], calcPm1TubeMl(cnt));
+    }
+    beadSecondaryWell =
+      ['D5', 'C5', 'B5', 'A5', 'A6', 'B6', 'C6', 'D6'].find(
+        (cand) => cand !== effBeadWell && cand !== effPm1Well && !reservedA1Set.has(cand),
+      ) ?? 'D5';
     if (nSamples <= 24) {
-      beadMap.set('A6', calcBeadTubeMl(nSamples));
+      beadMap.set(effBeadWell, calcBeadTubeMl(nSamples));
     } else {
-      beadMap.set('A6', calcBeadTubeMl(16));
-      beadMap.set('D5', calcBeadTubeMl(nSamples - 16));
+      beadMap.set(effBeadWell, calcBeadTubeMl(16));
+      beadMap.set(beadSecondaryWell, calcBeadTubeMl(nSamples - 16));
     }
   }
 
+  const pm1ActiveLabel = Array.from(pm1Map.keys()).join('·') || effPm1Well;
+  const beadActiveLabel = Array.from(beadMap.keys()).join('·') || effBeadWell;
+
+  const handleSelectA1Well = (pos: string) => {
+    if (!isMaglisto || !onChangePm1Well || !onChangeBeadWell) return;
+    if (reservedA1Set.has(pos)) return;
+    if (a1PickMode === 'pm1') {
+      if (pos === effBeadWell) {
+        // Swap PM1 and Bead cleanly
+        onChangeBeadWell(effPm1Well);
+      }
+      onChangePm1Well(pos);
+    } else {
+      if (pos === effPm1Well) {
+        onChangePm1Well(effBeadWell);
+      }
+      onChangeBeadWell(pos);
+    }
+  };
+
   const a1Sub = isMaglisto
     ? nSamples <= 8
-      ? `1~2열: 펠릿 ${nSamples}개 · 4~5열: 회수 튜브 · 6열: A6 NanoBeads + ${nSamples <= 6 ? 'D6' : 'D6·C6'} PM1`
-      : `1~5열: 펠릿 1~${tubeCountInA1}번 · 6열: A6 NanoBeads + D6~B6 PM1 (회수 전 랙 교체)`
+      ? `1~2열: 펠릿 ${nSamples}개 · 4~5열: 회수 튜브 · PM1: ${pm1ActiveLabel} · Bead: ${beadActiveLabel}`
+      : `1~5열: 펠릿 1~${tubeCountInA1}번 · PM1: ${pm1ActiveLabel} · Bead: ${beadActiveLabel} (회수 전 랙 교체)`
     : nSamples <= 12
       ? `1~3열: 펠릿 ${nSamples}개 · 4~6열: 새 회수 튜브 ${nSamples}개 (뚜껑 열기)`
       : `1~${tubeCountInA1}번 펠릿 (회수 직전 새 튜브랙으로 1회 교체)`;
@@ -591,24 +658,88 @@ export const DeckSetupGuide: React.FC<Props> = ({
 
       {isMiniprep && (
         <>
-          {/* SECTION 2: A1 24-Tube Rack Physical Diagram (Pellets + PM1/NanoBeads Col 6 + Output Tubes) */}
+          {/* SECTION 2: A1 24-Tube Rack Physical Diagram (Pellets + PM1/NanoBeads + Output Tubes) */}
           <div className="deck-section-title" style={{ marginTop: 18 }}>
             2. A1 슬롯 24구 1.7 mL 튜브랙 꽂는 위치 ({nSamples}샘플 · 모든 튜브 뚜껑 열기)
           </div>
           <div className="tuberack-guide-box">
+            {isMaglisto && onChangePm1Well && onChangeBeadWell && (
+              <div className="a1-reagent-picker">
+                <span className="a1-picker-label">시약 튜브 위치 지정 (빈 칸 클릭 또는 선택):</span>
+                <button
+                  type="button"
+                  className={`a1-mode-btn pm1 ${a1PickMode === 'pm1' ? 'active' : ''}`}
+                  onClick={() => setA1PickMode('pm1')}
+                >
+                  PM1: {effPm1Well}
+                </button>
+                <select
+                  className="a1-well-select"
+                  value={effPm1Well}
+                  aria-label="PM1 튜브 위치"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (next === effBeadWell) onChangeBeadWell(effPm1Well);
+                    onChangePm1Well(next);
+                  }}
+                >
+                  {availableA1Wells.map((w) => (
+                    <option key={w} value={w}>
+                      PM1 → {w}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className={`a1-mode-btn bead ${a1PickMode === 'bead' ? 'active' : ''}`}
+                  onClick={() => setA1PickMode('bead')}
+                >
+                  NanoBeads: {effBeadWell}
+                </button>
+                <select
+                  className="a1-well-select"
+                  value={effBeadWell}
+                  aria-label="NanoBeads 튜브 위치"
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    if (next === effPm1Well) onChangePm1Well(effBeadWell);
+                    onChangeBeadWell(next);
+                  }}
+                >
+                  {availableA1Wells.map((w) => (
+                    <option key={w} value={w}>
+                      Bead → {w}
+                    </option>
+                  ))}
+                </select>
+                {(effPm1Well !== 'D6' || effBeadWell !== 'A6') && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '3px 8px', fontSize: 11 }}
+                    onClick={() => {
+                      onChangePm1Well('D6');
+                      onChangeBeadWell('A6');
+                    }}
+                  >
+                    기본값(D6·A6)
+                  </button>
+                )}
+              </div>
+            )}
             <div className="tuberack-legend">
               <span className="tr-chip pellet">● 펠릿 튜브 (상층액 버린 균체)</span>
               {isMaglisto && (
                 <>
-                  <span className="tr-chip pm1">● PM1 1.7 mL 튜브 (6열 D6→B6)</span>
-                  <span className="tr-chip bead">● NanoBeads 1.7 mL 튜브 (A6{nSamples > 24 ? '·D5' : ''} · C3 제외!)</span>
+                  <span className="tr-chip pm1">● PM1 1.7 mL 튜브 ({pm1ActiveLabel})</span>
+                  <span className="tr-chip bead">● NanoBeads 1.7 mL 튜브 ({beadActiveLabel} · C3 제외)</span>
                 </>
               )}
               {nSamples <= singleRackMax ? (
                 <span className="tr-chip elute">● 새 빈 1.7 mL 튜브 (최종 DNA 회수용 · 동시 장착)</span>
               ) : (
                 <span className="tr-chip warn">
-                  ⚠ {singleRackMax + 1}개 이상: 1~{tubeCountInA1}번 펠릿{isMaglisto ? ' + 6열 PM1·비드' : ''}만 먼저 꽂고, 회수 직전 Pause 때 새 1.7 mL 튜브랙으로 교체합니다.
+                  ⚠ {singleRackMax + 1}개 이상: 1~{tubeCountInA1}번 펠릿{isMaglisto ? ` + PM1(${pm1ActiveLabel})·비드(${beadActiveLabel})` : ''}만 먼저 꽂고, 회수 직전 Pause 때 새 1.7 mL 튜브랙으로 교체합니다.
                   {isMaglisto && nSamples > 18 ? ' (19~32번은 18번 완료 후 펠릿+PM1+비드 1회 추가 교체)' : ''}
                 </span>
               )}
@@ -651,11 +782,24 @@ export const DeckSetupGuide: React.FC<Props> = ({
                             : isElute
                               ? `DNA #${slotIdx - 11}`
                               : '·';
+                    const canPick =
+                      isMaglisto && Boolean(onChangePm1Well && onChangeBeadWell) && !reservedA1Set.has(pos);
                     return (
-                      <div key={pos} className={`tr-well ${kindClass}`} title={`${pos} · ${label}`}>
+                      <button
+                        key={pos}
+                        type="button"
+                        className={`tr-well ${kindClass} ${canPick ? 'pickable' : ''}`}
+                        disabled={!canPick}
+                        onClick={() => handleSelectA1Well(pos)}
+                        title={
+                          canPick
+                            ? `${pos} · 클릭하여 ${a1PickMode === 'pm1' ? 'PM1' : 'NanoBeads'} 위치로 지정`
+                            : `${pos} · ${label}`
+                        }
+                      >
                         <span className="tr-well-pos">{pos}</span>
                         <span className="tr-well-lbl">{label}</span>
-                      </div>
+                      </button>
                     );
                   })}
                 </React.Fragment>
@@ -674,7 +818,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
                 <strong>C3 슬롯: Opentrons Tough 12-Well 리저버 (최대 22 mL/칸)</strong>
                 <span className="res12-tip">
                   {isMaglisto
-                    ? '★ PM1(D6~B6)과 NanoBeads(A6)는 위 2번 [A1 튜브랙]에 넣습니다! C3는 A1=P2, A6=WE, A10=DW입니다.'
+                    ? `PM1(${pm1ActiveLabel})과 NanoBeads(${beadActiveLabel})는 위 2번 [A1 튜브랙]에 넣습니다. C3는 A1=P2, A6=WE, A10=DW입니다.`
                     : '※ DaBead Buffer P1은 C3 1번 칸(A1)에 채웁니다.'}
                 </span>
               </div>

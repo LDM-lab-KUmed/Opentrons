@@ -254,6 +254,25 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         minimum=0,
         maximum=8,
     )
+    a1_well_choices = [
+        {"display_name": f"{r}{c}", "value": f"{r}{c}"}
+        for c in range(1, 7)
+        for r in ("A", "B", "C", "D")
+    ]
+    parameters.add_str(
+        variable_name="pm1_well",
+        display_name="A1 PM1 Tube Well",
+        description="A1 24-tube rack well for PM1 reagent tube (default D6).",
+        choices=a1_well_choices,
+        default="D6",
+    )
+    parameters.add_str(
+        variable_name="bead_well",
+        display_name="A1 NanoBeads Well",
+        description="A1 24-tube rack well for NanoBeads tube (default A6).",
+        choices=a1_well_choices,
+        default="A6",
+    )
     parameters.add_bool(
         variable_name="wet_run_confirmed",
         display_name="Wet Run Safety Confirmed",
@@ -843,19 +862,54 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p8.flow_rate.dispense = prev_disp
         return held
 
+    tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, ..., A6..D6
+    pm1_well_name = str(getattr(p, "pm1_well", "D6") or "D6").upper()
+    bead_well_name = str(getattr(p, "bead_well", "A6") or "A6").upper()
+    if pm1_well_name == bead_well_name:
+        raise ValueError(f"A1 PM1({pm1_well_name})와 NanoBeads({bead_well_name}) 위치가 같을 수 없습니다.")
+
+    pellet_names = {tube_wells_ordered[i].well_name for i in range(min(18, n_samples))}
+    output_names = (
+        {tube_wells_ordered[12 + i].well_name for i in range(n_samples)} if n_samples <= 8 else set()
+    )
+    reserved_sample_names = pellet_names | output_names
+    if pm1_well_name in reserved_sample_names:
+        raise ValueError(f"A1 PM1 위치({pm1_well_name})가 펠릿/회수 튜브 위치와 겹칩니다.")
+    if bead_well_name in reserved_sample_names:
+        raise ValueError(f"A1 NanoBeads 위치({bead_well_name})가 펠릿/회수 튜브 위치와 겹칩니다.")
+
+    bead_primary = tube_rack[bead_well_name]
+    bead_secondary_name = next(
+        (
+            cand
+            for cand in ("D5", "C5", "B5", "A5", "A6", "B6", "C6", "D6")
+            if cand != bead_well_name and cand != pm1_well_name and cand not in reserved_sample_names
+        ),
+        "D5",
+    )
+    bead_tubes = [bead_primary, tube_rack[bead_secondary_name]]
+
+    pm1_well_names = [pm1_well_name]
+    for cand in ("D6", "C6", "B6", "A6", "D5", "C5", "B5", "A5", "D4", "C4", "B4", "A4", "D3", "C3", "B3", "A3"):
+        if len(pm1_well_names) >= 3:
+            break
+        if cand not in pm1_well_names and cand != bead_well_name and cand not in reserved_sample_names:
+            pm1_well_names.append(cand)
+    pm1_tubes = [tube_rack[w] for w in pm1_well_names]
+
     mode_desc = f"{full_cols}x8ch" + (f" + 1x{rem_samples}ch(partial)" if rem_samples > 0 else "")
+    pm1_needed_tubes = min(3, max(1, (min(18, n_samples) + 5) // 6))
+    pm1_desc = "·".join(pm1_well_names[:pm1_needed_tubes])
+    bead_desc = f"{bead_well_name}+{bead_secondary_name}" if n_samples > 24 else bead_well_name
     protocol.comment(
         f"[MagListo v27 | C2 {c2_zone_desc} | {n_samples} samples ({mode_desc})] "
-        "DECK: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in D6->B6, NanoBeads in A6 (+D5 if >24), <=8: Cols 4-5 clean output tubes; "
+        f"DECK: (1) A1 1.7mL rack (lids OPEN): Pellets in Cols 1-5 (<=18), PM1 in {pm1_desc}, NanoBeads in {bead_desc}, <=8: Cols 4-5 clean output tubes; "
         "(2) A4, B1, B3 EMPTY; (3) A2/C4 200uL + D2/B4 1000uL tip lids OFF; "
         f"(4) A3 80% EtOH 50mL Rack, B2 Waste, C1 MagBlock, C2 Deep-Well ({c2_zone_desc}), C3 Tough 22mL Reagents, D1 HS, D3 Trash."
     )
 
-    # ======================== STEP 1: PM1 (A1:D6..B6 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
-    protocol.comment("[STAGE 1/8] PM1 펠릿 현탁 및 C2 96 딥웰 자동 이송")
-    tube_wells_ordered = [w for col in tube_rack.columns() for w in col]  # 24 wells: A1..D1, ..., A6..D6
-    pm1_tubes = [tube_rack["D6"], tube_rack["C6"], tube_rack["B6"]]       # Up to 3x 1.7mL PM1 tubes (6 samples/tube = 18/rack)
-    bead_tubes = [tube_rack["A6"], tube_rack["D5"]]                       # A6: NanoBeads #1 (1-24 or 1-16), D5: #2 (17-32 if n>24)
+    # ======================== STEP 1: PM1 (A1 1.7mL TUBES) -> RESUSPENSION IN A1 -> C2 DEEP-WELL ========================
+    protocol.comment(f"[STAGE 1/8] PM1({pm1_desc}) 펠릿 현탁 및 C2 96 딥웰 자동 이송")
 
     def _batch_dispense_pm1(start_idx: int, end_idx: int) -> None:
         """Multi-dispense 200 uL PM1 from A1 D6..B6 1.7mL conical tubes (+40 uL disposal vol, vigorous jet-mix)."""

@@ -182,6 +182,10 @@ pub struct TriggerRunInput {
     #[serde(default)]
     pub elution_volume_ul: Option<i32>,
     #[serde(default)]
+    pub pm1_well: Option<String>,
+    #[serde(default)]
+    pub bead_well: Option<String>,
+    #[serde(default)]
     pub mock_outcome: Option<String>,
 }
 
@@ -193,6 +197,10 @@ pub struct QuickRunInput {
     pub sample_count: i32,
     #[serde(default)]
     pub elution_volume_ul: Option<i32>,
+    #[serde(default)]
+    pub pm1_well: Option<String>,
+    #[serde(default)]
+    pub bead_well: Option<String>,
     #[serde(default)]
     pub batch_mode: Option<String>,
     pub triggered_by: String,
