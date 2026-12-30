@@ -82,7 +82,7 @@ jobs:
           ref: ${{ inputs.target_ref || github.sha }}
 
       - name: Wait for Deploy Lock (block while Flex is running)
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -NoProfile -Command "Invoke-Expression (Get-Content -Raw '{0}')"
         run: |
           $maxRetries = 60
           for ($i = 1; $i -le $maxRetries; $i++) {
@@ -103,7 +103,7 @@ jobs:
           exit 1
 
       - name: Enable backend maintenance lock (prevent run race condition)
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -NoProfile -Command "Invoke-Expression (Get-Content -Raw '{0}')"
         env:
           ADMIN_PIN: ${{ secrets.ADMIN_PIN }}
         run: |
@@ -122,7 +122,7 @@ jobs:
           }
 
       - name: Sync manual Opentrons App fallback folder
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -NoProfile -Command "Invoke-Expression (Get-Content -Raw '{0}')"
         run: |
           $fallback = Join-Path $env:USERPROFILE "Desktop\Opentrons_Manual_Protocols"
           New-Item -ItemType Directory -Force -Path $fallback | Out-Null
@@ -131,7 +131,7 @@ jobs:
           Write-Host "Synced protocols/labware to $fallback"
 
       - name: Update backend & frontend containers (preserve db / pgdata)
-        shell: powershell
+        shell: powershell -ExecutionPolicy Bypass -NoProfile -Command "Invoke-Expression (Get-Content -Raw '{0}')"
         run: |
           if ((Test-Path "C:\opentrons-automation\.env") -and -not (Test-Path ".env")) {
             Copy-Item "C:\opentrons-automation\.env" ".env" -Force
@@ -139,5 +139,7 @@ jobs:
           }
           $env:GIT_COMMIT_HASH = (git rev-parse --short HEAD)
           docker compose up -d db mock-robot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           docker compose up -d --build --no-deps backend frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Deployed commit $env:GIT_COMMIT_HASH successfully."
