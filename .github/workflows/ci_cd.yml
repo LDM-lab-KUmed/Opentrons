@@ -132,19 +132,27 @@ jobs:
 
       - name: Update backend & frontend containers (preserve db / pgdata)
         shell: powershell -ExecutionPolicy Bypass -NoProfile -Command "Invoke-Expression (Get-Content -Raw '{0}')"
+        env:
+          TARGET_REF: ${{ inputs.target_ref || github.sha }}
         run: |
-          $targetSha = (git rev-parse HEAD)
-          $env:GIT_COMMIT_HASH = (git rev-parse --short HEAD)
           if (Test-Path "C:\opentrons-automation\.git") {
-            Write-Host "Deploying commit $env:GIT_COMMIT_HASH in C:\opentrons-automation (preserving .env & pgdata)..."
             Set-Location "C:\opentrons-automation"
-            git fetch origin --prune
+            git -c safe.directory=* fetch origin --prune
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            git checkout --force $targetSha
+            git -c safe.directory=* checkout --force $env:TARGET_REF
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } elseif ((Test-Path "C:\opentrons-automation\.env") -and -not (Test-Path ".env")) {
-            Copy-Item "C:\opentrons-automation\.env" ".env" -Force
-            Write-Host "Loaded .env from C:\opentrons-automation\.env"
+            $env:GIT_COMMIT_HASH = (git -c safe.directory=* rev-parse --short HEAD).Trim()
+            Write-Host "Deploying commit $env:GIT_COMMIT_HASH ($env:TARGET_REF) in C:\opentrons-automation (preserving .env & pgdata)..."
+          } else {
+            if ((Test-Path "C:\opentrons-automation\.env") -and -not (Test-Path ".env")) {
+              Copy-Item "C:\opentrons-automation\.env" ".env" -Force
+              Write-Host "Loaded .env from C:\opentrons-automation\.env"
+            }
+            $env:GIT_COMMIT_HASH = (git -c safe.directory=* rev-parse --short HEAD).Trim()
+          }
+          if (-not $env:GIT_COMMIT_HASH) {
+            Write-Error "Failed to resolve GIT_COMMIT_HASH!"
+            exit 1
           }
           docker compose up -d db mock-robot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
