@@ -66,8 +66,8 @@ SECOND_CLEAR_UL = 500
 PB_UL = 600
 NANO_BEAD_UL = 50
 BIND_DISCARD_UL = 1150
-ETOH_DISPENSE_UL = 950     # 950 + 20 air gap = 970 uL (30 uL filter headroom, zero bubble/overflow from A3 50mL tube!)
-ETOH_AIR_GAP_UL = 20
+ETOH_DISPENSE_UL = 950     # 950 + 50 air gap = 1000 uL (strong vapor cushion, zero dripping!)
+ETOH_AIR_GAP_UL = 50
 ETOH_DISCARD_UL = 980
 WE_UL = 700
 WE_DISCARD_UL = 720
@@ -967,9 +967,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         p1.aspirate(PM1_UL + 5, src_tube.bottom(TUBE_FINAL_ASPIRATE_MM))
         p1.flow_rate.dispense = MIX_DISPENSE_RATE
         p1.dispense(PM1_UL + 5, dst_well.bottom(2.0))
-        protocol.delay(seconds=0.3)
+        protocol.delay(seconds=0.2)
         p1.blow_out()
-        p1.touch_tip(dst_well, radius=0.75, v_offset=-3.0, speed=25.0)
         p1.drop_tip(trash)
 
     # ======================== STEP 2: P2 LYSIS (DIRECT D1 HEATER-SHAKER @ 1000 RPM) ========================
@@ -1117,7 +1116,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     # - z = 18.0 mm keeps pipette nozzle seal at 18 + 95.6 = 113.6 mm > 113 mm rim (100% dry even at 50 mL!)
     #   AND keeps tip orifice submerged down to ~5 mL remaining (immune to reused/partially filled 50 mL tubes!).
     # - 120 uL/s slow aspiration + 2x pre-wet + 0.8s equilibration dwell eliminates 80% EtOH cavitation & bubbles!
-    prev_p1_etoh = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    prev_p1_etoh = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
     etoh_drawn_ml: dict[str, float] = {"A1": 0.0, "A2": 0.0}
 
     def _etoh_50ml_z(tube_key: str, draw_ul: float) -> float:
@@ -1128,6 +1127,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     try:
         p1.flow_rate.aspirate = ETOH_ASPIRATE_RATE
         p1.flow_rate.dispense = ETOH_DISPENSE_RATE
+        p1.flow_rate.blow_out = 250
         # 2x pre-wet 1000 uL tip with 80% EtOH to saturate air cushion with EtOH vapor (zero bubbles & zero dripping!)
         for _ in range(2):
             p1.aspirate(500, etoh_rack["A1"].bottom(ETOH_50ML_SAFE_Z_MM))
@@ -1146,12 +1146,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             tube_key = "A1" if (wash_num == 1 or n_samples <= 18) else "A2"
             etoh_tube = etoh_rack[tube_key]
             for dst_w in clean_sample_wells:
+                if p1.current_volume > 0:
+                    p1.dispense(p1.current_volume, etoh_tube.top(-5))
+                    p1.blow_out(etoh_tube.top(-5))
                 z_asp = _etoh_50ml_z(tube_key, ETOH_DISPENSE_UL)
                 p1.aspirate(ETOH_DISPENSE_UL, etoh_tube.bottom(z_asp))
                 protocol.delay(seconds=0.8)
                 p1.air_gap(ETOH_AIR_GAP_UL)
                 p1.dispense(ETOH_DISPENSE_UL + ETOH_AIR_GAP_UL, dst_w.top(-3))
-                p1.blow_out()
+                protocol.delay(seconds=0.2)
+                p1.blow_out(dst_w.top(-3))
+                # Pull 50 uL air gap right after blow_out so residual EtOH film is sucked inside tip (zero dripping in transit!)
+                p1.air_gap(ETOH_AIR_GAP_UL)
             if wash_num == 1:
                 p1.move_to(waste.top(5))
             else:
@@ -1194,7 +1200,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                     waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
                     parked_waste[i] = park_tip()
     finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_etoh
+        p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_etoh
 
     # ======================== STEP 8: WE WASH & PIPELINED ULTRA-SLOW RESIDUAL REMOVAL ========================
     protocol.comment("[STAGE 7/8] WE 세척·파이프라인 잔량 완전 제거 및 건조")
@@ -1359,9 +1365,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.aspirate(stage1_transfer_ul, clean_sample_wells[s].bottom(LOW_VOL_HEIGHT_MM).move(Point(x=low_x, y=0, z=0)))
                 protocol.delay(seconds=1)
                 p1.dispense(stage1_transfer_ul, polish_sample_wells[s].bottom(1.0))
-                protocol.delay(seconds=0.3)
+                protocol.delay(seconds=0.2)
                 p1.blow_out()
-                p1.touch_tip(polish_sample_wells[s], radius=0.75, v_offset=-3.0, speed=20.0)
                 p1.drop_tip(trash)
         finally:
             p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
@@ -1405,9 +1410,8 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             )
             protocol.delay(seconds=1)
             p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
-            protocol.delay(seconds=0.3)
+            protocol.delay(seconds=0.2)
             p1.blow_out()
-            p1.touch_tip(dst_tube, radius=0.75, v_offset=-3.0, speed=20.0)
             p1.drop_tip(trash)
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
