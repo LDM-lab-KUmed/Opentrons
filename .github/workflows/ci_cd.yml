@@ -142,13 +142,15 @@ jobs:
             git -c safe.directory=* checkout --force $env:TARGET_REF
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             $env:GIT_COMMIT_HASH = (git -c safe.directory=* rev-parse --short HEAD).Trim()
-            Write-Host "Deploying commit $env:GIT_COMMIT_HASH ($env:TARGET_REF) in C:\opentrons-automation (preserving .env & pgdata)..."
+            $env:GIT_COMMIT_MESSAGE = (git -c safe.directory=* log -1 --pretty=%s HEAD).Trim()
+            Write-Host "Deploying commit $env:GIT_COMMIT_HASH ($env:GIT_COMMIT_MESSAGE) in C:\opentrons-automation (preserving .env & pgdata)..."
           } else {
             if ((Test-Path "C:\opentrons-automation\.env") -and -not (Test-Path ".env")) {
               Copy-Item "C:\opentrons-automation\.env" ".env" -Force
               Write-Host "Loaded .env from C:\opentrons-automation\.env"
             }
             $env:GIT_COMMIT_HASH = (git -c safe.directory=* rev-parse --short HEAD).Trim()
+            $env:GIT_COMMIT_MESSAGE = (git -c safe.directory=* log -1 --pretty=%s HEAD).Trim()
           }
           if (-not $env:GIT_COMMIT_HASH) {
             Write-Error "Failed to resolve GIT_COMMIT_HASH!"
@@ -158,4 +160,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           docker compose up -d --build --no-deps backend frontend
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Write-Host "Deployed commit $env:GIT_COMMIT_HASH successfully."
+          Write-Host "Deployed commit $env:GIT_COMMIT_HASH ($env:GIT_COMMIT_MESSAGE) successfully."

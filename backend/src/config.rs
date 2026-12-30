@@ -16,6 +16,7 @@ pub struct AppConfig {
     pub protocols_dir: String,
     pub labware_dir: String,
     pub git_commit_hash: String,
+    pub git_commit_message: String,
     pub github_repo_url: String,
 }
 
@@ -48,6 +49,10 @@ impl AppConfig {
             protocols_dir: env::var("PROTOCOLS_DIR").unwrap_or_else(|_| "/app/protocols".to_string()),
             labware_dir: env::var("LABWARE_DIR").unwrap_or_else(|_| "/app/labware".to_string()),
             git_commit_hash: env::var("GIT_COMMIT_HASH").unwrap_or_else(|_| "dev-local".to_string()),
+            git_commit_message: env::var("GIT_COMMIT_MESSAGE")
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
             github_repo_url: env::var("GITHUB_REPO_URL")
                 .unwrap_or_else(|_| "https://github.com/LDM-lab-KUmed/Opentrons".to_string()),
         }

@@ -354,6 +354,7 @@ export const App: React.FC = () => {
   const [newDeployInfo, setNewDeployInfo] = useState<{
     key: string;
     commitHash: string;
+    commitMessage?: string;
     deployedAt?: string;
   } | null>(null);
   const [autoReloadSec, setAutoReloadSec] = useState<number | null>(null);
@@ -531,10 +532,15 @@ export const App: React.FC = () => {
         if (sessionStorage.getItem('ldm_auto_reloaded_key') !== key) {
           setAutoReloadSec(3);
         }
-        return { key, commitHash: health.commit_hash, deployedAt: health.deployed_at };
+        return {
+          key,
+          commitHash: health.commit_hash,
+          commitMessage: health.commit_message,
+          deployedAt: health.deployed_at,
+        };
       });
     }
-  }, [health?.commit_hash, health?.deployed_at]);
+  }, [health?.commit_hash, health?.commit_message, health?.deployed_at]);
 
   useEffect(() => {
     if (autoReloadSec === null || !newDeployInfo) return;
@@ -1520,7 +1526,8 @@ export const App: React.FC = () => {
       {newDeployInfo && (
         <div className="deploy-update-banner" role="status">
           <span>
-            <strong>새 버전 자동 배포 완료</strong> (v<code>{newDeployInfo.commitHash}</code>
+            <strong>새 버전 자동 배포 완료</strong> (<code>{window.location.host}</code> · v
+            <code>{newDeployInfo.commitHash}</code>
             {newDeployInfo.deployedAt
               ? ` · ${new Date(newDeployInfo.deployedAt).toLocaleString('ko-KR', {
                   timeZone: 'Asia/Seoul',
@@ -1530,7 +1537,14 @@ export const App: React.FC = () => {
                   minute: '2-digit',
                 })} KST`
               : ''}
-            ) —{' '}
+            )
+            {newDeployInfo.commitMessage ? (
+              <>
+                {' '}
+                · <strong>「{newDeployInfo.commitMessage}」</strong>
+              </>
+            ) : null}{' '}
+            —{' '}
             {autoReloadSec !== null
               ? autoReloadPausedForTyping
                 ? '입력 중인 내용이 보호됩니다 (입력 완료 5초 후 자동 전환 · 입력값 자동 복원).'
@@ -1602,22 +1616,38 @@ export const App: React.FC = () => {
                   minute: '2-digit',
                 })
               : '';
+            const commitMsg = (health.commit_message || meta?.commit_message || '').trim();
+            const deployHost = window.location.host;
             const label = `배포 v${health.commit_hash}${kstStr ? ` · ${kstStr}` : ''}${isRecent ? ' (방금)' : ''}`;
+            const tooltip = [
+              `배포 주소: ${window.location.origin}`,
+              `커밋: ${health.commit_hash}`,
+              commitMsg ? `변경 내용: ${commitMsg}` : '',
+              isRealCommit ? '클릭하면 GitHub 커밋 변경 내역 확인' : '',
+            ]
+              .filter(Boolean)
+              .join('\n');
+            const badgeBody = (
+              <>
+                <span className="status-dot" />
+                <span>{label}</span>
+                <span className="deploy-host">({deployHost})</span>
+                {commitMsg && <span className="deploy-commit-msg">· {commitMsg}</span>}
+              </>
+            );
             return isRealCommit ? (
               <a
                 href={`${repoBase}/commit/${health.commit_hash}`}
                 target="_blank"
                 rel="noreferrer"
                 className={`status-chip deploy-chip ${isRecent ? 'ok' : ''}`}
-                title={`현재 서버에 배포된 Git 커밋 (${health.commit_hash}) · 클릭하면 GitHub 변경 내역 확인`}
+                title={tooltip}
               >
-                <span className="status-dot" />
-                {label}
+                {badgeBody}
               </a>
             ) : (
-              <span className="status-chip deploy-chip" title="현재 서버 빌드 버전">
-                <span className="status-dot" />
-                {label}
+              <span className="status-chip deploy-chip" title={tooltip}>
+                {badgeBody}
               </span>
             );
           })()}

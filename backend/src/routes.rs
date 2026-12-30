@@ -160,6 +160,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "maintenance_mode": maintenance,
         "deploy_locked": active_runs > 0,
         "commit_hash": state.config.git_commit_hash,
+        "commit_message": state.config.git_commit_message,
         "deployed_at": state.started_at.to_rfc3339(),
     }))
 }
@@ -174,6 +175,7 @@ async fn meta(State(state): State<AppState>) -> Json<Value> {
 
     Json(json!({
         "commit_hash": state.config.git_commit_hash,
+        "commit_message": state.config.git_commit_message,
         "deployed_at": state.started_at.to_rfc3339(),
         "github_repo_url": state.config.github_repo_url,
         "rollback_workflow_url": format!("{}/actions/workflows/ci_cd.yml", state.config.github_repo_url.trim_end_matches('/')),

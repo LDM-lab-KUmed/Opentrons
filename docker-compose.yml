@@ -59,6 +59,7 @@ services:
       PROTOCOLS_DIR: /app/protocols
       LABWARE_DIR: /app/labware
       GIT_COMMIT_HASH: ${GIT_COMMIT_HASH:-dev-local}
+      GIT_COMMIT_MESSAGE: ${GIT_COMMIT_MESSAGE:-}
       GITHUB_REPO_URL: ${GITHUB_REPO_URL:-https://github.com/LDM-lab-KUmed/Opentrons}
     volumes:
       - ./protocols:/app/protocols:ro

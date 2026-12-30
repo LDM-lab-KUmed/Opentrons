@@ -2741,6 +2741,23 @@ tbody tr:hover {
   border-color: #6ee7b7;
 }
 
+.deploy-commit-msg {
+  display: inline-block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-weight: 500;
+  opacity: 0.88;
+}
+
+.deploy-host {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  opacity: 0.8;
+}
+
 .deploy-update-banner {
   display: flex;
   align-items: center;
