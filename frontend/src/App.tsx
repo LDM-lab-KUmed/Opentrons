@@ -310,7 +310,12 @@ export const App: React.FC = () => {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const initialDeployKeyRef = useRef<string | null>(null);
-  const [newDeployInfo, setNewDeployInfo] = useState<{ commitHash: string; deployedAt?: string } | null>(null);
+  const [newDeployInfo, setNewDeployInfo] = useState<{
+    key: string;
+    commitHash: string;
+    deployedAt?: string;
+  } | null>(null);
+  const [autoReloadSec, setAutoReloadSec] = useState<number | null>(null);
   const [todayBatches, setTodayBatches] = useState<Batch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [detail, setDetail] = useState<BatchDetail | null>(null);
@@ -405,9 +410,35 @@ export const App: React.FC = () => {
     if (initialDeployKeyRef.current === null) {
       initialDeployKeyRef.current = key;
     } else if (initialDeployKeyRef.current !== key) {
-      setNewDeployInfo({ commitHash: health.commit_hash, deployedAt: health.deployed_at });
+      setNewDeployInfo((prev) => {
+        if (prev?.key === key) return prev;
+        if (sessionStorage.getItem('ldm_auto_reloaded_key') !== key) {
+          setAutoReloadSec(3);
+        }
+        return { key, commitHash: health.commit_hash, deployedAt: health.deployed_at };
+      });
     }
   }, [health?.commit_hash, health?.deployed_at]);
+
+  useEffect(() => {
+    if (autoReloadSec === null || !newDeployInfo) return;
+    const timer = window.setTimeout(() => {
+      const tag = document.activeElement?.tagName ?? '';
+      const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (isEditing || runSubmitting) {
+        // Wait gently while user is typing or submitting a run
+        setAutoReloadSec((prev) => (prev === null ? null : Math.max(2, prev)));
+        return;
+      }
+      if (autoReloadSec <= 1) {
+        sessionStorage.setItem('ldm_auto_reloaded_key', newDeployInfo.key);
+        window.location.reload();
+      } else {
+        setAutoReloadSec(autoReloadSec - 1);
+      }
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [autoReloadSec, newDeployInfo, runSubmitting]);
 
   const triggerDeckScrollAndFlash = useCallback(
     (target: 'batch' | 'quick' | 'guide') => {
@@ -662,6 +693,9 @@ export const App: React.FC = () => {
         .catch(() => {});
       refreshHistoryRef.current();
     };
+    es.onopen = () => {
+      api.getHealth().then((h) => setHealth(h)).catch(() => {});
+    };
     es.addEventListener('run_staged', onRunOrTipChange);
     es.addEventListener('run_started', onEvent);
     es.addEventListener('run_status', onRunOrTipChange);
@@ -685,7 +719,7 @@ export const App: React.FC = () => {
             prev ? { ...prev, ok: false, robot: { ...prev.robot, connected: false } } : prev,
           );
         });
-    }, 15_000);
+    }, 10_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -1376,16 +1410,34 @@ export const App: React.FC = () => {
                   minute: '2-digit',
                 })} KST`
               : ''}
-            ) — 최신 UI와 프로토콜이 서버에 반영되었습니다.
+            ) —{' '}
+            {autoReloadSec !== null
+              ? `${autoReloadSec}초 후 화면이 자동으로 최신 버전으로 전환됩니다.`
+              : '최신 UI와 프로토콜이 서버에 반영되었습니다.'}
           </span>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ padding: '4px 10px', fontSize: 12 }}
-            onClick={() => window.location.reload()}
-          >
-            새로고침하여 적용
-          </button>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              onClick={() => {
+                sessionStorage.setItem('ldm_auto_reloaded_key', newDeployInfo.key);
+                window.location.reload();
+              }}
+            >
+              지금 전환
+            </button>
+            {autoReloadSec !== null && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setAutoReloadSec(null)}
+              >
+                잠시 유지
+              </button>
+            )}
+          </div>
         </div>
       )}
 
