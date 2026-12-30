@@ -303,19 +303,61 @@ function formatKstTime(iso: string): string {
   }
 }
 
+const RELOAD_DRAFT_KEY = 'ldm_reload_draft_v1';
+
+interface ReloadDraft {
+  tab?: TopTab;
+  resSubTab?: ReservationSubTab;
+  reqName?: string;
+  reqCount?: number;
+  reqPrefix?: string;
+  reqNote?: string;
+  showOptional?: boolean;
+  operatorName?: string;
+  quickAddName?: string;
+  quickAddCount?: number;
+  checklist?: Record<string, boolean>;
+  runSampleCount?: number;
+  runElutionUl?: number;
+  qrAssay?: AssayType;
+  qrSampleCount?: number;
+  qrElutionUl?: number;
+  qrChecklist?: Record<string, boolean>;
+  guideKit?: GuideKitKey;
+  guideSamples?: number;
+  guideElution?: number;
+  appliedGuide?: { kitKey: GuideKitKey; sampleCount: number; elutionUl: number };
+  appliedBatchGuide?: { kitKey: GuideKitKey; sampleCount: number; elutionUl: number };
+  appliedQrGuide?: { kitKey: GuideKitKey; sampleCount: number; elutionUl: number };
+}
+
+function consumeReloadDraft(): ReloadDraft {
+  try {
+    const raw = sessionStorage.getItem(RELOAD_DRAFT_KEY);
+    if (!raw) return {};
+    sessionStorage.removeItem(RELOAD_DRAFT_KEY);
+    return JSON.parse(raw) as ReloadDraft;
+  } catch {
+    return {};
+  }
+}
+
 export const App: React.FC = () => {
-  const [tab, setTab] = useState<TopTab>('reservation');
-  const [resSubTab, setResSubTab] = useState<ReservationSubTab>('apply');
+  const initialDraft = useMemo(() => consumeReloadDraft(), []);
+  const [tab, setTab] = useState<TopTab>(initialDraft.tab ?? 'reservation');
+  const [resSubTab, setResSubTab] = useState<ReservationSubTab>(initialDraft.resSubTab ?? 'apply');
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const initialDeployKeyRef = useRef<string | null>(null);
+  const lastTypingAtRef = useRef<number>(0);
   const [newDeployInfo, setNewDeployInfo] = useState<{
     key: string;
     commitHash: string;
     deployedAt?: string;
   } | null>(null);
   const [autoReloadSec, setAutoReloadSec] = useState<number | null>(null);
+  const [autoReloadPausedForTyping, setAutoReloadPausedForTyping] = useState(false);
   const [todayBatches, setTodayBatches] = useState<Batch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [detail, setDetail] = useState<BatchDetail | null>(null);
@@ -342,36 +384,36 @@ export const App: React.FC = () => {
 
   // Reservation -> Apply form
   const [reqName, setReqName] = useState<string>(
-    () => localStorage.getItem('opentrons_last_requester') ?? '',
+    () => initialDraft.reqName ?? localStorage.getItem('opentrons_last_requester') ?? '',
   );
-  const [reqCount, setReqCount] = useState(4);
-  const [reqPrefix, setReqPrefix] = useState('');
-  const [reqNote, setReqNote] = useState('');
-  const [showOptional, setShowOptional] = useState(false);
+  const [reqCount, setReqCount] = useState(initialDraft.reqCount ?? 4);
+  const [reqPrefix, setReqPrefix] = useState(initialDraft.reqPrefix ?? '');
+  const [reqNote, setReqNote] = useState(initialDraft.reqNote ?? '');
+  const [showOptional, setShowOptional] = useState(initialDraft.showOptional ?? false);
 
   // Reservation -> Operator state
   const [operatorName, setOperatorName] = useState<string>(
-    () => localStorage.getItem('opentrons_last_operator') ?? '',
+    () => initialDraft.operatorName ?? localStorage.getItem('opentrons_last_operator') ?? '',
   );
-  const [quickAddName, setQuickAddName] = useState('');
-  const [quickAddCount, setQuickAddCount] = useState(4);
-  const [checklist, setChecklist] = useState<Record<string, boolean>>({});
+  const [quickAddName, setQuickAddName] = useState(initialDraft.quickAddName ?? '');
+  const [quickAddCount, setQuickAddCount] = useState(initialDraft.quickAddCount ?? 4);
+  const [checklist, setChecklist] = useState<Record<string, boolean>>(initialDraft.checklist ?? {});
   const [batchProtocolId, setBatchProtocolId] = useState<number | undefined>(undefined);
-  const [runSampleCount, setRunSampleCount] = useState<number>(8);
-  const [runElutionUl, setRunElutionUl] = useState<number>(30);
+  const [runSampleCount, setRunSampleCount] = useState<number>(initialDraft.runSampleCount ?? 8);
+  const [runElutionUl, setRunElutionUl] = useState<number>(initialDraft.runElutionUl ?? 30);
   const [mockOutcome, setMockOutcome] = useState<string>('succeed');
 
   // Quick Run tab state
-  const [qrAssay, setQrAssay] = useState<AssayType>('miniprep');
+  const [qrAssay, setQrAssay] = useState<AssayType>(initialDraft.qrAssay ?? 'miniprep');
   const [qrProtocolId, setQrProtocolId] = useState<number | undefined>(undefined);
-  const [qrSampleCount, setQrSampleCount] = useState<number>(4);
-  const [qrElutionUl, setQrElutionUl] = useState<number>(30);
-  const [qrChecklist, setQrChecklist] = useState<Record<string, boolean>>({});
+  const [qrSampleCount, setQrSampleCount] = useState<number>(initialDraft.qrSampleCount ?? 4);
+  const [qrElutionUl, setQrElutionUl] = useState<number>(initialDraft.qrElutionUl ?? 30);
+  const [qrChecklist, setQrChecklist] = useState<Record<string, boolean>>(initialDraft.qrChecklist ?? {});
 
   // Deck & Protocol Guide tab + inline pre-run preview toggles (updated only when user clicks Apply button)
-  const [guideKit, setGuideKit] = useState<GuideKitKey>('maglisto');
-  const [guideSamples, setGuideSamples] = useState<number>(4);
-  const [guideElution, setGuideElution] = useState<number>(30);
+  const [guideKit, setGuideKit] = useState<GuideKitKey>(initialDraft.guideKit ?? 'maglisto');
+  const [guideSamples, setGuideSamples] = useState<number>(initialDraft.guideSamples ?? 4);
+  const [guideElution, setGuideElution] = useState<number>(initialDraft.guideElution ?? 30);
   const [pm1Well, setPm1WellState] = useState<string>(() => localStorage.getItem('ldm_a1_pm1_well') || 'D6');
   const [beadWell, setBeadWellState] = useState<string>(() => localStorage.getItem('ldm_a1_bead_well') || 'A6');
   const setPm1Well = useCallback((well: string) => {
@@ -386,23 +428,97 @@ export const App: React.FC = () => {
     kitKey: GuideKitKey;
     sampleCount: number;
     elutionUl: number;
-  }>({ kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
+  }>(initialDraft.appliedGuide ?? { kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
   const [appliedBatchGuide, setAppliedBatchGuide] = useState<{
     kitKey: GuideKitKey;
     sampleCount: number;
     elutionUl: number;
-  }>({ kitKey: 'maglisto', sampleCount: 8, elutionUl: 30 });
+  }>(initialDraft.appliedBatchGuide ?? { kitKey: 'maglisto', sampleCount: 8, elutionUl: 30 });
   const [appliedQrGuide, setAppliedQrGuide] = useState<{
     kitKey: GuideKitKey;
     sampleCount: number;
     elutionUl: number;
-  }>({ kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
+  }>(initialDraft.appliedQrGuide ?? { kitKey: 'maglisto', sampleCount: 4, elutionUl: 30 });
   const [showBatchDeckGuide, setShowBatchDeckGuide] = useState<boolean>(true);
   const [showQuickDeckGuide, setShowQuickDeckGuide] = useState<boolean>(true);
   const [deckFlash, setDeckFlash] = useState<'batch' | 'quick' | 'guide' | null>(null);
   const batchDeckRef = useRef<HTMLDivElement | null>(null);
   const quickDeckRef = useRef<HTMLDivElement | null>(null);
   const guideDeckRef = useRef<HTMLDivElement | null>(null);
+
+  const saveDraftAndReload = useCallback(
+    (deployKey: string) => {
+      try {
+        const draft: ReloadDraft = {
+          tab,
+          resSubTab,
+          reqName,
+          reqCount,
+          reqPrefix,
+          reqNote,
+          showOptional,
+          operatorName,
+          quickAddName,
+          quickAddCount,
+          checklist,
+          runSampleCount,
+          runElutionUl,
+          qrAssay,
+          qrSampleCount,
+          qrElutionUl,
+          qrChecklist,
+          guideKit,
+          guideSamples,
+          guideElution,
+          appliedGuide,
+          appliedBatchGuide,
+          appliedQrGuide,
+        };
+        sessionStorage.setItem(RELOAD_DRAFT_KEY, JSON.stringify(draft));
+        sessionStorage.setItem('ldm_auto_reloaded_key', deployKey);
+      } catch {
+        // Ignore storage quota errors
+      }
+      window.location.reload();
+    },
+    [
+      tab,
+      resSubTab,
+      reqName,
+      reqCount,
+      reqPrefix,
+      reqNote,
+      showOptional,
+      operatorName,
+      quickAddName,
+      quickAddCount,
+      checklist,
+      runSampleCount,
+      runElutionUl,
+      qrAssay,
+      qrSampleCount,
+      qrElutionUl,
+      qrChecklist,
+      guideKit,
+      guideSamples,
+      guideElution,
+      appliedGuide,
+      appliedBatchGuide,
+      appliedQrGuide,
+    ],
+  );
+
+  useEffect(() => {
+    const markTyping = () => {
+      lastTypingAtRef.current = Date.now();
+    };
+    window.addEventListener('keydown', markTyping, true);
+    window.addEventListener('input', markTyping, true);
+    return () => {
+      window.removeEventListener('keydown', markTyping, true);
+      window.removeEventListener('input', markTyping, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (!health?.commit_hash) return;
@@ -424,21 +540,25 @@ export const App: React.FC = () => {
     if (autoReloadSec === null || !newDeployInfo) return;
     const timer = window.setTimeout(() => {
       const tag = document.activeElement?.tagName ?? '';
-      const isEditing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      const isEditing =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Date.now() - lastTypingAtRef.current < 5000;
       if (isEditing || runSubmitting) {
-        // Wait gently while user is typing or submitting a run
-        setAutoReloadSec((prev) => (prev === null ? null : Math.max(2, prev)));
+        setAutoReloadPausedForTyping(true);
+        setAutoReloadSec((prev) => (prev === null ? null : Math.max(3, prev)));
         return;
       }
+      setAutoReloadPausedForTyping(false);
       if (autoReloadSec <= 1) {
-        sessionStorage.setItem('ldm_auto_reloaded_key', newDeployInfo.key);
-        window.location.reload();
+        saveDraftAndReload(newDeployInfo.key);
       } else {
         setAutoReloadSec(autoReloadSec - 1);
       }
     }, 1000);
     return () => window.clearTimeout(timer);
-  }, [autoReloadSec, newDeployInfo, runSubmitting]);
+  }, [autoReloadSec, newDeployInfo, runSubmitting, saveDraftAndReload]);
 
   const triggerDeckScrollAndFlash = useCallback(
     (target: 'batch' | 'quick' | 'guide') => {
@@ -1412,7 +1532,9 @@ export const App: React.FC = () => {
               : ''}
             ) —{' '}
             {autoReloadSec !== null
-              ? `${autoReloadSec}초 후 화면이 자동으로 최신 버전으로 전환됩니다.`
+              ? autoReloadPausedForTyping
+                ? '입력 중인 내용이 보호됩니다 (입력 완료 5초 후 자동 전환 · 입력값 자동 복원).'
+                : `${autoReloadSec}초 후 화면이 자동으로 최신 버전으로 전환됩니다 (입력값 유지).`
               : '최신 UI와 프로토콜이 서버에 반영되었습니다.'}
           </span>
           <div style={{ display: 'flex', gap: 6 }}>
@@ -1420,10 +1542,7 @@ export const App: React.FC = () => {
               type="button"
               className="btn btn-primary"
               style={{ padding: '4px 10px', fontSize: 12 }}
-              onClick={() => {
-                sessionStorage.setItem('ldm_auto_reloaded_key', newDeployInfo.key);
-                window.location.reload();
-              }}
+              onClick={() => saveDraftAndReload(newDeployInfo.key)}
             >
               지금 전환
             </button>
