@@ -21,6 +21,7 @@ pub struct AppState {
     pub events_tx: broadcast::Sender<SseEvent>,
     pub maintenance_mode: Arc<AtomicBool>,
     pub run_launch_lock: Arc<tokio::sync::Mutex<()>>,
+    pub started_at: DateTime<Utc>,
 }
 
 fn parse_kst_datetime(date: NaiveDate, hhmm: &str, fallback_h: u32, fallback_m: u32) -> DateTime<Utc> {

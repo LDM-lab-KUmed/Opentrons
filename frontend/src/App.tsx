@@ -309,6 +309,8 @@ export const App: React.FC = () => {
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [meta, setMeta] = useState<MetaResponse | null>(null);
+  const initialDeployKeyRef = useRef<string | null>(null);
+  const [newDeployInfo, setNewDeployInfo] = useState<{ commitHash: string; deployedAt?: string } | null>(null);
   const [todayBatches, setTodayBatches] = useState<Batch[]>([]);
   const [selectedBatchId, setSelectedBatchId] = useState<number | null>(null);
   const [detail, setDetail] = useState<BatchDetail | null>(null);
@@ -396,6 +398,16 @@ export const App: React.FC = () => {
   const batchDeckRef = useRef<HTMLDivElement | null>(null);
   const quickDeckRef = useRef<HTMLDivElement | null>(null);
   const guideDeckRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!health?.commit_hash) return;
+    const key = `${health.commit_hash}@${health.deployed_at ?? ''}`;
+    if (initialDeployKeyRef.current === null) {
+      initialDeployKeyRef.current = key;
+    } else if (initialDeployKeyRef.current !== key) {
+      setNewDeployInfo({ commitHash: health.commit_hash, deployedAt: health.deployed_at });
+    }
+  }, [health?.commit_hash, health?.deployed_at]);
 
   const triggerDeckScrollAndFlash = useCallback(
     (target: 'batch' | 'quick' | 'guide') => {
@@ -1351,6 +1363,32 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {newDeployInfo && (
+        <div className="deploy-update-banner" role="status">
+          <span>
+            <strong>새 버전 자동 배포 완료</strong> (v<code>{newDeployInfo.commitHash}</code>
+            {newDeployInfo.deployedAt
+              ? ` · ${new Date(newDeployInfo.deployedAt).toLocaleString('ko-KR', {
+                  timeZone: 'Asia/Seoul',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })} KST`
+              : ''}
+            ) — 최신 UI와 프로토콜이 서버에 반영되었습니다.
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ padding: '4px 10px', fontSize: 12 }}
+            onClick={() => window.location.reload()}
+          >
+            새로고침하여 적용
+          </button>
+        </div>
+      )}
+
       <header className="topbar">
         <div className="brand-group">
           <div className="brand-logo-wrap">
@@ -1373,6 +1411,45 @@ export const App: React.FC = () => {
             <span className="status-dot" />
             로봇 {health?.robot.connected ? '연결됨' : '미연결'}
           </span>
+          {health?.maintenance_mode && (
+            <span className="status-chip warn">
+              <span className="status-dot" />
+              자동 배포 진행 중...
+            </span>
+          )}
+          {health?.commit_hash && (() => {
+            const repoBase = (meta?.github_repo_url || 'https://github.com/LDM-lab-KUmed/Opentrons').replace(/\/$/, '');
+            const isRealCommit = health.commit_hash !== 'dev-local' && /^[0-9a-f]{6,40}$/i.test(health.commit_hash);
+            const deployedMs = health.deployed_at ? Date.parse(health.deployed_at) : NaN;
+            const isRecent = Number.isFinite(deployedMs) && Date.now() - deployedMs < 15 * 60 * 1000;
+            const kstStr = Number.isFinite(deployedMs)
+              ? new Date(deployedMs).toLocaleString('ko-KR', {
+                  timeZone: 'Asia/Seoul',
+                  month: '2-digit',
+                  day: '2-digit',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : '';
+            const label = `배포 v${health.commit_hash}${kstStr ? ` · ${kstStr}` : ''}${isRecent ? ' (방금)' : ''}`;
+            return isRealCommit ? (
+              <a
+                href={`${repoBase}/commit/${health.commit_hash}`}
+                target="_blank"
+                rel="noreferrer"
+                className={`status-chip deploy-chip ${isRecent ? 'ok' : ''}`}
+                title={`현재 서버에 배포된 Git 커밋 (${health.commit_hash}) · 클릭하면 GitHub 변경 내역 확인`}
+              >
+                <span className="status-dot" />
+                {label}
+              </a>
+            ) : (
+              <span className="status-chip deploy-chip" title="현재 서버 빌드 버전">
+                <span className="status-dot" />
+                {label}
+              </span>
+            );
+          })()}
           {activeRun && (
             <span className="status-chip warn">
               <span className="status-dot" />

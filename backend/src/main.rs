@@ -66,6 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         events_tx,
         maintenance_mode: Arc::new(AtomicBool::new(false)),
         run_launch_lock: Arc::new(tokio::sync::Mutex::new(())),
+        started_at: chrono::Utc::now(),
     };
 
     spawn_background_poller(state.clone());

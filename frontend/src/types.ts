@@ -119,10 +119,12 @@ export interface HealthResponse {
   maintenance_mode: boolean;
   deploy_locked: boolean;
   commit_hash: string;
+  deployed_at?: string;
 }
 
 export interface MetaResponse {
   commit_hash: string;
+  deployed_at?: string;
   github_repo_url: string;
   rollback_workflow_url: string;
   default_gap_policy: GapPolicy;
