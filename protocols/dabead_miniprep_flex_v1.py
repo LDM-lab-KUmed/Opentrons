@@ -67,8 +67,8 @@ MIX_ASPIRATE_RATE = 220
 MIX_DISPENSE_RATE = 300
 P1_MIX_ASPIRATE_RATE = 350
 P1_MIX_DISPENSE_RATE = 450
-DABEAD_MIX_ASPIRATE_RATE = 350
-DABEAD_MIX_DISPENSE_RATE = 500
+DABEAD_MIX_ASPIRATE_RATE = 100
+DABEAD_MIX_DISPENSE_RATE = 220
 LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
 
@@ -705,13 +705,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         prev_asp = p8.flow_rate.aspirate
         p8.flow_rate.aspirate = asp_rate
         try:
-            remain = total_ul
-            while remain > 0:
-                amt = min(1000.0, remain)
+            n_draws = max(1, math.ceil(total_ul / 750.0))
+            amt = round(total_ul / n_draws, 1)
+            for _ in range(n_draws):
                 p8.aspirate(amt, src.bottom(height_mm))
                 p8.dispense(amt, waste.top(-4))
                 p8.blow_out()
-                remain -= amt
         finally:
             p8.flow_rate.aspirate = prev_asp
 
@@ -869,15 +868,15 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.flow_rate.dispense = DABEAD_MIX_DISPENSE_RATE
             for r_i in range(reps):
                 if r_i == reps - 1:
-                    p1.flow_rate.aspirate = 60
+                    p1.flow_rate.aspirate = 50
                     p1.flow_rate.dispense = 60
-                p1.aspirate(150, bead_well.bottom(RES_ASPIRATE_MM))
-                p1.dispense(150, bead_well.bottom(0.6))
-            chunk = min(5, n_samples - s_idx)  # up to 5 x 30 + 20 disposal = 170 uL <= 200 uL
+                p1.aspirate(110, bead_well.bottom(TUBE_ASPIRATE_MM))
+                p1.dispense(110, bead_well.bottom(TUBE_ASPIRATE_MM))
+            chunk = min(4, n_samples - s_idx)  # up to 4 x 30 + 20 disposal = 140 uL (70% of 200 uL filter tip)
             disposal_ul = 20
-            p1.flow_rate.aspirate = 100
-            p1.flow_rate.dispense = 150
-            p1.aspirate(chunk * DABEAD_UL + disposal_ul, bead_well.bottom(RES_ASPIRATE_MM))
+            p1.flow_rate.aspirate = 80
+            p1.flow_rate.dispense = 120
+            p1.aspirate(chunk * DABEAD_UL + disposal_ul, bead_well.bottom(TUBE_ASPIRATE_MM))
             protocol.delay(seconds=0.5)
             for k in range(chunk):
                 p1.dispense(DABEAD_UL, clean_sample_wells[s_idx + k].top(-3))

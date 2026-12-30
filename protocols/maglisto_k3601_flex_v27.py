@@ -87,8 +87,8 @@ PM1_MIX_ASPIRATE_RATE = 350
 PM1_MIX_DISPENSE_RATE = 450
 PM1_BEAD_MIX_ASPIRATE_RATE = 500   # Vigorous jet-mixing for settled PM1 debris-clearing beads in 1.7mL cone
 PM1_BEAD_MIX_DISPENSE_RATE = 650
-NANOBEAD_MIX_ASPIRATE_RATE = 350   # Vigorous jet-mixing for settled NanoBeads in A1:A6 (200uL filter tip)
-NANOBEAD_MIX_DISPENSE_RATE = 500
+NANOBEAD_MIX_ASPIRATE_RATE = 100   # Gentle aspirate prevents viscous overshoot into 200uL tip filter
+NANOBEAD_MIX_DISPENSE_RATE = 220   # Brisk downward jet resuspends settled NanoBeads without foaming/splashing
 LOW_VOL_ASPIRATE_RATE = 25
 LOW_VOL_DISPENSE_RATE = 40
 WE_WALL_DISPENSE_RATE = 65
@@ -806,13 +806,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         prev_asp = p8.flow_rate.aspirate
         p8.flow_rate.aspirate = asp_rate
         try:
-            remain = total_ul
-            while remain > 0:
-                amt = min(1000.0, remain)
+            n_draws = max(1, math.ceil(total_ul / 750.0))
+            amt = round(total_ul / n_draws, 1)
+            for _ in range(n_draws):
                 p8.aspirate(amt, src.bottom(height_mm).move(Point(x=x_mm, y=0, z=0)))
                 p8.dispense(amt, waste.top(-4))
                 p8.blow_out()
-                remain -= amt
         finally:
             p8.flow_rate.aspirate = prev_asp
 
@@ -1044,9 +1043,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     protocol.comment("[STAGE 5/8] PB + NanoBeads DNA 결합 및 자석 포집")
     dispense_above_all(lambda col_idx: pb_wells[min(1, col_idx // 2)], PB_UL, lambda t: t[3])
 
-    # Precision 200 uL single tip (p1) draws NanoBeads from A1:A6 (+ D5 if n>24) 1.7mL conical tube:
-    # - Vigorous jet-mixing (350/500 uL/s, 10x 150uL first draw / 4x subsequent, slow last cycle)
-    # - Multi-dispense 3x 50 uL + 20 uL disposal (170 uL <= 200 uL), non-contact at top(-3) -> ZERO Gripper swaps!
+    # Precision 200 uL single tip (p1) draws NanoBeads from A1 bead tube (+ second tube if n>24):
+    # - Filter-safe asymmetric jet-mixing (100 uL/s gentle aspirate / 220 uL/s brisk downward jet, 110 uL <= 55% tip vol)
+    #   prevents viscous overshoot & foam from ever reaching the 200 uL tip filter.
+    # - Multi-dispense 2x 50 uL + 20 uL disposal (120 uL <= 60% of 200 uL filter tip), non-contact at top(-3).
     per_bead_tube = 24 if n_samples <= 24 else 16
     prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     try:
@@ -1060,15 +1060,15 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             p1.flow_rate.dispense = NANOBEAD_MIX_DISPENSE_RATE
             for r_i in range(reps):
                 if r_i == reps - 1:
-                    p1.flow_rate.aspirate = 60
+                    p1.flow_rate.aspirate = 50
                     p1.flow_rate.dispense = 60
-                p1.aspirate(150, b_src.bottom(RES_ASPIRATE_MM))
-                p1.dispense(150, b_src.bottom(0.6))
-            chunk = min(3, rem_in_bt, n_samples - s_idx)  # up to 3 x 50 + 20 disposal = 170 uL <= 200 uL
+                p1.aspirate(110, b_src.bottom(TUBE_ASPIRATE_MM))
+                p1.dispense(110, b_src.bottom(TUBE_ASPIRATE_MM))
+            chunk = min(2, rem_in_bt, n_samples - s_idx)  # up to 2 x 50 + 20 disposal = 120 uL (60% of 200 uL filter tip)
             disposal_ul = 20
-            p1.flow_rate.aspirate = 100
-            p1.flow_rate.dispense = 150
-            p1.aspirate(chunk * NANO_BEAD_UL + disposal_ul, b_src.bottom(RES_ASPIRATE_MM))
+            p1.flow_rate.aspirate = 80
+            p1.flow_rate.dispense = 120
+            p1.aspirate(chunk * NANO_BEAD_UL + disposal_ul, b_src.bottom(TUBE_ASPIRATE_MM))
             protocol.delay(seconds=0.5)
             for k in range(chunk):
                 p1.dispense(NANO_BEAD_UL, clean_sample_wells[s_idx + k].top(-3))
