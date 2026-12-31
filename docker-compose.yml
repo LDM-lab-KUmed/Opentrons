@@ -32,8 +32,8 @@ services:
       TZ: ${TZ:-Asia/Seoul}
       MOCK_STEP_DELAY_SEC: ${MOCK_STEP_DELAY_SEC:-1.5}
       MOCK_TOTAL_STEPS: ${MOCK_TOTAL_STEPS:-6}
-    ports:
-      - "127.0.0.1:31950:31950"
+    expose:
+      - "31950"
 
   backend:
     build:
