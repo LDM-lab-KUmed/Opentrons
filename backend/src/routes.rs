@@ -25,7 +25,10 @@ use crate::models::{
     WellAssignmentWithRequester,
 };
 use crate::plates;
-use crate::poller::{ensure_today_batches, record_system_error, sync_run_errors_from_robot, AppState};
+use crate::poller::{
+    ensure_today_batches, record_system_error, sync_run_errors_from_robot, try_auto_discover_robot,
+    AppState,
+};
 use crate::tips;
 use crate::well_mapper::assign_wells;
 
@@ -33,6 +36,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/meta", get(meta))
+        .route("/api/robot/discover", post(discover_robot_endpoint))
         .route("/api/events", get(sse_events))
         // Tip inventory tracking & auto-offset planning
         .route("/api/tips/status", get(tips::get_tip_status))
@@ -152,6 +156,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": db_ok,
         "db": if db_ok { "connected" } else { "error" },
+        "robot_url": state.robot.current_url(),
         "robot": match robot_health {
             Ok(v) => json!({ "connected": true, "info": v }),
             Err(e) => json!({ "connected": false, "error": e }),
@@ -163,6 +168,28 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "commit_message": state.config.git_commit_message,
         "deployed_at": state.started_at.to_rfc3339(),
     }))
+}
+
+async fn discover_robot_endpoint(State(state): State<AppState>) -> Json<Value> {
+    if state.robot.is_mock() {
+        return Json(json!({
+            "found": true,
+            "robot_url": state.robot.current_url(),
+            "message": "가상 로봇(mock-robot) 모드입니다."
+        }));
+    }
+    match try_auto_discover_robot(&state).await {
+        Some((url, info)) => Json(json!({
+            "found": true,
+            "robot_url": url,
+            "robot_info": info,
+        })),
+        None => Json(json!({
+            "found": false,
+            "robot_url": state.robot.current_url(),
+            "message": "같은 서브넷에서 응답하는 Opentrons Flex를 찾지 못했습니다. 장비 전원/랜선을 확인해 주세요."
+        })),
+    }
 }
 
 async fn meta(State(state): State<AppState>) -> Json<Value> {
@@ -184,7 +211,7 @@ async fn meta(State(state): State<AppState>) -> Json<Value> {
         "morning_cutoff_time": state.config.morning_cutoff_time,
         "afternoon_run_time": state.config.afternoon_run_time,
         "afternoon_cutoff_time": state.config.afternoon_cutoff_time,
-        "robot_url": state.config.robot_url,
+        "robot_url": state.robot.current_url(),
         "active_protocols": protocols,
     }))
 }
@@ -1184,7 +1211,10 @@ async fn trigger_run(
     };
 
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
-    let is_mock_robot = state.config.robot_url.contains("mock");
+    let is_mock_robot = state.robot.is_mock();
+    if !is_mock_robot && state.robot.health().await.is_err() {
+        let _ = try_auto_discover_robot(&state).await;
+    }
 
     let remote_protocol_id = match state
         .robot
@@ -1446,7 +1476,10 @@ async fn trigger_quick_run(
     };
 
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
-    let is_mock_robot = state.config.robot_url.contains("mock");
+    let is_mock_robot = state.robot.is_mock();
+    if !is_mock_robot && state.robot.health().await.is_err() {
+        let _ = try_auto_discover_robot(&state).await;
+    }
 
     let remote_protocol_id = match state
         .robot

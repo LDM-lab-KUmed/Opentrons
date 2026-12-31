@@ -831,6 +831,7 @@ export const App: React.FC = () => {
     es.addEventListener('robot_error', onRobotError);
     es.addEventListener('batch_locked', onEvent);
     es.addEventListener('request_created', onEvent);
+    es.addEventListener('robot_ip_updated', onEvent);
     return () => es.close();
   }, [refreshCore, refreshDetail]);
 
@@ -1239,8 +1240,10 @@ export const App: React.FC = () => {
         </>
       ) : (
         <>
-          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{meta?.robot_url}</code>) ·{' '}
-          {health?.robot.connected ? '연결 정상' : '연결 끊김 (IP/랜선 확인)'}
+          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{health?.robot_url ?? meta?.robot_url}</code>) ·{' '}
+          {health?.robot.connected
+            ? '연결 정상 (유동 IP 자동 추적 활성)'
+            : '연결 끊김 · 같은 네트워크에서 유동 IP 자동 탐색 중...'}
         </>
       )}
     </div>

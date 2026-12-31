@@ -816,13 +816,88 @@ async fn sync_live_run_progress(
     }
 }
 
+pub async fn load_saved_robot_url(pool: &PgPool) -> Option<String> {
+    sqlx::query_scalar::<_, String>("SELECT value FROM robot_settings WHERE key = 'robot_url'")
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub async fn save_robot_url(pool: &PgPool, url: &str) {
+    let clean = url.trim().trim_end_matches('/');
+    if clean.is_empty() {
+        return;
+    }
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO robot_settings (key, value, updated_at)
+        VALUES ('robot_url', $1, NOW())
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
+        "#,
+    )
+    .bind(clean)
+    .execute(pool)
+    .await;
+}
+
+/// Automatically locates an Opentrons Flex on the local `/24` subnet when the current
+/// DHCP IP is unreachable, updates `state.robot`, persists to PostgreSQL, and broadcasts SSE.
+pub async fn try_auto_discover_robot(state: &AppState) -> Option<(String, Value)> {
+    if state.robot.is_mock() {
+        return None;
+    }
+    let prev_url = state.robot.current_url();
+    let mut extras = vec![state.config.robot_url.clone()];
+    if let Some(saved) = load_saved_robot_url(&state.pool).await {
+        extras.push(saved);
+    }
+    // Include latest known lab DHCP IP as a fast priority probe if on same subnet
+    if prev_url.contains("10.5.79.") || state.config.robot_url.contains("10.5.79.") {
+        extras.push("http://10.5.79.111:31950".to_string());
+    }
+
+    let found = state.robot.discover_robot(&extras).await?;
+    let (ref new_url, _) = found;
+    save_robot_url(&state.pool, new_url).await;
+    if new_url != &prev_url {
+        tracing::info!(
+            "Robot DHCP IP updated automatically: {} -> {}",
+            prev_url,
+            new_url
+        );
+        let _ = state.events_tx.send(SseEvent {
+            event_type: "robot_ip_updated".to_string(),
+            batch_id: None,
+            run_id: None,
+            status: Some("connected".to_string()),
+            message: Some(new_url.clone()),
+            timestamp: Utc::now(),
+        });
+    }
+    Some(found)
+}
+
 pub fn spawn_background_poller(state: AppState) {
     tokio::spawn(async move {
         let mut tick_count: u64 = 0;
         let mut trackers: HashMap<i64, LiveRunTracker> = HashMap::new();
+        // Immediate startup connectivity check + DHCP auto-discovery if needed
+        if !state.robot.is_mock() && state.robot.health().await.is_err() {
+            let _ = try_auto_discover_robot(&state).await;
+        }
         loop {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             tick_count += 1;
+
+            // Every ~15 seconds (10 ticks @ 1.5s), if real Flex is unreachable, auto-discover new DHCP IP
+            if tick_count % 10 == 1 && !state.robot.is_mock() {
+                if state.robot.health().await.is_err() {
+                    let _ = try_auto_discover_robot(&state).await;
+                }
+            }
 
             // Every ~60 seconds, ensure today's KST batches exist
             if tick_count % 40 == 1 {

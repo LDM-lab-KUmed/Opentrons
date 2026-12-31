@@ -110,6 +110,7 @@ export interface Protocol {
 export interface HealthResponse {
   ok: boolean;
   db: string;
+  robot_url?: string;
   robot: {
     connected: boolean;
     info?: { name?: string; robot_model?: string; api_version?: string };

@@ -56,7 +56,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Ensure today's KST morning & afternoon batches exist immediately
     ensure_today_batches(&pool, &config).await?;
 
-    let robot = RobotClient::new(config.robot_url.clone(), config.opentrons_version.clone());
+    let initial_robot_url = if config.robot_url.to_lowercase().contains("mock-robot") {
+        config.robot_url.clone()
+    } else if let Some(saved) = crate::poller::load_saved_robot_url(&pool).await {
+        tracing::info!(
+            "Loaded persisted robot_url from DB: {} (env default: {})",
+            saved,
+            config.robot_url
+        );
+        saved
+    } else {
+        config.robot_url.clone()
+    };
+    let robot = RobotClient::new(initial_robot_url, config.opentrons_version.clone());
     let (events_tx, _) = broadcast::channel(128);
 
     let state = AppState {

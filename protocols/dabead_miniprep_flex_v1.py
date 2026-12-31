@@ -859,10 +859,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     protocol.comment("[STAGE 5/7] Binding Buffer + DaBead DNA 결합 및 자석 포집")
     dispense_above_all(lambda col_idx: bind_wells[min(1, col_idx // 2)], BIND_BUFFER_UL, lambda t: t[2])
     prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+    max_bead_draw_ul = 100
+    max_samples_per_draw = max(1, max_bead_draw_ul // DABEAD_UL)  # 100 // 30 = 3 samples (90 uL <= 100 uL)
     try:
         pick_200_1ch()
-        for s_idx in range(n_samples):
-            reps = 10 if s_idx == 0 else 3
+        s_idx = 0
+        while s_idx < n_samples:
+            reps = 10 if s_idx == 0 else 4
             p1.flow_rate.aspirate = DABEAD_MIX_ASPIRATE_RATE
             p1.flow_rate.dispense = DABEAD_MIX_DISPENSE_RATE
             for r_i in range(reps):
@@ -872,13 +875,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.aspirate(80, bead_well.bottom(TUBE_ASPIRATE_MM))
                 p1.dispense(80, bead_well.bottom(TUBE_ASPIRATE_MM), push_out=0)
             protocol.delay(seconds=0.3)
+            chunk = min(max_samples_per_draw, n_samples - s_idx)  # <= 3 x 30 = 90 uL <= 100 uL
             p1.flow_rate.aspirate = 60
             p1.flow_rate.dispense = 100
-            p1.aspirate(DABEAD_UL, bead_well.bottom(TUBE_ASPIRATE_MM))
+            p1.aspirate(chunk * DABEAD_UL, bead_well.bottom(TUBE_ASPIRATE_MM))
             protocol.delay(seconds=0.5)
-            p1.dispense(DABEAD_UL, clean_sample_wells[s_idx].top(-3), push_out=5)
-            p1.move_to(clean_sample_wells[s_idx].top(5))
+            for k in range(chunk):
+                is_last = k == chunk - 1
+                p1.dispense(
+                    DABEAD_UL,
+                    clean_sample_wells[s_idx + k].top(-3),
+                    push_out=5 if is_last else 0,
+                )
+            p1.move_to(clean_sample_wells[s_idx + chunk - 1].top(5))
             p1.prepare_to_aspirate()
+            s_idx += chunk
         p1.drop_tip(trash)
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead

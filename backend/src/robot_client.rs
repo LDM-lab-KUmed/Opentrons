@@ -1,15 +1,18 @@
 use std::path::Path;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use reqwest::multipart::{Form, Part};
 use reqwest::Client;
 use serde_json::{json, Value};
+use tokio::sync::{Mutex, Semaphore};
 
 #[derive(Clone)]
 pub struct RobotClient {
     http: Client,
-    base_url: String,
+    base_url: Arc<RwLock<String>>,
     opentrons_version: String,
+    discover_lock: Arc<Mutex<()>>,
 }
 
 impl RobotClient {
@@ -20,13 +23,151 @@ impl RobotClient {
             .expect("failed to build reqwest client");
         Self {
             http,
-            base_url,
+            base_url: Arc::new(RwLock::new(base_url.trim_end_matches('/').to_string())),
             opentrons_version,
+            discover_lock: Arc::new(Mutex::new(())),
         }
     }
 
+    pub fn current_url(&self) -> String {
+        self.base_url
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_url(&self, new_url: String) {
+        let clean = new_url.trim().trim_end_matches('/').to_string();
+        if clean.is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.base_url.write() {
+            *guard = clean;
+        }
+    }
+
+    pub fn is_mock(&self) -> bool {
+        let url = self.current_url().to_lowercase();
+        url.contains("mock-robot") || url.contains("localhost") || url.contains("127.0.0.1")
+    }
+
+    async fn probe_url(http: &Client, opentrons_version: &str, url: &str) -> Option<(String, Value)> {
+        let health_url = format!("{}/health", url.trim_end_matches('/'));
+        let resp = http
+            .get(&health_url)
+            .timeout(Duration::from_millis(650))
+            .header("Opentrons-Version", opentrons_version)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body: Value = resp.json().await.ok()?;
+        // Verify this is genuinely an Opentrons robot HTTP API response
+        let is_opentrons = body.get("robot_model").is_some()
+            || body.get("api_version").is_some()
+            || body.get("name").is_some();
+        if is_opentrons {
+            Some((url.trim_end_matches('/').to_string(), body))
+        } else {
+            None
+        }
+    }
+
+    /// Extracts `(a.b.c, port)` from an IPv4 HTTP URL like `http://10.5.79.97:31950`.
+    fn parse_ipv4_subnet_and_port(url: &str) -> Option<(String, u16)> {
+        let without_scheme = url
+            .strip_prefix("http://")
+            .or_else(|| url.strip_prefix("https://"))
+            .unwrap_or(url);
+        let host_port = without_scheme.split('/').next()?;
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((h, p)) => (h, p.parse::<u16>().unwrap_or(31950)),
+            None => (host_port, 31950),
+        };
+        let octets: Vec<u8> = host
+            .split('.')
+            .filter_map(|s| s.parse::<u8>().ok())
+            .collect();
+        if octets.len() == 4 {
+            Some((format!("{}.{}.{}", octets[0], octets[1], octets[2]), port))
+        } else {
+            None
+        }
+    }
+
+    /// Automatically scans priority candidates and then the full `/24` subnet on port 31950
+    /// (64 concurrent probes, ~2s total) to locate an Opentrons Flex whose DHCP IP changed.
+    pub async fn discover_robot(&self, extra_candidates: &[String]) -> Option<(String, Value)> {
+        if self.is_mock() {
+            return None;
+        }
+        let _guard = self.discover_lock.lock().await;
+
+        let current = self.current_url();
+        let mut priority: Vec<String> = vec![current.clone()];
+        for c in extra_candidates {
+            let clean = c.trim().trim_end_matches('/').to_string();
+            if !clean.is_empty() && !priority.contains(&clean) {
+                priority.push(clean);
+            }
+        }
+
+        // Phase 1: fast check of priority candidates (current, DB-saved, configured)
+        for cand in &priority {
+            if let Some(found) = Self::probe_url(&self.http, &self.opentrons_version, cand).await {
+                self.set_url(found.0.clone());
+                return Some(found);
+            }
+        }
+
+        // Phase 2: parallel /24 subnet scan (e.g. 10.5.79.1..=254:31950)
+        let (subnet_prefix, port) = priority
+            .iter()
+            .find_map(|u| Self::parse_ipv4_subnet_and_port(u))?;
+
+        tracing::info!(
+            "Robot unreachable at {}; scanning subnet {}.1-254:{} for Opentrons Flex...",
+            current,
+            subnet_prefix,
+            port
+        );
+
+        let sem = Arc::new(Semaphore::new(64));
+        let mut handles = Vec::with_capacity(254);
+        for last_octet in 1u8..=254u8 {
+            let cand = format!("http://{}.{}:{}", subnet_prefix, last_octet, port);
+            if priority.contains(&cand) {
+                continue;
+            }
+            let http = self.http.clone();
+            let ver = self.opentrons_version.clone();
+            let sem_cloned = sem.clone();
+            handles.push(tokio::spawn(async move {
+                let _permit = sem_cloned.acquire_owned().await.ok()?;
+                Self::probe_url(&http, &ver, &cand).await
+            }));
+        }
+
+        let mut discovered: Option<(String, Value)> = None;
+        for h in handles {
+            if let Ok(Some(found)) = h.await {
+                if discovered.is_none() {
+                    discovered = Some(found);
+                }
+            }
+        }
+
+        if let Some((ref new_url, _)) = discovered {
+            tracing::info!("Auto-discovered Opentrons Flex at {} (was {})", new_url, current);
+            self.set_url(new_url.clone());
+        }
+        discovered
+    }
+
     pub async fn health(&self) -> Result<Value, String> {
-        let url = format!("{}/health", self.base_url);
+        let url = format!("{}/health", self.current_url());
         let resp = self
             .http
             .get(&url)
@@ -77,7 +218,7 @@ impl RobotClient {
             }
         }
 
-        let url = format!("{}/protocols", self.base_url);
+        let url = format!("{}/protocols", self.current_url());
         let resp = self
             .http
             .post(&url)
@@ -109,7 +250,7 @@ impl RobotClient {
     }
 
     async fn wait_for_protocol_analysis(&self, protocol_id: &str) -> Result<(), String> {
-        let url = format!("{}/protocols/{}/analyses", self.base_url, protocol_id);
+        let url = format!("{}/protocols/{}/analyses", self.current_url(), protocol_id);
         for _ in 0..90 {
             let resp = self
                 .http
@@ -150,7 +291,7 @@ impl RobotClient {
             "file",
             Part::bytes(csv_bytes).file_name(filename.to_string()),
         );
-        let url = format!("{}/dataFiles", self.base_url);
+        let url = format!("{}/dataFiles", self.current_url());
         let resp = self
             .http
             .post(&url)
@@ -178,7 +319,7 @@ impl RobotClient {
     }
 
     pub async fn get_labware_offsets(&self) -> Result<Vec<Value>, String> {
-        let url = format!("{}/labwareOffsets", self.base_url);
+        let url = format!("{}/labwareOffsets", self.current_url());
         let resp = self
             .http
             .get(&url)
@@ -200,7 +341,7 @@ impl RobotClient {
         runtime_params: Value,
         runtime_files: Value,
     ) -> Result<String, String> {
-        let url = format!("{}/runs", self.base_url);
+        let url = format!("{}/runs", self.current_url());
         let payload = json!({
             "data": {
                 "protocolId": protocol_id,
@@ -237,7 +378,7 @@ impl RobotClient {
         if offsets.is_empty() {
             return Ok(());
         }
-        let url = format!("{}/runs/{}/labware_offsets", self.base_url, run_id);
+        let url = format!("{}/runs/{}/labware_offsets", self.current_url(), run_id);
         let payload = json!({ "data": offsets });
         let resp = self
             .http
@@ -255,7 +396,7 @@ impl RobotClient {
     }
 
     pub async fn issue_action(&self, run_id: &str, action_type: &str) -> Result<(), String> {
-        let url = format!("{}/runs/{}/actions", self.base_url, run_id);
+        let url = format!("{}/runs/{}/actions", self.current_url(), run_id);
         let payload = json!({
             "data": {
                 "actionType": action_type
@@ -279,7 +420,7 @@ impl RobotClient {
     }
 
     pub async fn get_run(&self, run_id: &str) -> Result<Value, String> {
-        let url = format!("{}/runs/{}", self.base_url, run_id);
+        let url = format!("{}/runs/{}", self.current_url(), run_id);
         let resp = self
             .http
             .get(&url)
@@ -304,7 +445,7 @@ impl RobotClient {
     ) -> Result<Value, String> {
         let url = format!(
             "{}/runs/{}/commands?cursor={}&pageLength={}",
-            self.base_url, run_id, cursor, page_length
+            self.current_url(), run_id, cursor, page_length
         );
         let resp = self
             .http
@@ -327,7 +468,7 @@ impl RobotClient {
     }
 
     pub async fn get_command_errors(&self, run_id: &str) -> Result<Vec<Value>, String> {
-        let url = format!("{}/runs/{}/commandErrors", self.base_url, run_id);
+        let url = format!("{}/runs/{}/commandErrors", self.current_url(), run_id);
         let resp = self
             .http
             .get(&url)

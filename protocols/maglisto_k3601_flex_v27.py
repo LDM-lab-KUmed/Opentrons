@@ -1044,17 +1044,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     dispense_above_all(lambda col_idx: pb_wells[min(1, col_idx // 2)], PB_UL, lambda t: t[3])
 
     # Precision 200 uL single tip (p1) draws NanoBeads from A1 bead tube (+ second tube if n>24):
-    # - Vigorous 250/400 uL/s jet-mixing at 80 uL (40% of 200 uL filter tip -> 120 uL air cushion) with push_out=0
+    # - Vigorous 250/400 uL/s jet-mixing at 80 uL (<= 100 uL, 120 uL air cushion) with push_out=0
     #   so Flex NEVER fires underwater air-bubble push_out bursts during mixing!
-    # - Single-sample 50 uL draw (25% of 200 uL tip) + gentle push_out=5 dispense + in-air prepare_to_aspirate()
-    #   eliminates flex_1channel_1000 blow_out plunger overshoot completely -> zero liquid above filter!
+    # - STRICT 100 uL MAX aspiration per draw (e.g. 4 samples x 50 uL = 2 draws of 100 uL, NEVER 200 uL!)
+    #   + gentle push_out=5 on last dispense + in-air prepare_to_aspirate() -> zero liquid above 200 uL filter!
     per_bead_tube = 24 if n_samples <= 24 else 16
+    max_bead_draw_ul = 100
+    max_samples_per_draw = max(1, max_bead_draw_ul // NANO_BEAD_UL)  # 100 // 50 = 2 samples (100 uL max)
     prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
     try:
         pick_200_1ch()
-        for s_idx in range(n_samples):
+        s_idx = 0
+        while s_idx < n_samples:
             b_src = bead_tubes[s_idx // per_bead_tube]
-            reps = 10 if (s_idx % per_bead_tube) == 0 else 3
+            rem_in_bt = per_bead_tube - (s_idx % per_bead_tube)
+            reps = 10 if (s_idx % per_bead_tube) == 0 else 4
             p1.flow_rate.aspirate = NANOBEAD_MIX_ASPIRATE_RATE
             p1.flow_rate.dispense = NANOBEAD_MIX_DISPENSE_RATE
             for r_i in range(reps):
@@ -1064,13 +1068,21 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.aspirate(80, b_src.bottom(TUBE_ASPIRATE_MM))
                 p1.dispense(80, b_src.bottom(TUBE_ASPIRATE_MM), push_out=0)
             protocol.delay(seconds=0.3)
+            chunk = min(max_samples_per_draw, rem_in_bt, n_samples - s_idx)  # <= 2 x 50 = 100 uL max!
             p1.flow_rate.aspirate = 60
             p1.flow_rate.dispense = 100
-            p1.aspirate(NANO_BEAD_UL, b_src.bottom(TUBE_ASPIRATE_MM))
+            p1.aspirate(chunk * NANO_BEAD_UL, b_src.bottom(TUBE_ASPIRATE_MM))
             protocol.delay(seconds=0.5)
-            p1.dispense(NANO_BEAD_UL, clean_sample_wells[s_idx].top(-3), push_out=5)
-            p1.move_to(clean_sample_wells[s_idx].top(5))
+            for k in range(chunk):
+                is_last = k == chunk - 1
+                p1.dispense(
+                    NANO_BEAD_UL,
+                    clean_sample_wells[s_idx + k].top(-3),
+                    push_out=5 if is_last else 0,
+                )
+            p1.move_to(clean_sample_wells[s_idx + chunk - 1].top(5))
             p1.prepare_to_aspirate()
+            s_idx += chunk
         p1.drop_tip(trash)
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead
