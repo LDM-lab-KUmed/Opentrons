@@ -52,7 +52,7 @@ BIND_BUFFER_UL = 400
 DABEAD_UL = 30
 BIND_DISCARD_UL = 1030
 ETOH_DISPENSE_UL = 800
-ETOH_AIR_GAP_UL = 50
+ETOH_AIR_GAP_UL = 30
 ETOH_DISCARD_UL = 820
 RESIDUAL_REMOVE_UL = 80
 
@@ -701,7 +701,13 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             protocol.move_labware(plate, dest_after, use_gripper=True)
             hs.close_labware_latch()
 
-    def waste_target(src: protocol_api.Well, total_ul: float, height_mm: float, asp_rate: float = BULK_ASPIRATE_RATE) -> None:
+    def waste_target(
+        src: protocol_api.Well,
+        total_ul: float,
+        height_mm: float,
+        asp_rate: float = BULK_ASPIRATE_RATE,
+        post_air_gap_ul: float = 0.0,
+    ) -> None:
         prev_asp = p8.flow_rate.aspirate
         p8.flow_rate.aspirate = asp_rate
         try:
@@ -709,8 +715,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             amt = round(total_ul / n_draws, 1)
             for _ in range(n_draws):
                 p8.aspirate(amt, src.bottom(height_mm))
-                p8.dispense(amt, waste.top(-4))
-                p8.blow_out()
+                p8.dispense(p8.current_volume, waste.top(-4))
+                p8.blow_out(waste.top(-4))
+                if post_air_gap_ul > 0:
+                    p8.air_gap(post_air_gap_ul)
         finally:
             p8.flow_rate.aspirate = prev_asp
 
@@ -989,10 +997,16 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 if mode == "PARTIAL":
                     if not held_partial_waste:
                         pick_1000("PARTIAL")
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM)
+                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
                     if wash_num == 2:
                         protocol.delay(seconds=DRAIN_SEC, msg="Wall drainage before ultra-slow residual removal")
-                        waste_target(clean, RESIDUAL_REMOVE_UL, LOW_VOL_HEIGHT_MM, asp_rate=LOW_VOL_ASPIRATE_RATE)
+                        waste_target(
+                            clean,
+                            RESIDUAL_REMOVE_UL,
+                            LOW_VOL_HEIGHT_MM,
+                            asp_rate=LOW_VOL_ASPIRATE_RATE,
+                            post_air_gap_ul=ETOH_AIR_GAP_UL,
+                        )
                         drop_8ch()
                         held_partial_waste = False
                     elif held_partial_waste:
@@ -1001,7 +1015,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                         drop_8ch()
                 else:
                     repick("ALL", parked_waste[i])
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM)
+                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
                     parked_waste[i] = park_tip()
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_etoh

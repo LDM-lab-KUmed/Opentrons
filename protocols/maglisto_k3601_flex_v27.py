@@ -66,8 +66,8 @@ SECOND_CLEAR_UL = 500
 PB_UL = 600
 NANO_BEAD_UL = 50
 BIND_DISCARD_UL = 1150
-ETOH_DISPENSE_UL = 950     # 950 + 50 air gap = 1000 uL (strong vapor cushion, zero dripping!)
-ETOH_AIR_GAP_UL = 50
+ETOH_DISPENSE_UL = 970     # 970 + 30 air gap = 1000 uL (zero dripping!)
+ETOH_AIR_GAP_UL = 30
 ETOH_DISCARD_UL = 980
 WE_UL = 700
 WE_DISCARD_UL = 720
@@ -802,7 +802,14 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             protocol.move_labware(plate, dest_after, use_gripper=True)
             hs.close_labware_latch()
 
-    def waste_target(src: protocol_api.Well, total_ul: float, height_mm: float, x_mm: float, asp_rate: float = BULK_ASPIRATE_RATE) -> None:
+    def waste_target(
+        src: protocol_api.Well,
+        total_ul: float,
+        height_mm: float,
+        x_mm: float,
+        asp_rate: float = BULK_ASPIRATE_RATE,
+        post_air_gap_ul: float = 0.0,
+    ) -> None:
         prev_asp = p8.flow_rate.aspirate
         p8.flow_rate.aspirate = asp_rate
         try:
@@ -810,8 +817,10 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             amt = round(total_ul / n_draws, 1)
             for _ in range(n_draws):
                 p8.aspirate(amt, src.bottom(height_mm).move(Point(x=x_mm, y=0, z=0)))
-                p8.dispense(amt, waste.top(-4))
-                p8.blow_out()
+                p8.dispense(p8.current_volume, waste.top(-4))
+                p8.blow_out(waste.top(-4))
+                if post_air_gap_ul > 0:
+                    p8.air_gap(post_air_gap_ul)
         finally:
             p8.flow_rate.aspirate = prev_asp
 
@@ -1164,7 +1173,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 p1.dispense(ETOH_DISPENSE_UL + ETOH_AIR_GAP_UL, dst_w.top(-3))
                 protocol.delay(seconds=0.2)
                 p1.blow_out(dst_w.top(-3))
-                # Pull 50 uL air gap right after blow_out so residual EtOH film is sucked inside tip (zero dripping in transit!)
+                # Pull 30 uL air gap right after blow_out so residual EtOH film is sucked inside tip (zero dripping in transit!)
                 p1.air_gap(ETOH_AIR_GAP_UL)
             if wash_num == 1:
                 p1.move_to(waste.top(5))
@@ -1192,11 +1201,18 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                 if mode == "PARTIAL":
                     if not held_partial_waste:
                         pick_1000("PARTIAL")
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
+                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x, post_air_gap_ul=ETOH_AIR_GAP_UL)
                     if wash_num == 2:
                         if p.skip_we_wash:
                             protocol.delay(seconds=DRAIN_SEC, msg="EtOH drainage before secondary residual removal")
-                            waste_target(clean, WE_RESIDUAL_UL, LOW_VOL_HEIGHT_MM, low_x, asp_rate=LOW_VOL_ASPIRATE_RATE)
+                            waste_target(
+                                clean,
+                                WE_RESIDUAL_UL,
+                                LOW_VOL_HEIGHT_MM,
+                                low_x,
+                                asp_rate=LOW_VOL_ASPIRATE_RATE,
+                                post_air_gap_ul=ETOH_AIR_GAP_UL,
+                            )
                         drop_8ch()
                         held_partial_waste = False
                     elif held_partial_waste:
@@ -1205,7 +1221,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
                         drop_8ch()
                 else:
                     repick("ALL", parked_waste[i])
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x)
+                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, safe_x, post_air_gap_ul=ETOH_AIR_GAP_UL)
                     parked_waste[i] = park_tip()
     finally:
         p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_etoh
