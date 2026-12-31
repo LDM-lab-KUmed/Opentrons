@@ -141,21 +141,21 @@ function buildC3WellSlots(isDabead: boolean, sampleCount: number, actualElutionA
     ];
   }
 
-  // MagListo v27: PM1 (D6..B6) & NanoBeads (A6) are in A1 1.7mL tubes; C3: A1=P2, A2=PC, A3-A4=PB, A5=비움, A6-A9=WE, A10=DW/EA
+  // MagListo v27: PM1 & NanoBeads are in A1 1.7mL tubes; C3: A4=P2, A5=PC, A7=PB (+A6 if >16), A8=WE (+A10..A12 if >8), A9=DW/EA
   const weCount = (idx: number) => Math.min(8, Math.max(0, n - idx * 8));
   return [
-    { wellIndex: 1, label: 'P2', ml: calc12WellMl(200, n), color: '#818cf8', hint: '용균' },
-    { wellIndex: 2, label: 'PC', ml: calc12WellMl(200, n), color: '#a78bfa', hint: '중화' },
-    { wellIndex: 3, label: 'PB #1', ml: calc12WellMl(600, n16a), color: '#f59e0b', hint: '1~16번' },
-    { wellIndex: 4, label: 'PB #2', ml: n16b > 0 ? calc12WellMl(600, n16b) : null, color: '#f59e0b', hint: '17~32번' },
-    { wellIndex: 5, label: '비움', ml: null, color: '#cbd5e1', hint: '비드→A1:A6' },
-    { wellIndex: 6, label: 'WE #1', ml: weCount(0) > 0 ? calc12WellMl(700, weCount(0)) : null, color: '#06b6d4', hint: '1~8번' },
-    { wellIndex: 7, label: 'WE #2', ml: weCount(1) > 0 ? calc12WellMl(700, weCount(1)) : null, color: '#06b6d4', hint: '9~16번' },
-    { wellIndex: 8, label: 'WE #3', ml: weCount(2) > 0 ? calc12WellMl(700, weCount(2)) : null, color: '#06b6d4', hint: '17~24번' },
-    { wellIndex: 9, label: 'WE #4', ml: weCount(3) > 0 ? calc12WellMl(700, weCount(3)) : null, color: '#06b6d4', hint: '25~32번' },
-    { wellIndex: 10, label: 'DW/EA', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
-    { wellIndex: 11, label: '비움', ml: null, color: '#cbd5e1' },
-    { wellIndex: 12, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 1, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 2, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 3, label: '비움', ml: null, color: '#cbd5e1' },
+    { wellIndex: 4, label: 'P2', ml: calc12WellMl(200, n), color: '#818cf8', hint: '용균' },
+    { wellIndex: 5, label: 'PC', ml: calc12WellMl(200, n), color: '#a78bfa', hint: '중화' },
+    { wellIndex: 6, label: n16b > 0 ? 'PB #2' : '비움', ml: n16b > 0 ? calc12WellMl(600, n16b) : null, color: n16b > 0 ? '#f59e0b' : '#cbd5e1', hint: n16b > 0 ? '17~32번' : undefined },
+    { wellIndex: 7, label: n16b > 0 ? 'PB #1' : 'PB', ml: calc12WellMl(600, n16a), color: '#f59e0b', hint: n16b > 0 ? '1~16번' : '결합' },
+    { wellIndex: 8, label: weCount(1) > 0 ? 'WE #1' : 'WE', ml: weCount(0) > 0 ? calc12WellMl(700, weCount(0)) : null, color: '#06b6d4', hint: weCount(1) > 0 ? '1~8번' : '세척' },
+    { wellIndex: 9, label: 'DW/EA', ml: calc12WellMl(actualElutionAdd, n), color: '#ec4899', hint: `1차 ${actualElutionAdd}µL` },
+    { wellIndex: 10, label: weCount(1) > 0 ? 'WE #2' : '비움', ml: weCount(1) > 0 ? calc12WellMl(700, weCount(1)) : null, color: weCount(1) > 0 ? '#06b6d4' : '#cbd5e1', hint: weCount(1) > 0 ? '9~16번' : undefined },
+    { wellIndex: 11, label: weCount(2) > 0 ? 'WE #3' : '비움', ml: weCount(2) > 0 ? calc12WellMl(700, weCount(2)) : null, color: weCount(2) > 0 ? '#06b6d4' : '#cbd5e1', hint: weCount(2) > 0 ? '17~24번' : undefined },
+    { wellIndex: 12, label: weCount(3) > 0 ? 'WE #4' : '비움', ml: weCount(3) > 0 ? calc12WellMl(700, weCount(3)) : null, color: weCount(3) > 0 ? '#06b6d4' : '#cbd5e1', hint: weCount(3) > 0 ? '25~32번' : undefined },
   ];
 }
 
@@ -540,7 +540,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
       icon: 'deepwell',
       badge: plateStatus?.plan.needs_new_plate ? '교체 필요' : '재활용',
     },
-    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A1~A10 채우기 (A5 비움 · PM1/비드 제외!)', kind: 'reagent', icon: 'res12', badge: '시약' },
+    { slot: 'C3', title: '12-Well 시약 리저버', sub: isDabead ? '아래 3번 그림대로 P1~Elu 채우기' : '아래 3번 그림대로 A4=P2·A5=PC·A7=PB·A8=WE·A9=DW/EA 채우기', kind: 'reagent', icon: 'res12', badge: '시약' },
     {
       slot: 'C4',
       title: tipStatus?.c4_spare_required ? '★ 여분 200 µL 팁랙 필수!' : '여분 200 µL 팁랙 #2',
@@ -818,7 +818,7 @@ export const DeckSetupGuide: React.FC<Props> = ({
                 <strong>C3 슬롯: Opentrons Tough 12-Well 리저버 (최대 22 mL/칸)</strong>
                 <span className="res12-tip">
                   {isMaglisto
-                    ? `PM1(${pm1ActiveLabel})과 NanoBeads(${beadActiveLabel})는 위 2번 [A1 튜브랙]에 넣습니다. C3는 A1=P2, A6=WE, A10=DW입니다.`
+                    ? `PM1(${pm1ActiveLabel})과 NanoBeads(${beadActiveLabel})는 위 2번 [A1 튜브랙]에 넣습니다. C3는 A4=P2, A5=PC, A7=PB, A8=WE, A9=DW/EA입니다.`
                     : '※ DaBead Buffer P1은 C3 1번 칸(A1)에 채웁니다.'}
                 </span>
               </div>

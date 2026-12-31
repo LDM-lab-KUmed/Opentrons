@@ -91,8 +91,8 @@ export const ERROR_GUIDE_CATALOG: ErrorGuideEntry[] = [
     causeKo:
       'C3 Opentrons Tough 22 mL 12-Well 리저버 또는 A3 50 mL 80% EtOH 튜브의 시약량이 데드볼륨보다 적거나, 잘못된 칸에 넣었을 때 발생합니다.',
     stepsKo: [
-      '웹 대시보드의 [덱 구성 · 시약량 가이드] 표와 실제 C3(A1~A10) / A3 50 mL 에탄올 튜브 충전량을 비교합니다.',
-      'MagListo C3: P2(A1)·PC(A2)·PB(A3~A4)·WE(A6~A9)·DW(A10, 각 +3.0 mL 데드볼륨), A1 튜브랙: PM1(D6~B6)·NanoBeads(A6), A3 50 mL EtOH(A1 45~50 mL)가 맞는지 확인합니다.',
+      '웹 대시보드의 [덱 구성 · 시약량 가이드] 표와 실제 C3(A4~A9) / A3 50 mL 에탄올 튜브 충전량을 비교합니다.',
+      'MagListo C3: P2(A4)·PC(A5)·PB(A7)·WE(A8)·DW/EA(A9, 각 +3.0 mL 데드볼륨), A1 튜브랙: PM1(D6~B6)·NanoBeads(A6), A3 50 mL EtOH(A1 45~50 mL)가 맞는지 확인합니다.',
       '부족한 시약을 보충한 뒤 Flex 터치스크린/앱에서 Resume을 누르세요.',
     ],
     preventTipKo: '웹 가이드의 mL 수치는 버블 방지 데드볼륨(+3.0 mL)까지 반영된 기준량이므로 그대로 채워주세요.',

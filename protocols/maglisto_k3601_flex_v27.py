@@ -12,7 +12,7 @@ Physical Lab Workflow & Collision-Free Flex Deck Layout (NO Temperature Module, 
 - B4: Staging — Spare 1000 uL Filter Tip Rack #2 (auto-swapped into D2 when needed, lid OFF)
 - C1: Magnetic Block GEN1 (96-well)
 - C2: Empty Working 96 Deep-Well Plate (Cols 1-3 crude, 4-6 inter, 7-9 clean, 10-12 2nd magnetic polish for n<=24; 4-col stride for 25-32)
-- C3: Opentrons Tough 22 mL 12-Well Reagent Reservoir (A1=P2, A2=PC, A3-A4=PB, A5=EMPTY, A6-A9=WE, A10=DW/EA; +3.0 mL dead vol)
+- C3: Opentrons Tough 22 mL 12-Well Reagent Reservoir (A4=P2, A5=PC, A7=PB [+A6 if >16], A8=WE [+A10-A12 if >8], A9=DW/EA; +3.0 mL dead vol)
 - C4: Staging — Spare 200 uL Filter Tip Rack #2 (auto-swapped into A2 when A2 runs empty, lid OFF)
 - D1: Heater-Shaker Module GEN1 + opentrons_96_deep_well_adapter (1000 rpm splash-free shaking & 60C elution)
 - D2: Active 1000 uL Filter Tip Rack #1 (Left 1ch + Right 8ch ALL/PARTIAL_COLUMN, lid OFF)
@@ -750,12 +750,12 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     if c2_replaced:
         c2_zone_desc += " [NEW PLATE]"
 
-    # C3 12-Well Reservoir: A1=P2, A2=PC, A3-A4=PB, A5=EMPTY (NanoBeads in A1:A6), A6-A9=WE, A10=DW/Elution
-    p2 = res["A1"]
-    pc = res["A2"]
-    pb_wells = [res["A3"], res["A4"]]
-    we_wells = [res["A6"], res["A7"], res["A8"], res["A9"]]  # 1 well per 8 samples -> max 7.1 mL/well (zero overflow!)
-    elution_buf = res["A10"]
+    # C3 12-Well Reservoir: A4=P2, A5=PC, A7=PB (+A6 if >16), A8=WE (+A10-A12 if >8), A9=DW/Elution
+    p2 = res["A4"]
+    pc = res["A5"]
+    pb_wells = [res["A7"], res["A6"]]
+    we_wells = [res["A8"], res["A10"], res["A11"], res["A12"]]  # 1 well per 8 samples -> max 8.6 mL/well (zero overflow!)
+    elution_buf = res["A9"]
 
     safe_x = _signed_x(BEAD_SAFE_OFFSET_MM)
     low_x = _signed_x(LOW_VOLUME_OFFSET_MM)
