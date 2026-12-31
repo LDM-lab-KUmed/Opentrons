@@ -1240,7 +1240,11 @@ export const App: React.FC = () => {
         </>
       ) : (
         <>
-          <strong>연결 대상: 실물 Opentrons Flex</strong> (<code>{health?.robot_url ?? meta?.robot_url}</code>) ·{' '}
+          <strong>
+            연결 대상: 실물 Opentrons Flex
+            {health?.robot.info?.name ? ` (${health.robot.info.name})` : ''}
+          </strong>{' '}
+          (<code>{health?.robot_url ?? meta?.robot_url}</code>) ·{' '}
           {health?.robot.connected
             ? '연결 정상 (유동 IP 자동 추적 활성)'
             : '연결 끊김 · 같은 네트워크에서 유동 IP 자동 탐색 중...'}

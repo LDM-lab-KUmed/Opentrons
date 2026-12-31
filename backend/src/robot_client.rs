@@ -51,6 +51,22 @@ impl RobotClient {
         url.contains("mock-robot") || url.contains("localhost") || url.contains("127.0.0.1")
     }
 
+    /// Returns true if a `/health` JSON response comes from the local `mock-robot` simulator
+    /// (e.g. `name: "Mock-Flex-01"`, `fw_version: "mock-1.0.0"`), so DHCP discovery NEVER locks onto it.
+    pub fn is_mock_health_payload(body: &Value) -> bool {
+        let name = body
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let fw = body
+            .get("fw_version")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        name.contains("mock") || fw.contains("mock")
+    }
+
     async fn probe_url(http: &Client, opentrons_version: &str, url: &str) -> Option<(String, Value)> {
         let health_url = format!("{}/health", url.trim_end_matches('/'));
         let resp = http
@@ -64,7 +80,11 @@ impl RobotClient {
             return None;
         }
         let body: Value = resp.json().await.ok()?;
-        // Verify this is genuinely an Opentrons robot HTTP API response
+        // Never match our own local mock-robot container exposed on the host LAN IP
+        if Self::is_mock_health_payload(&body) {
+            return None;
+        }
+        // Verify this is genuinely a real Opentrons robot HTTP API response
         let is_opentrons = body.get("robot_model").is_some()
             || body.get("api_version").is_some()
             || body.get("name").is_some();

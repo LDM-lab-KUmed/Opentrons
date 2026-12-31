@@ -158,7 +158,10 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "db": if db_ok { "connected" } else { "error" },
         "robot_url": state.robot.current_url(),
         "robot": match robot_health {
-            Ok(v) => json!({ "connected": true, "info": v }),
+            Ok(v) if state.robot.is_mock() || !crate::robot_client::RobotClient::is_mock_health_payload(&v) => {
+                json!({ "connected": true, "info": v })
+            }
+            Ok(_) => json!({ "connected": false, "error": "mock-robot ignored in real Flex mode; scanning for real Flex..." }),
             Err(e) => json!({ "connected": false, "error": e }),
         },
         "active_runs": active_runs,
@@ -1212,8 +1215,16 @@ async fn trigger_run(
 
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.robot.is_mock();
-    if !is_mock_robot && state.robot.health().await.is_err() {
-        let _ = try_auto_discover_robot(&state).await;
+    if !is_mock_robot {
+        let healthy_real = state
+            .robot
+            .health()
+            .await
+            .map(|v| !crate::robot_client::RobotClient::is_mock_health_payload(&v))
+            .unwrap_or(false);
+        if !healthy_real {
+            let _ = try_auto_discover_robot(&state).await;
+        }
     }
 
     let remote_protocol_id = match state
@@ -1477,8 +1488,16 @@ async fn trigger_quick_run(
 
     let protocol_text = String::from_utf8_lossy(&protocol_bytes).into_owned();
     let is_mock_robot = state.robot.is_mock();
-    if !is_mock_robot && state.robot.health().await.is_err() {
-        let _ = try_auto_discover_robot(&state).await;
+    if !is_mock_robot {
+        let healthy_real = state
+            .robot
+            .health()
+            .await
+            .map(|v| !crate::robot_client::RobotClient::is_mock_health_payload(&v))
+            .unwrap_or(false);
+        if !healthy_real {
+            let _ = try_auto_discover_robot(&state).await;
+        }
     }
 
     let remote_protocol_id = match state

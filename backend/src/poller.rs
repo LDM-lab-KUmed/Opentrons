@@ -880,21 +880,28 @@ pub async fn try_auto_discover_robot(state: &AppState) -> Option<(String, Value)
     Some(found)
 }
 
+async fn is_real_robot_healthy(state: &AppState) -> bool {
+    match state.robot.health().await {
+        Ok(body) => !RobotClient::is_mock_health_payload(&body),
+        Err(_) => false,
+    }
+}
+
 pub fn spawn_background_poller(state: AppState) {
     tokio::spawn(async move {
         let mut tick_count: u64 = 0;
         let mut trackers: HashMap<i64, LiveRunTracker> = HashMap::new();
-        // Immediate startup connectivity check + DHCP auto-discovery if needed
-        if !state.robot.is_mock() && state.robot.health().await.is_err() {
+        // Immediate startup connectivity check + DHCP auto-discovery if unreachable or accidentally pointed at mock-robot
+        if !state.robot.is_mock() && !is_real_robot_healthy(&state).await {
             let _ = try_auto_discover_robot(&state).await;
         }
         loop {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             tick_count += 1;
 
-            // Every ~15 seconds (10 ticks @ 1.5s), if real Flex is unreachable, auto-discover new DHCP IP
+            // Every ~15 seconds (10 ticks @ 1.5s), if real Flex is unreachable or pointed at mock-robot, auto-discover new DHCP IP
             if tick_count % 10 == 1 && !state.robot.is_mock() {
-                if state.robot.health().await.is_err() {
+                if !is_real_robot_healthy(&state).await {
                     let _ = try_auto_discover_robot(&state).await;
                 }
             }
