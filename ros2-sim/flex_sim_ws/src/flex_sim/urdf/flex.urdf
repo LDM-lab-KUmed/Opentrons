@@ -1,0 +1,251 @@
+<?xml version="1.0"?>
+<robot name="opentrons_flex">
+  <!--
+    Opentrons Flex Kinematic URDF Model (REP-103, units in meters)
+    Origin (`deck_base`): Front-left corner of Deck Slot D1 (x=0, y=0, z=0).
+    Deck layout:
+      Columns 1..4 along +X (pitch 0.164 m): 0.000, 0.164, 0.328, 0.492
+      Rows D..A along +Y (pitch 0.107 m):    0.000, 0.107, 0.214, 0.321
+    Gantry kinematics:
+      deck_base -> gantry_y_joint (+Y) -> gantry_x_joint (+X) ->
+        - left_pipette_z_joint (+Z)  (Flex 1-Channel 1000 uL)
+        - right_pipette_z_joint (+Z) (Flex 8-Channel 1000 uL, nozzles A1..H1 along -Y)
+        - gripper_z_joint (+Z)       (Flex Gripper + left/right jaw joints)
+  -->
+
+  <material name="flex_dark_gray">
+    <color rgba="0.18 0.20 0.24 1.0"/>
+  </material>
+  <material name="flex_deck_silver">
+    <color rgba="0.78 0.80 0.84 1.0"/>
+  </material>
+  <material name="flex_blue">
+    <color rgba="0.06 0.45 0.90 1.0"/>
+  </material>
+  <material name="flex_white">
+    <color rgba="0.94 0.95 0.97 1.0"/>
+  </material>
+  <material name="flex_gripper_orange">
+    <color rgba="0.95 0.50 0.12 1.0"/>
+  </material>
+  <material name="flex_frame_glass">
+    <color rgba="0.70 0.82 0.95 0.18"/>
+  </material>
+
+  <!-- Fixed world/deck base frame -->
+  <link name="deck_base">
+    <!-- Main deck plate spanning A1..D4 (x: -0.02..0.64, y: -0.02..0.43, z: -0.02..0.00) -->
+    <visual>
+      <origin xyz="0.310 0.205 -0.010" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.660 0.450 0.020"/>
+      </geometry>
+      <material name="flex_deck_silver"/>
+    </visual>
+    <collision>
+      <origin xyz="0.310 0.205 -0.010" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.660 0.450 0.020"/>
+      </geometry>
+    </collision>
+
+    <!-- Left & Right structural side pillars -->
+    <visual>
+      <origin xyz="-0.030 0.205 0.190" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.020 0.450 0.400"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+    <visual>
+      <origin xyz="0.650 0.205 0.190" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.020 0.450 0.400"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+    <!-- Rear backplate -->
+    <visual>
+      <origin xyz="0.310 0.435 0.190" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.700 0.016 0.400"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+  </link>
+
+  <!-- Y-axis gantry bridge -->
+  <link name="gantry_bridge_link">
+    <visual>
+      <origin xyz="0.310 0.0 0.340" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.680 0.045 0.038"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+  </link>
+
+  <joint name="gantry_y_joint" type="prismatic">
+    <parent link="deck_base"/>
+    <child link="gantry_bridge_link"/>
+    <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-0.050" upper="0.460" effort="100.0" velocity="0.50"/>
+  </joint>
+
+  <!-- X-axis gantry carriage -->
+  <link name="gantry_carriage_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.320" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.140 0.075 0.070"/>
+      </geometry>
+      <material name="flex_blue"/>
+    </visual>
+  </link>
+
+  <joint name="gantry_x_joint" type="prismatic">
+    <parent link="gantry_bridge_link"/>
+    <child link="gantry_carriage_link"/>
+    <origin xyz="0.0 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-0.050" upper="0.640" effort="100.0" velocity="0.50"/>
+  </joint>
+
+  <!-- ==================== LEFT 1-CHANNEL PIPETTE ==================== -->
+  <!-- Mount offset relative to carriage reference: x = -0.027 m -->
+  <link name="left_pipette_link">
+    <!-- Pipette body housing -->
+    <visual>
+      <origin xyz="0.0 0.0 0.095" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.038 0.042 0.140"/>
+      </geometry>
+      <material name="flex_white"/>
+    </visual>
+    <!-- Nozzle cone (bottom tip at z=0.0 in left_pipette_link frame) -->
+    <visual>
+      <origin xyz="0.0 0.0 0.0125" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.0045" length="0.025"/>
+      </geometry>
+      <material name="flex_blue"/>
+    </visual>
+    <collision>
+      <origin xyz="0.0 0.0 0.0825" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.038 0.042 0.165"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="left_pipette_z_joint" type="prismatic">
+    <parent link="gantry_carriage_link"/>
+    <child link="left_pipette_link"/>
+    <origin xyz="-0.027 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="0.000" upper="0.260" effort="50.0" velocity="0.30"/>
+  </joint>
+
+  <!-- ==================== RIGHT 8-CHANNEL PIPETTE ==================== -->
+  <!-- Mount offset relative to carriage reference: x = +0.027 m -->
+  <!-- Nozzle H1 (south-most) to A1 (north-most): 8 nozzles at 9 mm pitch = 63 mm span -->
+  <!-- Reference origin (z=0, y=0) is at channel A1 (north-most) or center; we place origin at A1 (north) and extend -0.063 m south -->
+  <link name="right_pipette_link">
+    <!-- Upper body housing -->
+    <visual>
+      <origin xyz="0.0 -0.0315 0.110" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.040 0.078 0.120"/>
+      </geometry>
+      <material name="flex_white"/>
+    </visual>
+    <!-- 8-channel manifold bar spanning 72 mm along Y -->
+    <visual>
+      <origin xyz="0.0 -0.0315 0.036" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.022 0.074 0.032"/>
+      </geometry>
+      <material name="flex_blue"/>
+    </visual>
+    <!-- Representative nozzle array block -->
+    <visual>
+      <origin xyz="0.0 -0.0315 0.010" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.009 0.068 0.020"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+    <collision>
+      <origin xyz="0.0 -0.0315 0.085" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.040 0.078 0.170"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="right_pipette_z_joint" type="prismatic">
+    <parent link="gantry_carriage_link"/>
+    <child link="right_pipette_link"/>
+    <origin xyz="0.027 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="0.000" upper="0.260" effort="50.0" velocity="0.30"/>
+  </joint>
+
+  <!-- ==================== FLEX GRIPPER ==================== -->
+  <!-- Mounted on right side of gantry carriage (x = +0.078 m) -->
+  <link name="gripper_base_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.075" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.045 0.065 0.110"/>
+      </geometry>
+      <material name="flex_gripper_orange"/>
+    </visual>
+  </link>
+
+  <joint name="gripper_z_joint" type="prismatic">
+    <parent link="gantry_carriage_link"/>
+    <child link="gripper_base_link"/>
+    <origin xyz="0.078 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="0.000" upper="0.260" effort="50.0" velocity="0.30"/>
+  </joint>
+
+  <!-- Left & Right Gripper Jaws (grip along X edges of 127.76 mm SLAS plate) -->
+  <link name="gripper_jaw_left_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.015" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.008 0.055 0.036"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+  </link>
+
+  <joint name="gripper_jaw_left_joint" type="prismatic">
+    <parent link="gripper_base_link"/>
+    <child link="gripper_jaw_left_link"/>
+    <origin xyz="-0.068 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-0.025" upper="0.015" effort="20.0" velocity="0.10"/>
+  </joint>
+
+  <link name="gripper_jaw_right_link">
+    <visual>
+      <origin xyz="0.0 0.0 0.015" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.008 0.055 0.036"/>
+      </geometry>
+      <material name="flex_dark_gray"/>
+    </visual>
+  </link>
+
+  <joint name="gripper_jaw_right_joint" type="prismatic">
+    <parent link="gripper_base_link"/>
+    <child link="gripper_jaw_right_link"/>
+    <origin xyz="0.068 0.0 0.0" rpy="0 0 0"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-0.015" upper="0.025" effort="20.0" velocity="0.10"/>
+  </joint>
+</robot>

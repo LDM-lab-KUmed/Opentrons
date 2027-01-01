@@ -1,0 +1,21 @@
+services:
+  flex-ros2-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: opentrons-flex-ros2-sim
+    ports:
+      - "8765:8765" # Foxglove Studio WebSocket Bridge
+    environment:
+      - TZ=Asia/Seoul
+      - SIM_PROTOCOL_PATH=/workspace/protocols/maglisto_k3601_flex_v27.py
+      - SIM_LABWARE_DIR=/workspace/labware
+      - SIM_SAMPLE_COUNT=4
+      - SIM_PLAYBACK_HZ=15.0
+      - SIM_LOOP=true
+      - SIM_TUBE_LID_MARGIN_MM=0.0
+      - SIM_NEAR_MISS_MM=0.0
+    volumes:
+      - ../protocols:/workspace/protocols:ro
+      - ../labware:/workspace/labware:ro
+    restart: unless-stopped
