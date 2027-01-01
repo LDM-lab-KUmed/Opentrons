@@ -1002,6 +1002,7 @@ pub fn spawn_background_poller(state: AppState) {
 
                     if new_status == "succeeded"
                         && run.assay_type == "miniprep"
+                        && run.run_mode != "step_test"
                         && update_res.as_ref().map(|r| r.rows_affected()).unwrap_or(0) > 0
                     {
                         let kit_key = crate::tips::detect_kit_key("", &run.protocol_name);

@@ -1536,6 +1536,43 @@ async fn trigger_quick_run(
     if let Some(w) = bead_well_opt.filter(|_| protocol_text.contains("variable_name=\"bead_well\"")) {
         rt_params["bead_well"] = json!(w);
     }
+    let init_total_steps = crate::models::default_total_steps(&input.assay_type, &protocol_name);
+    let max_stage = init_total_steps.max(1);
+    let step_range: Option<(i32, i32)> = match (input.start_step, input.end_step) {
+        (Some(s), Some(e)) => Some((s, e)),
+        (Some(s), None) => Some((s, s)),
+        (None, Some(e)) => Some((1, e)),
+        (None, None) => None,
+    };
+    let mut is_step_test = false;
+    let mut display_protocol_name = protocol_name.clone();
+    if let Some((s, e)) = step_range {
+        if s < 1 || e < s || e > max_stage {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                format!("단계 테스트 범위가 올바르지 않습니다 (1~{} 범위, 시작 <= 종료).", max_stage),
+            ));
+        }
+        if !protocol_text.contains("variable_name=\"start_step\"")
+            || !protocol_text.contains("variable_name=\"end_step\"")
+        {
+            return Err(err_resp(
+                StatusCode::BAD_REQUEST,
+                "선택한 프로토콜 파일은 아직 단계별 부분 실행(start_step/end_step)을 지원하지 않습니다.",
+            ));
+        }
+        if !(s == 1 && e == max_stage) {
+            is_step_test = true;
+            rt_params["start_step"] = json!(s);
+            rt_params["end_step"] = json!(e);
+            let range_tag = if s == e {
+                format!("Step {}", s)
+            } else {
+                format!("Step {}~{}", s, e)
+            };
+            display_protocol_name = format!("[단계 테스트 {}] {}", range_tag, protocol_name);
+        }
+    }
     tips::inject_protocol_runtime_params(
         &state.pool,
         &protocol_text,
@@ -1580,14 +1617,18 @@ async fn trigger_quick_run(
             }
         }
     };
-    let init_total_steps = crate::models::default_total_steps(&input.assay_type, &protocol_name);
-    let init_step_title = Some("장비 시작(Play) 대기 중".to_string());
+    let run_mode_val = if is_step_test { "step_test" } else { "quick" };
+    let init_step_title = Some(if is_step_test {
+        "단계 테스트 시작(Play) 대기 중".to_string()
+    } else {
+        "장비 시작(Play) 대기 중".to_string()
+    });
     let run_record = sqlx::query_as::<_, RunRecord>(
         r#"
         INSERT INTO runs (batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                           elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
                           checklist_snapshot, total_steps, step_title)
-        VALUES (NULL, $1, 'quick', $2, $3, $4, $5, $6, $7, 'idle', $8, $9, $10, $11)
+        VALUES (NULL, $1, $2, $3, $4, $5, $6, $7, $8, 'idle', $9, $10, $11, $12)
         RETURNING id, batch_id, protocol_id, run_mode, assay_type, protocol_name, sample_count,
                   elution_volume_ul, commit_hash, opentrons_run_id, status, triggered_by,
                   checklist_snapshot, error_summary, progress_pct, current_step, total_steps,
@@ -1595,8 +1636,9 @@ async fn trigger_quick_run(
         "#,
     )
     .bind(protocol_id)
+    .bind(run_mode_val)
     .bind(&input.assay_type)
-    .bind(&protocol_name)
+    .bind(&display_protocol_name)
     .bind(input.sample_count)
     .bind(effective_elution_ul)
     .bind(&commit_hash)

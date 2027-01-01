@@ -222,6 +222,22 @@ def add_parameters(parameters: protocol_api.Parameters) -> None:
         minimum=0,
         maximum=8,
     )
+    parameters.add_int(
+        variable_name="start_step",
+        display_name="Start Stage (1-7, Step Test)",
+        description="First stage to run (1-7). Keep 1 for normal full run.",
+        default=1,
+        minimum=1,
+        maximum=7,
+    )
+    parameters.add_int(
+        variable_name="end_step",
+        display_name="End Stage (1-7, Step Test)",
+        description="Last stage to run (1-7). Keep 7 for normal full run.",
+        default=7,
+        minimum=1,
+        maximum=7,
+    )
     parameters.add_bool(
         variable_name="wet_run_confirmed",
         display_name="Wet Run Safety Confirmed",
@@ -683,14 +699,56 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
         finally:
             p8.flow_rate.aspirate, p8.flow_rate.dispense = prev
 
+    start_step = max(1, min(7, int(getattr(p, "start_step", 1))))
+    end_step = max(start_step, min(7, int(getattr(p, "end_step", 7))))
+    is_step_test = not (start_step == 1 and end_step == 7)
+    if is_step_test:
+        protocol.comment(
+            f"[STEP TEST MODE] Running Stage {start_step}~{end_step}/7 only (plate starts on C2, returns to C2)."
+        )
+
+    plate_loc = "C2"
+    parked_waste: dict[int, protocol_api.Well] = {}
+    held_partial_waste = False
+
+    def repick_or_pick_all(idx: int) -> None:
+        if idx in parked_waste:
+            repick("ALL", parked_waste[idx])
+        else:
+            pick_1000("ALL")
+
     def move_to_d1() -> None:
+        nonlocal plate_loc
+        if plate_loc == "D1":
+            return
         assert hs is not None and hs_adapter is not None
         hs.open_labware_latch()
         protocol.delay(seconds=0.5)
         protocol.move_labware(plate, hs_adapter, use_gripper=True)
         hs.close_labware_latch()
+        plate_loc = "D1"
+
+    def ensure_plate_on(dest: str) -> None:
+        """Safely moves working 96 deep-well plate to 'C2', 'C1', or 'D1' if not already there."""
+        nonlocal plate_loc
+        if plate_loc == dest:
+            return
+        if dest == "D1":
+            move_to_d1()
+            return
+        target_obj: object = mag if dest == "C1" else "C2"
+        if plate_loc == "D1":
+            assert hs is not None
+            hs.open_labware_latch()
+            protocol.delay(seconds=0.5)
+            protocol.move_labware(plate, target_obj, use_gripper=True)
+            hs.close_labware_latch()
+        else:
+            protocol.move_labware(plate, target_obj, use_gripper=True)
+        plate_loc = dest
 
     def shake_on_d1(dest_after: object | None, rpm: int, seconds: int, msg: str) -> None:
+        nonlocal plate_loc
         assert hs is not None and hs_adapter is not None
         hs.set_and_wait_for_shake_speed(rpm)
         protocol.delay(seconds=seconds, msg=msg)
@@ -700,6 +758,7 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
             protocol.delay(seconds=1.0)
             protocol.move_labware(plate, dest_after, use_gripper=True)
             hs.close_labware_latch()
+            plate_loc = "C1" if dest_after is mag else "C2"
 
     def waste_target(
         src: protocol_api.Well,
@@ -776,388 +835,423 @@ def run(protocol: protocol_api.ProtocolContext) -> None:
     )
 
     # Step 1: P1 Multi-Dispense (+40 uL disposal vol) + Resuspension in A1 1.7mL tubes -> C2 Deep-Well
-    protocol.comment("[STAGE 1/7] Buffer P1 펠릿 현탁 및 C2 96 딥웰 자동 이송")
-    tube_wells_ordered = [w for col in tube_rack.columns() for w in col]
+    if start_step <= 1 <= end_step:
+        ensure_plate_on("C2")
+        protocol.comment("[STAGE 1/7] Buffer P1 펠릿 현탁 및 C2 96 딥웰 자동 이송")
+        tube_wells_ordered = [w for col in tube_rack.columns() for w in col]
 
-    def _batch_dispense_p1(start_idx: int, end_idx: int) -> None:
-        pick_1000_1ch()
-        idx = start_idx
-        while idx < end_idx:
-            chunk = min(4, end_idx - idx)
-            disposal_ul = 40
-            p1.aspirate(chunk * P1_UL + disposal_ul, buf_p1.bottom(RES_ASPIRATE_MM))
-            for k in range(chunk):
-                p1.dispense(P1_UL, tube_wells_ordered[(idx + k) % 24].top(-2))
-            p1.dispense(disposal_ul, buf_p1.top(-3))
-            p1.blow_out()
-            idx += chunk
-
-    for s in range(n_samples):
-        if s == 0:
-            _batch_dispense_p1(0, min(24, n_samples))
-        elif s == 24:
-            protocol.pause(
-                f"1~24번 1.7mL 튜브 현탁 완료! A1에 25~{n_samples}번 펠릿 튜브랙을 올리고 Resume을 눌러주세요."
-            )
-            _batch_dispense_p1(24, n_samples)
-        else:
+        def _batch_dispense_p1(start_idx: int, end_idx: int) -> None:
             pick_1000_1ch()
+            idx = start_idx
+            while idx < end_idx:
+                chunk = min(4, end_idx - idx)
+                disposal_ul = 40
+                p1.aspirate(chunk * P1_UL + disposal_ul, buf_p1.bottom(RES_ASPIRATE_MM))
+                for k in range(chunk):
+                    p1.dispense(P1_UL, tube_wells_ordered[(idx + k) % 24].top(-2))
+                p1.dispense(disposal_ul, buf_p1.top(-3))
+                p1.blow_out()
+                idx += chunk
 
-        src_tube = tube_wells_ordered[s % 24]
-        dst_well = plate_sample_wells[s]
-
-        p1.flow_rate.aspirate = P1_MIX_ASPIRATE_RATE
-        p1.flow_rate.dispense = P1_MIX_DISPENSE_RATE
-        for _ in range(6):
-            p1.aspirate(150, src_tube.bottom(TUBE_ASPIRATE_MM))
-            p1.dispense(150, src_tube.bottom(2.0))
-        p1.flow_rate.aspirate = 100
-        p1.aspirate(P1_UL + 5, src_tube.bottom(TUBE_FINAL_ASPIRATE_MM))
-        p1.flow_rate.dispense = MIX_DISPENSE_RATE
-        p1.dispense(P1_UL + 5, dst_well.bottom(2.0))
-        protocol.delay(seconds=0.3)
-        p1.blow_out()
-        p1.drop_tip(trash)
-
-    # Step 2: P2 Lysis (Direct D1 Heater-Shaker @ 1000 rpm — stays on D1 for immediate N3 neutralization!)
-    protocol.comment("[STAGE 2/7] Buffer P2 용균 (D1 Heater-Shaker 1000 rpm 진탕)")
-    if p.use_heater_shaker and hs is not None:
-        move_to_d1()
-        dispense_above_all(lambda _: buf_p2, P2_UL, lambda t: t[1])
-        shake_on_d1(None, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead P2 gentle lysis shake on D1 (1000 rpm)")
-    else:
-        for mode, crude, _, _, _ in targets:
-            pick_1000(mode)
-            p8.aspirate(P2_UL, buf_p2.bottom(RES_ASPIRATE_MM))
-            p8.dispense(P2_UL, crude.top(-3))
-            mix_well_p8(crude, 5, 250, GENTLE_ASPIRATE_RATE, GENTLE_DISPENSE_RATE, z_mm=2.0)
-            drop_8ch()
-        protocol.delay(seconds=45, msg="DaBead lysis incubation")
-
-    # Step 3: N3 Neutralization (Direct on D1 @ 1000 rpm -> C1)
-    protocol.comment("[STAGE 3/7] Buffer N3 중화 및 C1 마그넷 90초 정제")
-    if p.use_heater_shaker and hs is not None:
-        dispense_above_all(lambda col_idx: buf_n3_wells[min(1, col_idx // 2)], N3_UL, lambda t: t[1])
-        shake_on_d1(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead N3 neutralization shake on D1 -> C1")
-    else:
-        for mode, crude, _, _, col_idx in targets:
-            pick_1000(mode)
-            p8.aspirate(N3_UL, buf_n3_wells[min(1, col_idx // 2)].bottom(RES_ASPIRATE_MM))
-            p8.dispense(N3_UL, crude.top(-3))
-            mix_well_p8(crude, 5, 350, GENTLE_ASPIRATE_RATE, GENTLE_DISPENSE_RATE, z_mm=2.0)
-            drop_8ch()
-        protocol.move_labware(plate, mag, use_gripper=True)
-
-    # Step 4: Cleared lysate transfer
-    protocol.delay(minutes=DEBRIS_SETTLE_MIN, msg="Debris clearing on C1")
-    protocol.comment("[STAGE 4/7] 정제된 상층액 C2 클린 웰 이송 (600 µL)")
-    for mode, crude, clean, _, _ in targets:
-        pick_1000(mode)
-        p8.aspirate(CLEAR_TRANSFER_UL, crude.bottom(CLEAR_HEIGHT_MM))
-        p8.dispense(CLEAR_TRANSFER_UL, clean.top(-3))
-        p8.blow_out()
-        drop_8ch()
-
-    if p.use_heater_shaker and hs is not None:
-        move_to_d1()
-    else:
-        protocol.move_labware(plate, "C2", use_gripper=True)
-
-    # Step 5: Binding Buffer (1000uL) + DaBead (p1 single 200uL tip from permanent A2!) + D1 @ 1000 rpm
-    protocol.comment("[STAGE 5/7] Binding Buffer + DaBead DNA 결합 및 자석 포집")
-    dispense_above_all(lambda col_idx: bind_wells[min(1, col_idx // 2)], BIND_BUFFER_UL, lambda t: t[2])
-    prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
-    max_bead_draw_ul = 100
-    max_samples_per_draw = max(1, max_bead_draw_ul // DABEAD_UL)  # 100 // 30 = 3 samples (90 uL <= 100 uL)
-    try:
-        pick_200_1ch()
-        s_idx = 0
-        while s_idx < n_samples:
-            reps = 10 if s_idx == 0 else 4
-            p1.flow_rate.aspirate = DABEAD_MIX_ASPIRATE_RATE
-            p1.flow_rate.dispense = DABEAD_MIX_DISPENSE_RATE
-            for r_i in range(reps):
-                if r_i == reps - 1:
-                    p1.flow_rate.aspirate = 60
-                    p1.flow_rate.dispense = 60
-                p1.aspirate(80, bead_well.bottom(TUBE_ASPIRATE_MM))
-                p1.dispense(80, bead_well.bottom(TUBE_ASPIRATE_MM), push_out=0)
-            protocol.delay(seconds=0.3)
-            chunk = min(max_samples_per_draw, n_samples - s_idx)  # <= 3 x 30 = 90 uL <= 100 uL
-            p1.flow_rate.aspirate = 60
-            p1.flow_rate.dispense = 100
-            p1.aspirate(chunk * DABEAD_UL, bead_well.bottom(TUBE_ASPIRATE_MM))
-            protocol.delay(seconds=0.5)
-            for k in range(chunk):
-                is_last = k == chunk - 1
-                p1.dispense(
-                    DABEAD_UL,
-                    clean_sample_wells[s_idx + k].top(-3),
-                    push_out=5 if is_last else 0,
+        for s in range(n_samples):
+            if s == 0:
+                _batch_dispense_p1(0, min(24, n_samples))
+            elif s == 24:
+                protocol.pause(
+                    f"1~24번 1.7mL 튜브 현탁 완료! A1에 25~{n_samples}번 펠릿 튜브랙을 올리고 Resume을 눌러주세요."
                 )
-            p1.move_to(clean_sample_wells[s_idx + chunk - 1].top(5))
-            p1.prepare_to_aspirate()
-            s_idx += chunk
-        p1.drop_tip(trash)
-    finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead
+                _batch_dispense_p1(24, n_samples)
+            else:
+                pick_1000_1ch()
 
-    if p.use_heater_shaker and hs is not None:
-        shake_on_d1(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DaBead DNA binding shake on D1 (1000 rpm) -> C1")
-    else:
-        for mode, _, clean, _, _ in targets:
-            pick_1000(mode)
-            mix_well_p8(clean, 8, 700, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=2.0)
-            drop_8ch()
-        protocol.move_labware(plate, mag, use_gripper=True)
+            src_tube = tube_wells_ordered[s % 24]
+            dst_well = plate_sample_wells[s]
 
-    protocol.delay(minutes=BIND_MAG_MIN, msg="DaBead DNA binding collection on C1")
+            p1.flow_rate.aspirate = P1_MIX_ASPIRATE_RATE
+            p1.flow_rate.dispense = P1_MIX_DISPENSE_RATE
+            for _ in range(6):
+                p1.aspirate(150, src_tube.bottom(TUBE_ASPIRATE_MM))
+                p1.dispense(150, src_tube.bottom(2.0))
+            p1.flow_rate.aspirate = 100
+            p1.aspirate(P1_UL + 5, src_tube.bottom(TUBE_FINAL_ASPIRATE_MM))
+            p1.flow_rate.dispense = MIX_DISPENSE_RATE
+            p1.dispense(P1_UL + 5, dst_well.bottom(2.0))
+            protocol.delay(seconds=0.3)
+            p1.blow_out()
+            p1.drop_tip(trash)
 
-    # Pre-reserve exact ALL cols + PARTIAL blocks + 1ch EtOH tip on D2 BEFORE parking waste tips!
-    all_post_bind = full_cols if full_cols > 0 else 0
-    partial_post_bind = (1 if full_cols == 0 else 3) if rem_samples > 0 else 0
-    if full_cols > 0 and not _can_serve_on_d2(all_post_bind, partial_post_bind, 1):
-        _replenish_d2_1000()
-
-    parked_waste: dict[int, protocol_api.Well] = {}
-    held_partial_waste = False
-    for i, (mode, _, clean, _, _) in enumerate(targets):
-        pick_1000(mode)
-        waste_target(clean, BIND_DISCARD_UL, BULK_WASTE_HEIGHT_MM)
-        if mode == "ALL":
-            parked_waste[i] = park_tip()
-        elif full_cols == 0:
-            p8.move_to(waste.top(5))
-            held_partial_waste = True
+        # Step 2: P2 Lysis (Direct D1 Heater-Shaker @ 1000 rpm — stays on D1 for immediate N3 neutralization!)
+    if start_step <= 2 <= end_step:
+        protocol.comment("[STAGE 2/7] Buffer P2 용균 (D1 Heater-Shaker 1000 rpm 진탕)")
+        if p.use_heater_shaker and hs is not None:
+            move_to_d1()
+            dispense_above_all(lambda _: buf_p2, P2_UL, lambda t: t[1])
+            shake_on_d1(None, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead P2 gentle lysis shake on D1 (1000 rpm)")
         else:
+            for mode, crude, _, _, _ in targets:
+                pick_1000(mode)
+                p8.aspirate(P2_UL, buf_p2.bottom(RES_ASPIRATE_MM))
+                p8.dispense(P2_UL, crude.top(-3))
+                mix_well_p8(crude, 5, 250, GENTLE_ASPIRATE_RATE, GENTLE_DISPENSE_RATE, z_mm=2.0)
+                drop_8ch()
+            protocol.delay(seconds=45, msg="DaBead lysis incubation")
+
+        # Step 3: N3 Neutralization (Direct on D1 @ 1000 rpm -> C1)
+    if start_step <= 3 <= end_step:
+        if p.use_heater_shaker and hs is not None: ensure_plate_on("D1")
+        protocol.comment("[STAGE 3/7] Buffer N3 중화 및 C1 마그넷 90초 정제")
+        if p.use_heater_shaker and hs is not None:
+            dispense_above_all(lambda col_idx: buf_n3_wells[min(1, col_idx // 2)], N3_UL, lambda t: t[1])
+            shake_on_d1(mag, p.lysis_shake_rpm, LYSIS_SHAKE_SEC, "DaBead N3 neutralization shake on D1 -> C1")
+        else:
+            for mode, crude, _, _, col_idx in targets:
+                pick_1000(mode)
+                p8.aspirate(N3_UL, buf_n3_wells[min(1, col_idx // 2)].bottom(RES_ASPIRATE_MM))
+                p8.dispense(N3_UL, crude.top(-3))
+                mix_well_p8(crude, 5, 350, GENTLE_ASPIRATE_RATE, GENTLE_DISPENSE_RATE, z_mm=2.0)
+                drop_8ch()
+            protocol.move_labware(plate, mag, use_gripper=True)
+            plate_loc = "C1"
+
+        # Step 4: Cleared lysate transfer
+        protocol.delay(minutes=DEBRIS_SETTLE_MIN, msg="Debris clearing on C1")
+    if start_step <= 4 <= end_step:
+        ensure_plate_on("C1")
+        protocol.comment("[STAGE 4/7] 정제된 상층액 C2 클린 웰 이송 (600 µL)")
+        for mode, crude, clean, _, _ in targets:
+            pick_1000(mode)
+            p8.aspirate(CLEAR_TRANSFER_UL, crude.bottom(CLEAR_HEIGHT_MM))
+            p8.dispense(CLEAR_TRANSFER_UL, clean.top(-3))
+            p8.blow_out()
             drop_8ch()
 
-    # Step 6 & 7: Full-Volume 80% EtOH Wash x2 (A3 50mL Conical Tubes via p1) + Reused Residual Removal
-    protocol.comment("[STAGE 6/7] 80% 에탄올 1·2차 세척·잔량 제거 및 건조")
-    prev_p1_etoh = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
-    etoh_drawn_ml: dict[str, float] = {"A1": 0.0, "A2": 0.0}
+        if p.use_heater_shaker and hs is not None:
+            move_to_d1()
+        else:
+            protocol.move_labware(plate, "C2", use_gripper=True)
+            plate_loc = "C2"
 
-    def _etoh_50ml_z(tube_key: str, draw_ul: float) -> float:
-        etoh_drawn_ml[tube_key] += draw_ul / 1000.0
-        return max(8.0, ETOH_50ML_SAFE_Z_MM - etoh_drawn_ml[tube_key] / 0.6074)
-
-    pick_1000_1ch()
-    try:
-        p1.flow_rate.aspirate = ETOH_ASPIRATE_RATE
-        p1.flow_rate.dispense = ETOH_DISPENSE_RATE
-        p1.flow_rate.blow_out = 250
-        for _ in range(2):
-            p1.aspirate(500, etoh_rack["A1"].bottom(ETOH_50ML_SAFE_Z_MM))
-            protocol.delay(seconds=0.5)
-            p1.dispense(500, etoh_rack["A1"].bottom(ETOH_50ML_SAFE_Z_MM))
-
-        for wash_num in (1, 2):
-            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-                hs.open_labware_latch()
-                protocol.delay(seconds=0.5)
-                protocol.move_labware(plate, hs_adapter, use_gripper=True)
-                hs.close_labware_latch()
-            else:
-                protocol.move_labware(plate, "C2", use_gripper=True)
-            tube_key = "A1" if (wash_num == 1 or n_samples <= 22) else "A2"
-            etoh_tube = etoh_rack[tube_key]
-            for dst_w in clean_sample_wells:
-                if p1.current_volume > 0:
-                    p1.dispense(p1.current_volume, etoh_tube.top(-5))
-                    p1.blow_out(etoh_tube.top(-5))
-                z_asp = _etoh_50ml_z(tube_key, ETOH_DISPENSE_UL)
-                p1.aspirate(ETOH_DISPENSE_UL, etoh_tube.bottom(z_asp))
-                protocol.delay(seconds=0.8)
-                p1.air_gap(ETOH_AIR_GAP_UL)
-                p1.dispense(ETOH_DISPENSE_UL + ETOH_AIR_GAP_UL, dst_w.top(-3))
-                protocol.delay(seconds=0.2)
-                p1.blow_out(dst_w.top(-3))
-                p1.air_gap(ETOH_AIR_GAP_UL)
-            if wash_num == 1:
-                p1.move_to(waste.top(5))
-            else:
-                p1.drop_tip(trash)
-
-            if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-                hs.set_and_wait_for_shake_speed(ETOH_SHAKE_RPM)
-                protocol.delay(seconds=ETOH_SHAKE_SEC, msg=f"DaBead 80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
-                hs.deactivate_shaker()
-                hs.open_labware_latch()
-                protocol.delay(seconds=1.0)
-                protocol.move_labware(plate, mag, use_gripper=True)
-                hs.close_labware_latch()
-            else:
-                protocol.move_labware(plate, mag, use_gripper=True)
-
-            if wash_num == 2 and p.use_heater_shaker and hs is not None:
-                hs.set_target_temperature(56)
-
-            protocol.delay(minutes=ETOH_MAG_MIN, msg=f"DaBead 80% EtOH wash #{wash_num} settling")
-            for i, (mode, _, clean, _, _) in reversed(list(enumerate(targets))):
-                if mode == "PARTIAL":
-                    if not held_partial_waste:
-                        pick_1000("PARTIAL")
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
-                    if wash_num == 2:
-                        protocol.delay(seconds=DRAIN_SEC, msg="Wall drainage before ultra-slow residual removal")
-                        waste_target(
-                            clean,
-                            RESIDUAL_REMOVE_UL,
-                            LOW_VOL_HEIGHT_MM,
-                            asp_rate=LOW_VOL_ASPIRATE_RATE,
-                            post_air_gap_ul=ETOH_AIR_GAP_UL,
-                        )
-                        drop_8ch()
-                        held_partial_waste = False
-                    elif held_partial_waste:
-                        p8.move_to(waste.top(5))
-                    else:
-                        drop_8ch()
-                else:
-                    repick("ALL", parked_waste[i])
-                    waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
-                    parked_waste[i] = park_tip()
-    finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_etoh
-
-    # Pipelined ultra-slow 80 uL residual ethanol removal reusing ALL parked_waste (zero extra tips!)
-    all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
-    if all_indices:
-        rem_drain_s = DRAIN_SEC if len(all_indices) == 1 else max(5, DRAIN_SEC - 8 * (len(all_indices) - 1))
-        protocol.delay(seconds=rem_drain_s, msg="Pipelined wall drainage before ultra-slow residual removal")
-        for i in all_indices:
-            clean = targets[i][2]
-            repick("ALL", parked_waste[i])
-            waste_target(clean, RESIDUAL_REMOVE_UL, LOW_VOL_HEIGHT_MM, asp_rate=LOW_VOL_ASPIRATE_RATE)
-            drop_8ch()
-
-    if p.air_dry_minutes > 0:
-        protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying DaBeads ({p.air_dry_minutes} min)")
-
-    # Step 8: 56C Elution with A2/C4 200uL Precision Tips (p1, auto-swaps C4 only when A2 empty)
-    protocol.comment("[STAGE 7/7] 56°C 가열 용출·2중 자석 정제 및 A1 최종 회수")
-    if p.use_heater_shaker and hs is not None and hs_adapter is not None:
-        hs.open_labware_latch()
-        protocol.delay(seconds=0.5)
-        protocol.move_labware(plate, hs_adapter, use_gripper=True)
-        hs.close_labware_latch()
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
-        p1.flow_rate.aspirate = 60
-        p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
-        p1.flow_rate.blow_out = 30
+        # Step 5: Binding Buffer (1000uL) + DaBead (p1 single 200uL tip from permanent A2!) + D1 @ 1000 rpm
+    if start_step <= 5 <= end_step:
+        ensure_plate_on("D1" if (p.use_heater_shaker and hs is not None) else "C2")
+        protocol.comment("[STAGE 5/7] Binding Buffer + DaBead DNA 결합 및 자석 포집")
+        dispense_above_all(lambda col_idx: bind_wells[min(1, col_idx // 2)], BIND_BUFFER_UL, lambda t: t[2])
+        prev_p1_bead = (p1.flow_rate.aspirate, p1.flow_rate.dispense)
+        max_bead_draw_ul = 100
+        max_samples_per_draw = max(1, max_bead_draw_ul // DABEAD_UL)  # 100 // 30 = 3 samples (90 uL <= 100 uL)
         try:
             pick_200_1ch()
-            disposal_ul = 16
-            max_per_draw = max(1, (200 - disposal_ul) // elution_add_ul) if elution_add_ul <= 90 else 1
-            idx = 0
-            while idx < n_samples:
-                chunk = min(max_per_draw, n_samples - idx)
-                extra = disposal_ul if chunk > 1 else 0
-                p1.aspirate(chunk * elution_add_ul + extra, elution_buf.bottom(RES_ASPIRATE_MM))
+            s_idx = 0
+            while s_idx < n_samples:
+                reps = 10 if s_idx == 0 else 4
+                p1.flow_rate.aspirate = DABEAD_MIX_ASPIRATE_RATE
+                p1.flow_rate.dispense = DABEAD_MIX_DISPENSE_RATE
+                for r_i in range(reps):
+                    if r_i == reps - 1:
+                        p1.flow_rate.aspirate = 60
+                        p1.flow_rate.dispense = 60
+                    p1.aspirate(80, bead_well.bottom(TUBE_ASPIRATE_MM))
+                    p1.dispense(80, bead_well.bottom(TUBE_ASPIRATE_MM), push_out=0)
+                protocol.delay(seconds=0.3)
+                chunk = min(max_samples_per_draw, n_samples - s_idx)  # <= 3 x 30 = 90 uL <= 100 uL
+                p1.flow_rate.aspirate = 60
+                p1.flow_rate.dispense = 100
+                p1.aspirate(chunk * DABEAD_UL, bead_well.bottom(TUBE_ASPIRATE_MM))
                 protocol.delay(seconds=0.5)
                 for k in range(chunk):
-                    p1.dispense(elution_add_ul, clean_sample_wells[idx + k].bottom(ELUTION_NONCONTACT_MM))
-                    if chunk == 1:
-                        p1.blow_out()
-                if extra > 0:
-                    p1.dispense(extra, elution_buf.top(-3))
-                    p1.blow_out()
-                idx += chunk
+                    is_last = k == chunk - 1
+                    p1.dispense(
+                        DABEAD_UL,
+                        clean_sample_wells[s_idx + k].top(-3),
+                        push_out=5 if is_last else 0,
+                    )
+                p1.move_to(clean_sample_wells[s_idx + chunk - 1].top(5))
+                p1.prepare_to_aspirate()
+                s_idx += chunk
             p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
-        hs.wait_for_temperature()
-        hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
-        protocol.delay(minutes=ELUTION_HEAT_MIN, msg="DaBead 56C elution shake on D1 (1200 rpm x 45s)")
-        hs.deactivate_shaker()
-        hs.deactivate_heater()
-        hs.open_labware_latch()
-        protocol.delay(seconds=1.0)
-        protocol.move_labware(plate, mag, use_gripper=True)
-        hs.close_labware_latch()
-    else:
-        protocol.move_labware(plate, "C2", use_gripper=True)
-        prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
-        p1.flow_rate.blow_out = 30
+            p1.flow_rate.aspirate, p1.flow_rate.dispense = prev_p1_bead
+
+        if p.use_heater_shaker and hs is not None:
+            shake_on_d1(mag, BIND_SHAKE_RPM, BIND_SHAKE_SEC, "DaBead DNA binding shake on D1 (1000 rpm) -> C1")
+        else:
+            for mode, _, clean, _, _ in targets:
+                pick_1000(mode)
+                mix_well_p8(clean, 8, 700, MIX_ASPIRATE_RATE, MIX_DISPENSE_RATE, z_mm=2.0)
+                drop_8ch()
+            protocol.move_labware(plate, mag, use_gripper=True)
+            plate_loc = "C1"
+
+        protocol.delay(minutes=BIND_MAG_MIN, msg="DaBead DNA binding collection on C1")
+
+        # Pre-reserve exact ALL cols + PARTIAL blocks + 1ch EtOH tip on D2 BEFORE parking waste tips!
+        all_post_bind = full_cols if full_cols > 0 else 0
+        partial_post_bind = (1 if full_cols == 0 else 3) if rem_samples > 0 else 0
+        if full_cols > 0 and not _can_serve_on_d2(all_post_bind, partial_post_bind, 1):
+            _replenish_d2_1000()
+
+        parked_waste.clear()
+        held_partial_waste = False
+        for i, (mode, _, clean, _, _) in enumerate(targets):
+            pick_1000(mode)
+            waste_target(clean, BIND_DISCARD_UL, BULK_WASTE_HEIGHT_MM)
+            if mode == "ALL":
+                parked_waste[i] = park_tip()
+            elif full_cols == 0:
+                p8.move_to(waste.top(5))
+                held_partial_waste = True
+            else:
+                drop_8ch()
+
+        # Step 6 & 7: Full-Volume 80% EtOH Wash x2 (A3 50mL Conical Tubes via p1) + Reused Residual Removal
+    if start_step <= 6 <= end_step:
+        protocol.comment("[STAGE 6/7] 80% 에탄올 1·2차 세척·잔량 제거 및 건조")
+        prev_p1_etoh = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+        etoh_drawn_ml: dict[str, float] = {"A1": 0.0, "A2": 0.0}
+
+        def _etoh_50ml_z(tube_key: str, draw_ul: float) -> float:
+            etoh_drawn_ml[tube_key] += draw_ul / 1000.0
+            return max(8.0, ETOH_50ML_SAFE_Z_MM - etoh_drawn_ml[tube_key] / 0.6074)
+
+        pick_1000_1ch()
         try:
-            mix_vol = max(10, int(elution_add_ul * 0.7))
-            for dst_w in clean_sample_wells:
-                pick_200_1ch()
-                p1.flow_rate.aspirate = 60
-                p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
-                p1.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
-                p1.dispense(elution_add_ul, dst_w.bottom(1.0))
-                p1.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE * 2
-                p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE * 2
-                for _ in range(6):
-                    p1.aspirate(mix_vol, dst_w.bottom(0.8))
-                    p1.dispense(mix_vol, dst_w.bottom(0.6))
-                p1.blow_out()
-                p1.drop_tip(trash)
+            p1.flow_rate.aspirate = ETOH_ASPIRATE_RATE
+            p1.flow_rate.dispense = ETOH_DISPENSE_RATE
+            p1.flow_rate.blow_out = 250
+            for _ in range(2):
+                p1.aspirate(500, etoh_rack["A1"].bottom(ETOH_50ML_SAFE_Z_MM))
+                protocol.delay(seconds=0.5)
+                p1.dispense(500, etoh_rack["A1"].bottom(ETOH_50ML_SAFE_Z_MM))
+
+            for wash_num in (1, 2):
+                if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                    hs.open_labware_latch()
+                    protocol.delay(seconds=0.5)
+                    protocol.move_labware(plate, hs_adapter, use_gripper=True)
+                    plate_loc = "D1"
+                    hs.close_labware_latch()
+                else:
+                    protocol.move_labware(plate, "C2", use_gripper=True)
+                    plate_loc = "C2"
+                tube_key = "A1" if (wash_num == 1 or n_samples <= 22) else "A2"
+                etoh_tube = etoh_rack[tube_key]
+                for dst_w in clean_sample_wells:
+                    if p1.current_volume > 0:
+                        p1.dispense(p1.current_volume, etoh_tube.top(-5))
+                        p1.blow_out(etoh_tube.top(-5))
+                    z_asp = _etoh_50ml_z(tube_key, ETOH_DISPENSE_UL)
+                    p1.aspirate(ETOH_DISPENSE_UL, etoh_tube.bottom(z_asp))
+                    protocol.delay(seconds=0.8)
+                    p1.air_gap(ETOH_AIR_GAP_UL)
+                    p1.dispense(ETOH_DISPENSE_UL + ETOH_AIR_GAP_UL, dst_w.top(-3))
+                    protocol.delay(seconds=0.2)
+                    p1.blow_out(dst_w.top(-3))
+                    p1.air_gap(ETOH_AIR_GAP_UL)
+                if wash_num == 1:
+                    p1.move_to(waste.top(5))
+                else:
+                    p1.drop_tip(trash)
+
+                if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+                    hs.set_and_wait_for_shake_speed(ETOH_SHAKE_RPM)
+                    protocol.delay(seconds=ETOH_SHAKE_SEC, msg=f"DaBead 80% EtOH Wash #{wash_num} shake on D1 (1000 rpm) -> C1")
+                    hs.deactivate_shaker()
+                    hs.open_labware_latch()
+                    protocol.delay(seconds=1.0)
+                    protocol.move_labware(plate, mag, use_gripper=True)
+                    plate_loc = "C1"
+                    hs.close_labware_latch()
+                else:
+                    protocol.move_labware(plate, mag, use_gripper=True)
+                    plate_loc = "C1"
+
+                if wash_num == 2 and p.use_heater_shaker and hs is not None:
+                    hs.set_target_temperature(56)
+
+                protocol.delay(minutes=ETOH_MAG_MIN, msg=f"DaBead 80% EtOH wash #{wash_num} settling")
+                for i, (mode, _, clean, _, _) in reversed(list(enumerate(targets))):
+                    if mode == "PARTIAL":
+                        if not held_partial_waste:
+                            pick_1000("PARTIAL")
+                        waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
+                        if wash_num == 2:
+                            protocol.delay(seconds=DRAIN_SEC, msg="Wall drainage before ultra-slow residual removal")
+                            waste_target(
+                                clean,
+                                RESIDUAL_REMOVE_UL,
+                                LOW_VOL_HEIGHT_MM,
+                                asp_rate=LOW_VOL_ASPIRATE_RATE,
+                                post_air_gap_ul=ETOH_AIR_GAP_UL,
+                            )
+                            drop_8ch()
+                            held_partial_waste = False
+                        elif held_partial_waste:
+                            p8.move_to(waste.top(5))
+                        else:
+                            drop_8ch()
+                    else:
+                        repick_or_pick_all(i)
+                        waste_target(clean, ETOH_DISCARD_UL, BULK_WASTE_HEIGHT_MM, post_air_gap_ul=ETOH_AIR_GAP_UL)
+                        parked_waste[i] = park_tip()
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
-        protocol.delay(minutes=2.0, msg="DaBead RT elution incubation")
-        protocol.move_labware(plate, mag, use_gripper=True)
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_etoh
 
-    protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final DaBead magnetic separation (90s zero-bead settle)")
+        # Pipelined ultra-slow 80 uL residual ethanol removal reusing ALL parked_waste (zero extra tips!)
+        all_indices = [i for i, t in enumerate(targets) if t[0] == "ALL"]
+        if all_indices:
+            rem_drain_s = DRAIN_SEC if len(all_indices) == 1 else max(5, DRAIN_SEC - 8 * (len(all_indices) - 1))
+            protocol.delay(seconds=rem_drain_s, msg="Pipelined wall drainage before ultra-slow residual removal")
+            for i in all_indices:
+                clean = targets[i][2]
+                repick_or_pick_all(i)
+                waste_target(clean, RESIDUAL_REMOVE_UL, LOW_VOL_HEIGHT_MM, asp_rate=LOW_VOL_ASPIRATE_RATE)
+                drop_8ch()
 
-    # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (A2/C4 200uL Precision)
-    if two_stage_polish:
-        prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
-        p1.flow_rate.aspirate = 10
-        p1.flow_rate.dispense = 20
+        if p.air_dry_minutes > 0:
+            protocol.delay(minutes=p.air_dry_minutes, msg=f"Air-drying DaBeads ({p.air_dry_minutes} min)")
+
+        # Step 8: 56C Elution with A2/C4 200uL Precision Tips (p1, auto-swaps C4 only when A2 empty)
+    if start_step <= 7 <= end_step:
+        protocol.comment("[STAGE 7/7] 56°C 가열 용출·2중 자석 정제 및 A1 최종 회수")
+        if p.use_heater_shaker and hs is not None and hs_adapter is not None:
+            hs.open_labware_latch()
+            protocol.delay(seconds=0.5)
+            protocol.move_labware(plate, hs_adapter, use_gripper=True)
+            plate_loc = "D1"
+            hs.close_labware_latch()
+            prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+            p1.flow_rate.aspirate = 60
+            p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
+            p1.flow_rate.blow_out = 30
+            try:
+                pick_200_1ch()
+                disposal_ul = 16
+                max_per_draw = max(1, (200 - disposal_ul) // elution_add_ul) if elution_add_ul <= 90 else 1
+                idx = 0
+                while idx < n_samples:
+                    chunk = min(max_per_draw, n_samples - idx)
+                    extra = disposal_ul if chunk > 1 else 0
+                    p1.aspirate(chunk * elution_add_ul + extra, elution_buf.bottom(RES_ASPIRATE_MM))
+                    protocol.delay(seconds=0.5)
+                    for k in range(chunk):
+                        p1.dispense(elution_add_ul, clean_sample_wells[idx + k].bottom(ELUTION_NONCONTACT_MM))
+                        if chunk == 1:
+                            p1.blow_out()
+                    if extra > 0:
+                        p1.dispense(extra, elution_buf.top(-3))
+                        p1.blow_out()
+                    idx += chunk
+                p1.drop_tip(trash)
+            finally:
+                p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
+            hs.set_target_temperature(56)
+            hs.wait_for_temperature()
+            hs.set_and_wait_for_shake_speed(ELUTION_SHAKE_RPM)
+            protocol.delay(minutes=ELUTION_HEAT_MIN, msg="DaBead 56C elution shake on D1 (1200 rpm x 45s)")
+            hs.deactivate_shaker()
+            hs.deactivate_heater()
+            hs.open_labware_latch()
+            protocol.delay(seconds=1.0)
+            protocol.move_labware(plate, mag, use_gripper=True)
+            plate_loc = "C1"
+            hs.close_labware_latch()
+        else:
+            protocol.move_labware(plate, "C2", use_gripper=True)
+            plate_loc = "C2"
+            prev_p1_elu = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+            p1.flow_rate.blow_out = 30
+            try:
+                mix_vol = max(10, int(elution_add_ul * 0.7))
+                for dst_w in clean_sample_wells:
+                    pick_200_1ch()
+                    p1.flow_rate.aspirate = 60
+                    p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE
+                    p1.aspirate(elution_add_ul, elution_buf.bottom(RES_ASPIRATE_MM))
+                    p1.dispense(elution_add_ul, dst_w.bottom(1.0))
+                    p1.flow_rate.aspirate = LOW_VOL_ASPIRATE_RATE * 2
+                    p1.flow_rate.dispense = LOW_VOL_DISPENSE_RATE * 2
+                    for _ in range(6):
+                        p1.aspirate(mix_vol, dst_w.bottom(0.8))
+                        p1.dispense(mix_vol, dst_w.bottom(0.6))
+                    p1.blow_out()
+                    p1.drop_tip(trash)
+            finally:
+                p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_elu
+            protocol.delay(minutes=2.0, msg="DaBead RT elution incubation")
+            protocol.move_labware(plate, mag, use_gripper=True)
+            plate_loc = "C1"
+
+        protocol.delay(minutes=ELUTION_MAG_MIN, msg="Final DaBead magnetic separation (90s zero-bead settle)")
+
+        # Step 9: Final Clean DNA Recovery into A1 1.7mL Tubes (A2/C4 200uL Precision)
+        if two_stage_polish:
+            prev_p1_pol = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+            p1.flow_rate.aspirate = 10
+            p1.flow_rate.dispense = 20
+            p1.flow_rate.blow_out = 30
+            try:
+                for s in range(n_samples):
+                    pick_200_1ch()
+                    p1.aspirate(stage1_transfer_ul, clean_sample_wells[s].bottom(LOW_VOL_HEIGHT_MM))
+                    protocol.delay(seconds=1)
+                    p1.dispense(stage1_transfer_ul, polish_sample_wells[s].bottom(1.0))
+                    protocol.delay(seconds=0.2)
+                    p1.blow_out()
+                    p1.drop_tip(trash)
+            finally:
+                p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
+
+            protocol.delay(minutes=POLISH_MAG_MIN, msg=f"Secondary in-plate magnetic bead polish on C1 (45s, {c2_zone_desc})")
+
+            src_wells = polish_sample_wells
+            asp_rate_final = 8
+            final_z_mm = POLISH_FINAL_HEIGHT_MM
+        else:
+            src_wells = clean_sample_wells
+            asp_rate_final = 8
+            final_z_mm = LOW_VOL_HEIGHT_MM
+
+        if n_samples > 12:
+            protocol.pause(
+                f"최종 DNA 회수 직전! A1 펠릿 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
+            )
+            out_tube_wells = tube_wells_ordered
+        else:
+            out_tube_wells = tube_wells_ordered[12:]
+
+        prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
+        p1.flow_rate.aspirate = asp_rate_final
+        p1.flow_rate.dispense = 25
         p1.flow_rate.blow_out = 30
         try:
             for s in range(n_samples):
+                if n_samples > 24 and s == 24:
+                    protocol.pause(
+                        f"1~24번 1.7mL 최종 DNA 회수 완료! A1에 25~{n_samples}번 새 1.7mL 튜브랙을 올리고 Resume을 눌러주세요."
+                    )
+                src_w = src_wells[s]
+                dst_tube = out_tube_wells[s % 24]
                 pick_200_1ch()
-                p1.aspirate(stage1_transfer_ul, clean_sample_wells[s].bottom(LOW_VOL_HEIGHT_MM))
+                p1.aspirate(elution_recovery_ul, src_w.bottom(final_z_mm))
                 protocol.delay(seconds=1)
-                p1.dispense(stage1_transfer_ul, polish_sample_wells[s].bottom(1.0))
+                p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
                 protocol.delay(seconds=0.2)
                 p1.blow_out()
                 p1.drop_tip(trash)
         finally:
-            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1_pol
+            p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
 
-        protocol.delay(minutes=POLISH_MAG_MIN, msg=f"Secondary in-plate magnetic bead polish on C1 (45s, {c2_zone_desc})")
-
-        src_wells = polish_sample_wells
-        asp_rate_final = 8
-        final_z_mm = POLISH_FINAL_HEIGHT_MM
-    else:
-        src_wells = clean_sample_wells
-        asp_rate_final = 8
-        final_z_mm = LOW_VOL_HEIGHT_MM
-
-    if n_samples > 12:
-        protocol.pause(
-            f"최종 DNA 회수 직전! A1 펠릿 튜브랙을 빼고 새 1.7mL 최종 회수 튜브랙(1~{min(24, n_samples)}번, 뚜껑 개방)을 A1에 올린 뒤 Resume을 눌러주세요."
-        )
-        out_tube_wells = tube_wells_ordered
-    else:
-        out_tube_wells = tube_wells_ordered[12:]
-
-    prev_p1 = (p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out)
-    p1.flow_rate.aspirate = asp_rate_final
-    p1.flow_rate.dispense = 25
-    p1.flow_rate.blow_out = 30
-    try:
-        for s in range(n_samples):
-            if n_samples > 24 and s == 24:
-                protocol.pause(
-                    f"1~24번 1.7mL 최종 DNA 회수 완료! A1에 25~{n_samples}번 새 1.7mL 튜브랙을 올리고 Resume을 눌러주세요."
-                )
-            src_w = src_wells[s]
-            dst_tube = out_tube_wells[s % 24]
-            pick_200_1ch()
-            p1.aspirate(elution_recovery_ul, src_w.bottom(final_z_mm))
-            protocol.delay(seconds=1)
-            p1.dispense(elution_recovery_ul, dst_tube.bottom(1.5))
-            protocol.delay(seconds=0.2)
-            p1.blow_out()
+    if is_step_test:
+        if p1.has_tip:
             p1.drop_tip(trash)
-    finally:
-        p1.flow_rate.aspirate, p1.flow_rate.dispense, p1.flow_rate.blow_out = prev_p1
+        if p8.has_tip:
+            drop_8ch()
+        if hs is not None:
+            hs.deactivate_shaker()
+            hs.deactivate_heater()
+        ensure_plate_on("C2")
+        protocol.comment(f"DONE [STEP TEST Stage {start_step}~{end_step}/7 | {n_samples} samples]: tips used {tips_1000_used}x1000uL + {tips_200_used}x200uL.")
+        return
 
     tube_loc = "A1 Cols 4-6 (right half)" if n_samples <= 12 else "A1 clean 1.7mL tubes"
     protocol.comment(

@@ -123,6 +123,8 @@ export const api = {
       batch_mode?: string;
       triggered_by: string;
       checklist_snapshot: Record<string, boolean>;
+      start_step?: number;
+      end_step?: number;
       mock_outcome?: string;
     },
     adminPin: string,

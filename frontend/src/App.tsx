@@ -8,6 +8,7 @@ import {
 } from './components/DeckSetupGuide';
 import { PlateMap96 } from './components/PlateMap96';
 import { RobotErrorCenter, VisualErrorCard } from './components/RobotErrorGuide';
+import { StepTestPanel } from './components/StepTestPanel';
 import type {
   AssayType,
   Batch,
@@ -22,7 +23,7 @@ import type {
   RunRecord,
 } from './types';
 
-type TopTab = 'reservation' | 'quickrun' | 'guide' | 'history';
+type TopTab = 'reservation' | 'quickrun' | 'steptest' | 'guide' | 'history';
 type ReservationSubTab = 'apply' | 'operate';
 
 const QUICK_COUNTS = [1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16];
@@ -1128,6 +1129,58 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleTriggerStepTest = async (payload: {
+    assay_type: AssayType;
+    protocol_id: number;
+    protocol_name: string;
+    sample_count: number;
+    elution_volume_ul: number;
+    pm1_well: string;
+    bead_well: string;
+    start_step: number;
+    end_step: number;
+  }) => {
+    if (runSubmitting) return;
+    setErrorMsg(null);
+    setRunFeedback(null);
+    setRunSubmitting(true);
+    try {
+      localStorage.setItem('opentrons_last_operator', operatorName.trim());
+      await api.triggerQuickRun(
+        {
+          assay_type: payload.assay_type,
+          protocol_id: payload.protocol_id,
+          sample_count: payload.sample_count,
+          elution_volume_ul: payload.elution_volume_ul,
+          pm1_well: payload.pm1_well,
+          bead_well: payload.bead_well,
+          triggered_by: operatorName,
+          checklist_snapshot: { step_test_safety: true },
+          start_step: payload.start_step,
+          end_step: payload.end_step,
+          mock_outcome: isMockEnv ? mockOutcome : undefined,
+        },
+        adminPin,
+      );
+      const rangeText =
+        payload.start_step === payload.end_step
+          ? `Step ${payload.start_step}`
+          : `Step ${payload.start_step}~${payload.end_step}`;
+      const msg = `${isMockEnv ? '가상 로봇(mock-robot)' : 'Opentrons Flex'}로 [단계 테스트 ${rangeText}] 전송 완료! (${payload.protocol_name} · ${payload.sample_count}개 샘플). 상단 [로봇 시작 (Play)] 또는 Flex 화면에서 바로 실행할 수 있습니다.`;
+      setNotice(msg);
+      setRunFeedback({ kind: 'ok', text: msg });
+      setLiveRobotError(null);
+      await refreshCore();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '단계 테스트 전송 실패';
+      setErrorMsg(msg);
+      setRunFeedback({ kind: 'err', text: `단계 테스트 전송 실패: ${msg}` });
+    } finally {
+      setRunSubmitting(false);
+    }
+  };
+
   const handleRunAction = async (runId: number, action: 'play' | 'pause' | 'stop') => {
     if (actionBusy) return;
     setErrorMsg(null);
@@ -1680,6 +1733,12 @@ export const App: React.FC = () => {
           onClick={() => setTab('quickrun')}
         >
           즉시 전송
+        </button>
+        <button
+          className={`tab-btn ${tab === 'steptest' ? 'active' : ''}`}
+          onClick={() => setTab('steptest')}
+        >
+          단계 테스트
         </button>
         <button
           className={`tab-btn ${tab === 'guide' ? 'active' : ''}`}
@@ -3225,6 +3284,26 @@ export const App: React.FC = () => {
             </div>
           </div>
         </>
+      )}
+
+      {tab === 'steptest' && (
+        <StepTestPanel
+          protocols={protocols}
+          operatorName={operatorName}
+          onChangeOperatorName={setOperatorName}
+          pm1Well={pm1Well}
+          beadWell={beadWell}
+          onChangePm1Well={setPm1Well}
+          onChangeBeadWell={setBeadWell}
+          adminPin={adminPin}
+          runSubmitting={runSubmitting}
+          hasActiveRun={Boolean(activeRun)}
+          isMockEnv={isMockEnv}
+          renderAdminPinBar={renderPinBar}
+          renderRobotTargetBanner={renderRobotTargetBanner}
+          renderRunFeedback={renderRunFeedback}
+          onSubmitStepTest={handleTriggerStepTest}
+        />
       )}
     </div>
   );

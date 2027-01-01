@@ -206,6 +206,10 @@ pub struct QuickRunInput {
     pub triggered_by: String,
     pub checklist_snapshot: Value,
     #[serde(default)]
+    pub start_step: Option<i32>,
+    #[serde(default)]
+    pub end_step: Option<i32>,
+    #[serde(default)]
     pub mock_outcome: Option<String>,
 }
 
