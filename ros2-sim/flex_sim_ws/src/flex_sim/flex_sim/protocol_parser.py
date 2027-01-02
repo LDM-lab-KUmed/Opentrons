@@ -44,6 +44,17 @@ class ParsedProtocol:
     raw_errors: list[dict[str, Any]] = field(default_factory=list)
 
 
+def _resolve_opentrons_python() -> str:
+    import os
+    env_py = os.getenv("OPENTRONS_PYTHON", "").strip()
+    if env_py and Path(env_py).exists():
+        return env_py
+    venv_py = Path("/opt/opentrons-venv/bin/python3")
+    if venv_py.exists():
+        return str(venv_py)
+    return sys.executable
+
+
 def run_opentrons_analyze(
     protocol_path: str | Path,
     labware_dir: str | Path | None = None,
@@ -57,7 +68,7 @@ def run_opentrons_analyze(
     with tempfile.TemporaryDirectory(prefix="flex_sim_analyze_") as tmpdir:
         out_json = Path(tmpdir) / "analysis.json"
         cmd = [
-            sys.executable,
+            _resolve_opentrons_python(),
             "-m",
             "opentrons.cli",
             "analyze",

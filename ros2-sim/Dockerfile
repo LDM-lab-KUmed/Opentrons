@@ -7,15 +7,19 @@ ENV ROS_DISTRO=jazzy
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
+    python3-venv \
     python3-colcon-common-extensions \
     ros-jazzy-robot-state-publisher \
     ros-jazzy-foxglove-bridge \
     ros-jazzy-visualization-msgs \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Opentrons Python API/CLI for real protocol 3D command analysis
-# --break-system-packages is required on Ubuntu 24.04 (PEP 668)
-RUN pip3 install --no-cache-dir --break-system-packages opentrons
+# Install Opentrons Python API/CLI in an isolated venv so it never conflicts with
+# Ubuntu 24.04 / ROS Jazzy apt-managed Python packages (packaging, numpy, click, etc.)
+ENV OPENTRONS_PYTHON=/opt/opentrons-venv/bin/python3
+RUN python3 -m venv /opt/opentrons-venv \
+    && /opt/opentrons-venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/opentrons-venv/bin/pip install --no-cache-dir opentrons
 
 WORKDIR /sim_ws
 COPY flex_sim_ws/src /sim_ws/src
