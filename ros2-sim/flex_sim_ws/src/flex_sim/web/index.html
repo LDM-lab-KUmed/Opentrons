@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Opentrons Flex ROS 2 시뮬레이터</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel2: #1e293b;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --magenta: #f43f5e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      font-size: 13px;
+    }
+    header {
+      height: 52px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 14px;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+    }
+    .stage-pill {
+      flex: 1;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      color: #bae6fd;
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .badges { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+    .badge {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .badge.warn { border-color: rgba(251, 191, 36, 0.5); color: var(--amber); }
+    .badge.err { border-color: rgba(248, 113, 113, 0.5); color: var(--red); }
+    .badge.ok { border-color: rgba(52, 211, 153, 0.5); color: var(--green); }
+
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 290px 1fr 370px;
+      min-height: 0;
+    }
+    .col {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .col:last-child { border-right: none; }
+    .col-title {
+      padding: 9px 12px;
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-shrink: 0;
+    }
+
+    /* Left: Stages & Commands */
+    .stage-chips {
+      padding: 8px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      border-bottom: 1px solid var(--border);
+      max-height: 130px;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .stage-chip {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 11px;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .stage-chip:hover { border-color: var(--accent); color: var(--accent); }
+    .cmd-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px;
+    }
+    .cmd-row {
+      padding: 5px 8px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      border: 1px solid transparent;
+      margin-bottom: 2px;
+    }
+    .cmd-row:hover { background: rgba(148, 163, 184, 0.1); }
+    .cmd-row.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .cmd-idx { color: var(--muted); font-family: monospace; width: 32px; flex-shrink: 0; }
+    .cmd-txt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tag {
+      font-size: 10px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .tag.col { background: rgba(248, 113, 113, 0.25); color: var(--red); }
+    .tag.bub { background: rgba(251, 191, 36, 0.25); color: var(--amber); }
+
+    /* Center: 3D Canvas + Transport */
+    .viewport-wrap {
+      flex: 1;
+      position: relative;
+      background: radial-gradient(circle at 50% 35%, #17253a 0%, #0b1120 80%);
+      min-height: 0;
+    }
+    #three-canvas { width: 100%; height: 100%; display: block; }
+    .overlay-info {
+      position: absolute;
+      top: 10px; left: 10px;
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 11px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      pointer-events: none;
+      backdrop-filter: blur(6px);
+    }
+    .overlay-hint {
+      position: absolute;
+      bottom: 10px; right: 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+    .transport {
+      background: var(--panel);
+      border-top: 1px solid var(--border);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .transport-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    button.ctrl {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    button.ctrl:hover { border-color: var(--accent); color: var(--accent); }
+    button.ctrl.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.ctrl.primary:hover { background: #0369a1; }
+    button.ctrl.active-spd { background: rgba(56, 189, 248, 0.22); border-color: var(--accent); color: #fff; }
+    .scrubber { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .frame-label { font-family: monospace; font-size: 12px; color: var(--muted); min-width: 96px; text-align: right; }
+
+    /* Right: Well Liquid Inspector + Warnings */
+    .lw-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 8px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .lw-tab {
+      background: var(--panel2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .lw-tab.active {
+      background: rgba(56, 189, 248, 0.2);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .well-panel {
+      padding: 10px;
+      border-bottom: 1px solid var(--border);
+      overflow-y: auto;
+      max-height: 55%;
+      flex-shrink: 0;
+    }
+    .well-grid-96 {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 3px;
+    }
+    .well-grid-24 {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 5px;
+    }
+    .well-grid-6 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .well-grid-12 {
+      display: grid;
+      grid-template-columns: repeat(12, 1fr);
+      gap: 4px;
+    }
+    .well-grid-1 {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+    .well-cell {
+      position: relative;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      height: 36px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 2px 1px;
+      font-size: 9px;
+    }
+    .well-grid-12 .well-cell { height: 110px; }
+    .well-grid-6 .well-cell { height: 76px; border-radius: 10px; font-size: 11px; }
+    .well-grid-24 .well-cell { height: 48px; border-radius: 7px; font-size: 10px; }
+    .well-grid-1 .well-cell { height: 90px; border-radius: 8px; font-size: 13px; }
+    .well-cell.overflow { border-color: var(--magenta); box-shadow: 0 0 6px var(--magenta); }
+    .well-fill {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      transition: height 0.12s linear;
+      opacity: 0.85;
+    }
+    .well-foam {
+      position: absolute;
+      left: 0; right: 0;
+      background: rgba(255, 255, 255, 0.85);
+      border-top: 1px solid #fff;
+      pointer-events: none;
+    }
+    .well-id, .well-val {
+      position: relative;
+      z-index: 2;
+      text-shadow: 0 1px 3px #000;
+      font-weight: 700;
+    }
+    .well-val { font-size: 8.5px; color: #f8fafc; }
+    .well-grid-6 .well-val, .well-grid-1 .well-val { font-size: 11px; }
+
+    .diag-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .diag-item {
+      background: var(--panel2);
+      border-left: 3px solid var(--amber);
+      border-radius: 5px;
+      padding: 6px 8px;
+      cursor: pointer;
+      font-size: 11.5px;
+      line-height: 1.4;
+    }
+    .diag-item.err { border-left-color: var(--red); }
+    .diag-item:hover { background: #263449; }
+    .diag-head { font-weight: 700; display: flex; justify-content: space-between; margin-bottom: 2px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span class="dot" id="conn-dot"></span>
+      <span>Opentrons Flex ROS 2 시뮬레이터</span>
+    </div>
+    <div class="stage-pill" id="stage-banner">로딩 중...</div>
+    <div class="badges">
+      <span class="badge" id="badge-liq">액체: 0 wells</span>
+      <span class="badge warn" id="badge-bub">버블 리스크: 0</span>
+      <span class="badge ok" id="badge-col">충돌/경고: 0</span>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- Left: Stage Jump + Protocol Commands -->
+    <div class="col">
+      <div class="col-title">
+        <span>프로토콜 단계 &amp; 명령</span>
+        <span id="proto-name" style="font-weight:500;text-transform:none;">-</span>
+      </div>
+      <div class="stage-chips" id="stage-chips"></div>
+      <div class="cmd-list" id="cmd-list"></div>
+    </div>
+
+    <!-- Center: 3D View + Step Controls -->
+    <div class="col" style="border-right:1px solid var(--border);">
+      <div class="viewport-wrap">
+        <canvas id="three-canvas"></canvas>
+        <div class="overlay-info" id="overlay-info">
+          <div><b>명령:</b> -</div>
+          <div><b>마운트:</b> -</div>
+          <div><b>팁 액체:</b> -</div>
+        </div>
+        <div class="overlay-hint">좌드래그: 회전 · 휠: 줌 · 우드래그: 이동 · Space: 재생/정지 · ←/→: 명령 스텝</div>
+      </div>
+
+      <div class="transport">
+        <div class="transport-row">
+          <button class="ctrl" onclick="sendCtrl({action:'step_cmd', delta:-1})">⏮ 이전 명령</button>
+          <button class="ctrl" onclick="sendCtrl({action:'step_frame', delta:-1})">◀ -1F</button>
+          <button class="ctrl primary" id="btn-play" onclick="sendCtrl({action:'toggle'})">⏸ 일시정지</button>
+          <button class="ctrl" onclick="sendCtrl({action:'step_frame', delta:1})">+1F ▶</button>
+          <button class="ctrl" onclick="sendCtrl({action:'step_cmd', delta:1})">다음 명령 ⏭</button>
+          <span style="flex:1"></span>
+          <span style="font-size:11px;color:var(--muted);">속도:</span>
+          <button class="ctrl spd-btn" data-spd="0.25" onclick="setSpeed(0.25)">0.25x</button>
+          <button class="ctrl spd-btn" data-spd="0.5" onclick="setSpeed(0.5)">0.5x</button>
+          <button class="ctrl spd-btn active-spd" data-spd="1" onclick="setSpeed(1)">1x</button>
+          <button class="ctrl spd-btn" data-spd="2" onclick="setSpeed(2)">2x</button>
+          <button class="ctrl spd-btn" data-spd="4" onclick="setSpeed(4)">4x</button>
+        </div>
+        <div class="transport-row">
+          <input type="range" id="scrubber" class="scrubber" min="0" max="100" value="0" />
+          <span class="frame-label" id="frame-label">0 / 0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right: Interactive Well Liquid Inspector + Collision/Bubble List -->
+    <div class="col">
+      <div class="col-title">
+        <span>실시간 웰별 액체 수위 &amp; 거품</span>
+        <span id="selected-lw-meta" style="font-weight:500;text-transform:none;">-</span>
+      </div>
+      <div class="lw-tabs" id="lw-tabs"></div>
+      <div class="well-panel" id="well-panel"></div>
+      <div class="col-title">
+        <span>충돌 &amp; 버블 리스크 (클릭 시 이동)</span>
+        <span id="diag-count">0건</span>
+      </div>
+      <div class="diag-list" id="diag-list"></div>
+    </div>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.164.1/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.1/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const SLOT_ORIGINS = {
+      D1:[0,0], D2:[164,0], D3:[328,0], D4:[492,0],
+      C1:[0,107], C2:[164,107], C3:[328,107], C4:[492,107],
+      B1:[0,214], B2:[164,214], B3:[328,214], B4:[492,214],
+      A1:[0,321], A2:[164,321], A3:[328,321], A4:[492,321],
+    };
+    const S = 0.001; // mm -> meters
+
+    // Three.js Setup (ROS Z-up mapped cleanly via camera.up = (0,0,1))
+    const canvas = document.getElementById('three-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 1, 0.02, 5.0);
+    camera.up.set(0, 0, 1);
+    camera.position.set(0.32, -0.44, 0.56);
+
+    const controls = new OrbitControls(camera, canvas);
+    controls.target.set(0.31, 0.20, 0.08);
+    controls.enableDamping = true;
+    controls.update();
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
+    dirLight.position.set(0.6, -0.4, 1.1);
+    scene.add(dirLight);
+
+    // Deck Plate + Slot Outlines
+    const deckGeo = new THREE.BoxGeometry(0.66, 0.45, 0.018);
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.25 });
+    const deckMesh = new THREE.Mesh(deckGeo, deckMat);
+    deckMesh.position.set(0.31, 0.205, -0.009);
+    scene.add(deckMesh);
+
+    Object.entries(SLOT_ORIGINS).forEach(([slot, [sx, sy]]) => {
+      const box = new THREE.BoxGeometry(0.1278, 0.0855, 0.002);
+      const edges = new THREE.EdgesGeometry(box);
+      const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x64748b }));
+      line.position.set((sx + 63.9) * S, (sy + 42.75) * S, 0.001);
+      scene.add(line);
+    });
+
+    // Gantry & End-effectors
+    const gantryBridge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.036, 0.032),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.5, roughness: 0.4 })
+    );
+    scene.add(gantryBridge);
+
+    const carriage = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.068, 0.064),
+      new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35 })
+    );
+    scene.add(carriage);
+
+    // Left 1ch pipette + tip + inner liquid
+    const leftGroup = new THREE.Group();
+    const leftBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.034, 0.038, 0.13),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3 })
+    );
+    leftBody.position.z = 0.075;
+    leftGroup.add(leftBody);
+    const leftTip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.004, 0.0016, 0.095, 10),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, transparent: true, opacity: 0.45 })
+    );
+    leftTip.rotation.x = Math.PI / 2;
+    leftGroup.add(leftTip);
+    const leftTipLiq = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0032, 0.0014, 0.05, 10),
+      new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.4 })
+    );
+    leftTipLiq.rotation.x = Math.PI / 2;
+    leftGroup.add(leftTipLiq);
+    scene.add(leftGroup);
+
+    // Right 8ch pipette + 8 tip slots + inner liquids
+    const rightGroup = new THREE.Group();
+    const rightBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.036, 0.076, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3 })
+    );
+    rightBody.position.set(0, -0.0315, 0.085);
+    rightGroup.add(rightBody);
+    const rightManifold = new THREE.Mesh(
+      new THREE.BoxGeometry(0.018, 0.072, 0.025),
+      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.4 })
+    );
+    rightManifold.position.set(0, -0.0315, 0.016);
+    rightGroup.add(rightManifold);
+    const rightTips = [];
+    const rightTipLiqs = [];
+    for (let r = 0; r < 8; r++) {
+      const t = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0038, 0.0015, 0.095, 8),
+        new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.45 })
+      );
+      t.rotation.x = Math.PI / 2;
+      t.position.y = -r * 0.009;
+      rightGroup.add(t);
+      rightTips.push(t);
+
+      const tl = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.003, 0.0013, 0.05, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.45 })
+      );
+      tl.rotation.x = Math.PI / 2;
+      tl.position.y = -r * 0.009;
+      rightGroup.add(tl);
+      rightTipLiqs.push(tl);
+    }
+    scene.add(rightGroup);
+
+    // Gripper
+    const gripperGroup = new THREE.Group();
+    const gripBody = new THREE.Mesh(
+      new THREE.BoxGeometry(0.042, 0.06, 0.095),
+      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.35 })
+    );
+    gripBody.position.z = 0.065;
+    gripperGroup.add(gripBody);
+    const jawL = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.05, 0.036), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+    const jawR = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.05, 0.036), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+    jawL.position.set(-0.072, 0, 0.014);
+    jawR.position.set(0.072, 0, 0.014);
+    gripperGroup.add(jawL, jawR);
+    scene.add(gripperGroup);
+
+    // Dynamic groups for labware & 3D liquids
+    const deckItemsGroup = new THREE.Group();
+    const liquidsGroup = new THREE.Group();
+    scene.add(deckItemsGroup);
+    scene.add(liquidsGroup);
+
+    const itemMeshMap = new Map();
+
+    function isLiquidContainer(name) {
+      const ln = (name || '').toLowerCase();
+      return ['deep','reservoir','195ml','tuberack','50ml','wellplate'].some(k => ln.includes(k));
+    }
+
+    function estimateWellXY(loadName, wellName, dims) {
+      const [dx, dy] = dims;
+      const ln = loadName.toLowerCase();
+      if (ln.includes('1_reservoir') || ln.includes('195ml')) return [dx * 0.5, dy * 0.5, 114, 72];
+      const row = Math.max(0, (wellName.charCodeAt(0) - 65));
+      const col = parseInt(wellName.slice(1), 10) || 1;
+      if (ln.includes('12_reservoir')) return [14.38 + (col - 1) * 9.0, dy * 0.5, 7.2, 68];
+      if (ln.includes('6_tuberack') || ln.includes('50ml')) return [28 + (col - 1) * 35, dy - (24 + row * 37), 25, 25];
+      if (ln.includes('24_tuberack') || ln.includes('1.5ml')) return [18.25 + (col - 1) * 19.3, dy - (14.5 + row * 19.3), 9.0, 9.0];
+      return [14.38 + (col - 1) * 9.0, dy - (11.24 + row * 9.0), 7.2, 7.2];
+    }
+
+    function sync3D(state) {
+      const g = state.gantry;
+      gantryBridge.position.set(0.31, g.y_mm * S, 0.33);
+      carriage.position.set(g.x_mm * S, g.y_mm * S, 0.31);
+
+      // Left 1ch
+      leftGroup.position.set((g.x_mm - 27) * S, g.y_mm * S, g.left_z_mm * S);
+      leftTip.visible = g.left_has_tip;
+      if (g.left_has_tip) {
+        const lenM = (g.left_tip_len_mm || 95.6) * S;
+        leftTip.scale.set(1, lenM / 0.095, 1);
+        leftTip.position.z = -lenM * 0.5;
+        const fillRatio = Math.min(1, g.left_tip_ul / (g.left_tip_len_mm < 70 ? 200 : 1000));
+        leftTipLiq.visible = g.left_tip_ul > 1;
+        if (leftTipLiq.visible) {
+          const lh = Math.max(0.008, lenM * 0.72 * fillRatio);
+          leftTipLiq.scale.set(1, lh / 0.05, 1);
+          leftTipLiq.position.z = -lenM + lh * 0.5 + 0.002;
+          leftTipLiq.material.color.set(g.left_tip_color);
+        }
+      } else {
+        leftTipLiq.visible = false;
+      }
+
+      // Right 8ch
+      rightGroup.position.set((g.x_mm + 27) * S, g.y_mm * S, g.right_z_mm * S);
+      const [r0, r1] = g.right_active_rows || [0, 7];
+      const rLenM = (g.right_tip_len_mm || 95.6) * S;
+      const rFill = Math.min(1, g.right_tip_ul / 1000);
+      for (let r = 0; r < 8; r++) {
+        const active = g.right_has_tip && r >= r0 && r <= r1;
+        rightTips[r].visible = active;
+        if (active) {
+          rightTips[r].scale.set(1, rLenM / 0.095, 1);
+          rightTips[r].position.z = -rLenM * 0.5;
+          rightTipLiqs[r].visible = g.right_tip_ul > 1;
+          if (rightTipLiqs[r].visible) {
+            const lh = Math.max(0.008, rLenM * 0.72 * rFill);
+            rightTipLiqs[r].scale.set(1, lh / 0.05, 1);
+            rightTipLiqs[r].position.z = -rLenM + lh * 0.5 + 0.002;
+            rightTipLiqs[r].material.color.set(g.right_tip_color);
+          }
+        } else {
+          rightTipLiqs[r].visible = false;
+        }
+      }
+
+      // Gripper
+      gripperGroup.position.set((g.x_mm + 78) * S, g.y_mm * S, g.gripper_z_mm * S);
+      const jawX = g.gripper_open ? 0.078 : 0.064;
+      jawL.position.x = -jawX;
+      jawR.position.x = jawX;
+
+      // Deck items
+      for (const item of state.items) {
+        let obj = itemMeshMap.get(item.id);
+        const [dx, dy, dz] = item.size_mm;
+        const [ox, oy, oz] = item.origin_mm;
+        if (!obj) {
+          obj = new THREE.Group();
+          if (isLiquidContainer(item.load_name)) {
+            const base = new THREE.Mesh(
+              new THREE.BoxGeometry(dx * S, dy * S, 0.003),
+              new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.5 })
+            );
+            base.position.set(dx * 0.5 * S, dy * 0.5 * S, 0.0015);
+            const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(dx * S, dy * S, dz * S));
+            const wire = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: item.color, transparent: true, opacity: 0.8 }));
+            wire.position.set(dx * 0.5 * S, dy * 0.5 * S, dz * 0.5 * S);
+            obj.add(base, wire);
+          } else {
+            const box = new THREE.Mesh(
+              new THREE.BoxGeometry(dx * S, dy * S, dz * S),
+              new THREE.MeshStandardMaterial({ color: item.color, roughness: 0.45 })
+            );
+            box.position.set(dx * 0.5 * S, dy * 0.5 * S, dz * 0.5 * S);
+            box.name = 'solid';
+            obj.add(box);
+          }
+          deckItemsGroup.add(obj);
+          itemMeshMap.set(item.id, obj);
+        }
+        // Subtle shake vibration on Heater-Shaker
+        let shakeDx = 0;
+        if (item.shake_rpm > 0) shakeDx = Math.sin(performance.now() * 0.05) * 0.002;
+        obj.position.set(ox * S + shakeDx, oy * S, oz * S);
+        const solid = obj.getObjectByName('solid');
+        if (solid) solid.material.color.set(item.color);
+      }
+
+      // Rebuild 3D Liquid & Foam columns cleanly
+      while (liquidsGroup.children.length > 0) {
+        const ch = liquidsGroup.children.pop();
+        ch.geometry.dispose();
+        ch.material.dispose();
+      }
+      for (const item of state.items) {
+        const wells = item.wells || {};
+        const entries = Object.entries(wells);
+        if (!entries.length) continue;
+        const [ox, oy, oz] = item.origin_mm;
+        const [dx, dy, dz] = item.size_mm;
+        const maxDepth = Math.max(12, dz - 5);
+        for (const [wname, w] of entries) {
+          const [wx, wy, sx, sy] = estimateWellXY(item.load_name, wname, [dx, dy, dz]);
+          const hMm = Math.max(1.5, Math.min(1.05, w.pct / 100) * maxDepth);
+          if (w.vol_ul > 0.1) {
+            const geo = w.shape === 'cylinder'
+              ? new THREE.CylinderGeometry(sx * 0.46 * S, sx * 0.46 * S, hMm * S, 12)
+              : new THREE.BoxGeometry(sx * 0.9 * S, sy * 0.9 * S, hMm * S);
+            const mat = new THREE.MeshStandardMaterial({
+              color: w.color,
+              emissive: w.color,
+              emissiveIntensity: w.overflow ? 0.55 : 0.22,
+              transparent: true,
+              opacity: 0.88,
+            });
+            const m = new THREE.Mesh(geo, mat);
+            if (w.shape === 'cylinder') m.rotation.x = Math.PI / 2;
+            m.position.set((ox + wx) * S, (oy + wy) * S, (oz + 2.5 + hMm * 0.5) * S);
+            liquidsGroup.add(m);
+          }
+          if (w.foam > 0.05) {
+            const fh = 2.0 + w.foam * 7.5;
+            const geo = w.shape === 'cylinder'
+              ? new THREE.CylinderGeometry(sx * 0.48 * S, sx * 0.48 * S, fh * S, 12)
+              : new THREE.BoxGeometry(sx * 0.92 * S, sy * 0.92 * S, fh * S);
+            const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.82 });
+            const fm = new THREE.Mesh(geo, mat);
+            if (w.shape === 'cylinder') fm.rotation.x = Math.PI / 2;
+            fm.position.set((ox + wx) * S, (oy + wy) * S, (oz + 2.5 + hMm + fh * 0.5) * S);
+            liquidsGroup.add(fm);
+          }
+        }
+      }
+    }
+
+    function resize() {
+      const rect = canvas.parentElement.getBoundingClientRect();
+      renderer.setSize(rect.width, rect.height, false);
+      camera.aspect = rect.width / Math.max(1, rect.height);
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // ================= UI & ROS 2 Control State =================
+    let meta = null;
+    let selectedLwId = null;
+    let lastActiveCmd = -1;
+    let scrubbing = false;
+
+    window.sendCtrl = async function(payload) {
+      await fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      await pollState();
+    };
+
+    window.setSpeed = function(spd) {
+      document.querySelectorAll('.spd-btn').forEach(b => {
+        b.classList.toggle('active-spd', Number(b.dataset.spd) === spd);
+      });
+      window.sendCtrl({ action: 'set_speed', speed: spd });
+    };
+
+    const scrubber = document.getElementById('scrubber');
+    scrubber.addEventListener('input', () => {
+      scrubbing = true;
+      window.sendCtrl({ action: 'seek_frame', frame: Number(scrubber.value) });
+    });
+    scrubber.addEventListener('change', () => { scrubbing = false; });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.code === 'Space') { e.preventDefault(); window.sendCtrl({ action: 'toggle' }); }
+      if (e.code === 'ArrowRight') { e.preventDefault(); window.sendCtrl({ action: 'step_cmd', delta: 1 }); }
+      if (e.code === 'ArrowLeft') { e.preventDefault(); window.sendCtrl({ action: 'step_cmd', delta: -1 }); }
+    });
+
+    async function loadMeta() {
+      const res = await fetch('/api/meta');
+      meta = await res.json();
+      document.getElementById('proto-name').textContent = meta.protocol_name;
+      scrubber.max = Math.max(0, meta.total_frames - 1);
+
+      // Stage Jump Chips
+      const chips = document.getElementById('stage-chips');
+      chips.innerHTML = '';
+      meta.stages.forEach((st, idx) => {
+        const btn = document.createElement('button');
+        btn.className = 'stage-chip';
+        btn.title = st.label;
+        btn.textContent = st.label.length > 34 ? st.label.slice(0, 34) + '…' : st.label;
+        btn.onclick = () => window.sendCtrl({ action: 'seek_frame', frame: st.frame_idx });
+        chips.appendChild(btn);
+      });
+
+      // Command List
+      const list = document.getElementById('cmd-list');
+      list.innerHTML = '';
+      for (const c of meta.commands) {
+        const row = document.createElement('div');
+        row.className = 'cmd-row';
+        row.id = `cmd-row-${c.command_index}`;
+        row.onclick = () => window.sendCtrl({ action: 'seek_command', command_index: c.command_index });
+        row.innerHTML = `
+          <span class="cmd-idx">#${c.command_index}</span>
+          <span class="cmd-txt" title="${c.summary}">${c.summary}</span>
+          ${c.has_collision ? '<span class="tag col">COL</span>' : ''}
+          ${c.has_bubble ? '<span class="tag bub">BUB</span>' : ''}
+        `;
+        list.appendChild(row);
+      }
+
+      // Diagnostics List (Collisions + Bubbles)
+      const dlist = document.getElementById('diag-list');
+      dlist.innerHTML = '';
+      const totalDiags = meta.collisions.length + meta.bubble_risks.length;
+      document.getElementById('diag-count').textContent = `${totalDiags}건`;
+      for (const c of meta.collisions) {
+        const el = document.createElement('div');
+        el.className = 'diag-item err';
+        el.onclick = () => window.sendCtrl({ action: 'seek_frame', frame: c.frame_idx });
+        el.innerHTML = `<div class="diag-head"><span>🚨 ${c.collision_type} (${c.slot})</span><span>Cmd #${c.command_index}</span></div><div>${c.detail}</div>`;
+        dlist.appendChild(el);
+      }
+      for (const b of meta.bubble_risks) {
+        const el = document.createElement('div');
+        el.className = 'diag-item';
+        el.onclick = () => window.sendCtrl({ action: 'seek_frame', frame: b.frame_idx });
+        el.innerHTML = `<div class="diag-head"><span>🫧 ${b.risk_type} (${b.slot}:${b.well_name})</span><span>Cmd #${b.command_index}</span></div><div>${b.detail}</div>`;
+        dlist.appendChild(el);
+      }
+    }
+
+    function shortLwTab(item) {
+      const ln = item.load_name.toLowerCase();
+      if (ln.includes('deep')) return `${item.slot} 96딥웰`;
+      if (ln.includes('12_reservoir')) return `${item.slot} 12시약`;
+      if (ln.includes('50ml')) return `${item.slot} 50mL EtOH`;
+      if (ln.includes('24_tuberack')) return `${item.slot} 1.7mL튜브`;
+      if (ln.includes('195ml')) return `${item.slot} 폐액통`;
+      return `${item.slot} ${item.load_name.slice(0, 12)}`;
+    }
+
+    function renderWellInspector(state) {
+      const liqItems = state.items.filter(it => isLiquidContainer(it.load_name));
+      if (!liqItems.length) return;
+      if (!selectedLwId || !liqItems.some(i => i.id === selectedLwId)) {
+        const dw = liqItems.find(i => i.load_name.toLowerCase().includes('deep'));
+        selectedLwId = (dw || liqItems[0]).id;
+      }
+
+      const tabsEl = document.getElementById('lw-tabs');
+      tabsEl.innerHTML = '';
+      for (const it of liqItems) {
+        const b = document.createElement('button');
+        b.className = 'lw-tab' + (it.id === selectedLwId ? ' active' : '');
+        const cnt = Object.keys(it.wells || {}).length;
+        b.textContent = `${shortLwTab(it)} (${cnt})`;
+        b.onclick = () => { selectedLwId = it.id; renderWellInspector(state); };
+        tabsEl.appendChild(b);
+      }
+
+      const cur = liqItems.find(i => i.id === selectedLwId);
+      if (!cur) return;
+      document.getElementById('selected-lw-meta').textContent = `${cur.slot} · ${cur.load_name}`;
+
+      const panel = document.getElementById('well-panel');
+      const ln = cur.load_name.toLowerCase();
+      let gridClass = 'well-grid-96';
+      let wellNames = [];
+      if (ln.includes('195ml') || ln.includes('1_reservoir')) {
+        gridClass = 'well-grid-1';
+        wellNames = ['A1'];
+      } else if (ln.includes('12_reservoir')) {
+        gridClass = 'well-grid-12';
+        for (let c = 1; c <= 12; c++) wellNames.push(`A${c}`);
+      } else if (ln.includes('6_tuberack') || ln.includes('50ml')) {
+        gridClass = 'well-grid-6';
+        for (const r of ['A','B']) for (let c = 1; c <= 3; c++) wellNames.push(`${r}${c}`);
+      } else if (ln.includes('24_tuberack') || ln.includes('1.5ml')) {
+        gridClass = 'well-grid-24';
+        for (const r of ['A','B','C','D']) for (let c = 1; c <= 6; c++) wellNames.push(`${r}${c}`);
+      } else {
+        gridClass = 'well-grid-96';
+        for (const r of ['A','B','C','D','E','F','G','H']) for (let c = 1; c <= 12; c++) wellNames.push(`${r}${c}`);
+      }
+
+      const wells = cur.wells || {};
+      const cells = wellNames.map(wn => {
+        const w = wells[wn];
+        if (!w) {
+          return `<div class="well-cell" title="${wn}: 0 uL"><span class="well-id" style="color:#475569">${wn}</span></div>`;
+        }
+        const pct = Math.min(100, Math.max(0, w.pct));
+        const valText = w.vol_ul >= 1000 ? `${(w.vol_ul/1000).toFixed(1)}mL` : `${Math.round(w.vol_ul)}`;
+        const foamH = w.foam > 0.05 ? Math.min(25, Math.round(w.foam * 22)) : 0;
+        const tip = `${wn}: ${w.vol_ul} / ${w.max_vol_ul} uL (${w.pct}%) | 거품: ${w.foam}${w.overflow ? ' [OVERFLOW!]' : ''}`;
+        return `
+          <div class="well-cell ${w.overflow ? 'overflow' : ''}" title="${tip}">
+            <div class="well-fill" style="height:${pct}%;background:${w.color};"></div>
+            ${foamH ? `<div class="well-foam" style="bottom:${pct}%;height:${foamH}%;"></div>` : ''}
+            <span class="well-id">${wn}${w.foam > 0.05 ? '🫧' : ''}</span>
+            <span class="well-val">${valText}</span>
+          </div>
+        `;
+      }).join('');
+      panel.innerHTML = `<div class="${gridClass}">${cells}</div>`;
+    }
+
+    async function pollState() {
+      try {
+        const res = await fetch('/api/state');
+        const st = await res.json();
+
+        document.getElementById('stage-banner').textContent = st.stage || '실행 중';
+        document.getElementById('badge-liq').textContent = `액체: ${st.stats.active_wells} wells (${st.stats.total_liquid_ml} mL)`;
+        document.getElementById('badge-bub').textContent = `버블 리스크: ${st.stats.total_bubbles} (거품 웰 ${st.stats.foamy_wells})`;
+        const colBadge = document.getElementById('badge-col');
+        colBadge.textContent = `충돌/오버플로우: ${st.stats.total_collisions}`;
+        colBadge.className = 'badge ' + (st.stats.total_collisions > 0 ? 'err' : 'ok');
+
+        document.getElementById('btn-play').textContent = st.paused ? '▶ 재생' : '⏸ 일시정지';
+        if (!scrubbing) scrubber.value = st.frame_idx;
+        document.getElementById('frame-label').textContent = `${st.frame_idx + 1} / ${st.total_frames}`;
+
+        const g = st.gantry;
+        document.getElementById('overlay-info').innerHTML = `
+          <div><b>명령 #${st.command_index}:</b> ${st.command_type}</div>
+          <div><b>마운트:</b> ${st.active_mount} (X=${g.x_mm}, Y=${g.y_mm} mm)</div>
+          <div><b>팁 액체:</b> 좌 ${g.left_tip_ul} µL · 우 ${g.right_tip_ul} µL</div>
+        `;
+
+        if (st.command_index !== lastActiveCmd) {
+          const prev = document.getElementById(`cmd-row-${lastActiveCmd}`);
+          if (prev) prev.classList.remove('active');
+          const cur = document.getElementById(`cmd-row-${st.command_index}`);
+          if (cur) {
+            cur.classList.add('active');
+            cur.scrollIntoView({ block: 'nearest' });
+          }
+          lastActiveCmd = st.command_index;
+        }
+
+        sync3D(st);
+        renderWellInspector(st);
+      } catch (err) {
+        console.warn('poll error', err);
+      }
+    }
+
+    await loadMeta();
+    await pollState();
+    setInterval(pollState, 90);
+  </script>
+</body>
+</html>

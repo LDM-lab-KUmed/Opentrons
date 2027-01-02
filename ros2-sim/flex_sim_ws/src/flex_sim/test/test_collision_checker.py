@@ -224,6 +224,30 @@ class TestFlexCollisionChecker(unittest.TestCase):
         rtypes = {b["risk_type"] for b in report["bubble_risks"]}
         self.assertIn("HIGH_DROP_SPLASH", rtypes)
 
+    def test_playback_controller_step_and_state_json(self) -> None:
+        """Verify ROS 2 step-by-step playback controller (pause, step_cmd, seek, well gauges)."""
+        from flex_sim.web_server import SimPlaybackController
+
+        parsed = parse_analysis_json(build_demo_maglisto_analysis(), protocol_name="demo_ctrl")
+        sim = FlexKinematicSimulator(parsed)
+        frames = list(sim.run_frames())
+        ctrl = SimPlaybackController(parsed, frames, sim.collisions, sim.bubble_risks, start_paused=True)
+
+        self.assertTrue(ctrl.paused)
+        c0 = ctrl.get_state_json()["command_index"]
+        ctrl.apply_control({"action": "step_cmd", "delta": 1})
+        c1 = ctrl.get_state_json()["command_index"]
+        self.assertGreater(c1, c0)
+
+        ctrl.apply_control({"action": "step_cmd", "delta": -1})
+        self.assertEqual(ctrl.get_state_json()["command_index"], c0)
+
+        self.assertGreater(len(ctrl.meta_payload["stages"]), 0)
+        self.assertGreater(len(ctrl.meta_payload["commands"]), 5)
+        st = ctrl.get_state_json()
+        self.assertIn("gantry", st)
+        self.assertIn("items", st)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,6 +51,7 @@ class PipetteState:
     active_row_start: int = 0
     active_row_end: int = 0
     primary_row: int = 0
+    carried_liquid_ul: float = 0.0
     carried_liquid_color: tuple[float, float, float, float] | None = None
 
 
@@ -102,6 +103,10 @@ class SimFrame:
     right_tip_length_mm: float
     right_active_rows: tuple[int, int]
     items_snapshot: dict[str, DeckItem]
+    left_tip_liquid_ul: float = 0.0
+    left_tip_liquid_color: tuple[float, float, float, float] | None = None
+    right_tip_liquid_ul: float = 0.0
+    right_tip_liquid_color: tuple[float, float, float, float] | None = None
     new_collisions: list[CollisionEvent] = field(default_factory=list)
     new_bubble_risks: list[BubbleRiskEvent] = field(default_factory=list)
 
@@ -376,6 +381,10 @@ class FlexKinematicSimulator:
             right_tip_length_mm=right_p.tip_length_mm if right_p else 0.0,
             right_active_rows=(right_p.active_row_start, right_p.active_row_end) if right_p else (0, 0),
             items_snapshot=copy.deepcopy(self.items),
+            left_tip_liquid_ul=left_p.carried_liquid_ul if left_p else 0.0,
+            left_tip_liquid_color=left_p.carried_liquid_color if left_p else None,
+            right_tip_liquid_ul=right_p.carried_liquid_ul if right_p else 0.0,
+            right_tip_liquid_color=right_p.carried_liquid_color if right_p else None,
             new_collisions=new_cols,
             new_bubble_risks=new_bubbles,
         )
@@ -570,6 +579,7 @@ class FlexKinematicSimulator:
                     pip.has_tip = True
                     pip.tip_type = ttype
                     pip.tip_length_mm = TIP_LENGTH_MM.get(ttype, 95.6)
+                    pip.carried_liquid_ul = 0.0
                     pip.carried_liquid_color = None
                 elif ctype == "aspirate":
                     vol = float(params.get("volume", 0.0))
@@ -602,6 +612,8 @@ class FlexKinematicSimulator:
 
                         lw.well_volumes_ul[t_well] = new_v
                         pip.carried_liquid_color = lw.well_colors_rgba.get(t_well, lw.default_liquid_color_rgba())
+                    tip_cap = 200.0 if pip.tip_type == "200ul" else 1000.0
+                    pip.carried_liquid_ul = min(tip_cap, pip.carried_liquid_ul + vol)
                     yield self._emit_frame(action, pip.mount, "plunge", target_labware_id=lw_id)
                 elif ctype == "dispense":
                     vol = float(params.get("volume", 0.0))
@@ -665,6 +677,7 @@ class FlexKinematicSimulator:
                                         overlap_box_mm=obox,
                                     )
                                 )
+                    pip.carried_liquid_ul = max(0.0, pip.carried_liquid_ul - vol)
                     yield self._emit_frame(action, pip.mount, "plunge", target_labware_id=lw_id)
                 elif ctype == "blowout":
                     targets = expand_target_wells(
@@ -680,6 +693,7 @@ class FlexKinematicSimulator:
                                         action, lw, t_well, "UNDERWATER_BLOWOUT", 0.55,
                                         f"Blowout executed submerged in {cur_v:.0f} uL liquid (tip z={wz:.1f} mm < meniscus {surf_z:.1f} mm)",
                                     )
+                    pip.carried_liquid_ul = 0.0
                     yield self._emit_frame(action, pip.mount, "plunge", target_labware_id=lw_id)
                 continue
 
@@ -696,6 +710,8 @@ class FlexKinematicSimulator:
                 else:
                     pip.has_tip = False
                     pip.tip_length_mm = 0.0
+                    pip.carried_liquid_ul = 0.0
+                    pip.carried_liquid_color = None
                     yield self._emit_frame(action, pip.mount, "retract")
                 continue
 

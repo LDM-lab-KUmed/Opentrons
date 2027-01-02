@@ -18,25 +18,20 @@ docker compose -f ros2-sim/docker-compose.sim.yml up --build
 
 컨테이너 로그에 아래와 같이 뜨면 준비 완료입니다:
 ```text
-Ready! ... frames, 0 3D collisions detected. Connect Foxglove Studio to ws://localhost:8765
+  -> Dedicated Web Simulator UI: http://localhost:8766
+  -> Foxglove WebSocket Bridge:  ws://localhost:8765
 ```
 
 ---
 
-## 2. Foxglove Studio로 3D 로봇 보기
+## 2. 전용 웹 시뮬레이터 열기 (추천 — 로그인/설정 없음)
 
-1. 웹 브라우저에서 [https://app.foxglove.dev](https://app.foxglove.dev) 접속 (또는 Windows용 Foxglove Desktop 설치)
-2. **Open connection → Foxglove WebSocket** 선택
-3. URL에 `ws://localhost:8765` 입력 후 **Open**
-4. 패널에 **3D** 패널을 추가하고 아래 설정을 켭니다:
-   - **Frame**: `deck_base`
-   - **URDF / Robot Model**: `/robot_description` 활성화 (Opentrons Flex 갠트리·피펫·그리퍼 표시)
-   - **Topics 활성화**:
-     - `/flex_sim/deck_markers` (데크 슬롯 `A1~D4`, 모듈 `D1`/`C1`, 반투명 랩웨어, 장착된 팁)
-     - `/flex_sim/liquid_markers` (**실시간 웰별 3D 액체 수위 + 거품 층** — 흡입/분주·8채널 다중웰·그리퍼 플레이트 이동 연동, 버블 위험 시 수면 위 하얀 거품 층 표시, 넘침 시 마젠타 경고)
-     - `/flex_sim/trajectory_markers` (피펫/그리퍼 3D 이동 궤적)
-     - `/flex_sim/collision_markers` (충돌 발생 시 빨간색 3D 박스 강조)
-5. **Raw Messages** 패널을 하나 더 열어 `/flex_sim/status` 토픽을 구독하면 현재 진행 중인 단계(STAGE), 액체가 담긴 웰 수(`active_liquid_wells`), 거품 발생 웰 수(`foamy_wells`), 총 액체량(`total_liquid_ml`), 충돌 및 버블 리스크 카운트를 실시간으로 볼 수 있습니다.
+1. 브라우저에서 **`http://localhost:8766`** 접속
+2. 바로 사용할 수 있는 기능:
+   - **왼쪽 패널**: STAGE 1~8 바로 점프 버튼 + 전체 프로토콜 명령 리스트 (클릭 시 즉시 이동)
+   - **가운데 3D 뷰 + 컨트롤 바**: `⏮ 이전 명령 / ▶ 재생 / ⏸ 일시정지 / ⏭ 다음 명령`, 타임라인 슬라이더, `0.25x~4x` 배속, 팁 내부 액체 표시 (`Space`: 재생/정지, `←/→`: 명령 스텝)
+   - **오른쪽 웰 수위 패널**: `96딥웰 / 12시약 / 50mL EtOH / 1.7mL튜브 / 폐액통` 탭별 **정확한 µL 수치·수위 게이지·거품(`🫧`)·넘침 경고** + 충돌/버블 목록 클릭 이동
+3. *(선택)* 같은 시점에 Foxglove Studio(`ws://localhost:8765`)를 함께 열어두면, 웹 UI에서 일시정지·스텝 이동할 때 Foxglove 3D도 실시간으로 똑같이 동기화됩니다.
 
 ---
 

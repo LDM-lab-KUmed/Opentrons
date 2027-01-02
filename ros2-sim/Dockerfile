@@ -29,7 +29,7 @@ RUN /bin/bash -c "source /opt/ros/jazzy/setup.bash && colcon build --symlink-ins
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-EXPOSE 8765
+EXPOSE 8765 8766
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["ros2", "launch", "flex_sim", "flex_sim.launch.py"]

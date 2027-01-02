@@ -6,8 +6,10 @@ services:
     container_name: opentrons-flex-ros2-sim
     ports:
       - "8765:8765" # Foxglove Studio WebSocket Bridge
+      - "8766:8766" # Dedicated Opentrons Flex Web Simulator UI
     environment:
       - TZ=Asia/Seoul
+      - SIM_WEB_PORT=8766
       - SIM_PROTOCOL_PATH=/workspace/protocols/maglisto_k3601_flex_v27.py
       - SIM_LABWARE_DIR=/workspace/labware
       - SIM_SAMPLE_COUNT=4

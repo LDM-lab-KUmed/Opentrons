@@ -16,6 +16,7 @@ import os
 from collections import deque
 
 import rclpy
+from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import Point
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
@@ -41,6 +42,7 @@ from .protocol_parser import (
     load_protocol_for_sim,
     parse_analysis_json,
 )
+from .web_server import SimPlaybackController, start_web_ui_server
 
 
 class FlexTrajectoryPlayerNode(Node):
@@ -54,6 +56,7 @@ class FlexTrajectoryPlayerNode(Node):
         self.declare_parameter("loop", os.getenv("SIM_LOOP", "true").lower() == "true")
         self.declare_parameter("tube_lid_margin_mm", float(os.getenv("SIM_TUBE_LID_MARGIN_MM", "0.0")))
         self.declare_parameter("near_miss_mm", float(os.getenv("SIM_NEAR_MISS_MM", "0.0")))
+        self.declare_parameter("web_port", int(os.getenv("SIM_WEB_PORT", "8766")))
 
         proto_path = self.get_parameter("protocol_path").get_parameter_value().string_value
         lw_dir = self.get_parameter("labware_dir").get_parameter_value().string_value or None
@@ -62,6 +65,7 @@ class FlexTrajectoryPlayerNode(Node):
         self.loop = self.get_parameter("loop").get_parameter_value().bool_value
         tube_lid_margin_mm = self.get_parameter("tube_lid_margin_mm").get_parameter_value().double_value
         near_miss_mm = self.get_parameter("near_miss_mm").get_parameter_value().double_value
+        web_port = self.get_parameter("web_port").get_parameter_value().integer_value
 
         self.get_logger().info(f"Loading protocol for ROS 2 simulation: {proto_path or '(built-in demo)'}")
         if proto_path and os.path.exists(proto_path):
@@ -80,7 +84,7 @@ class FlexTrajectoryPlayerNode(Node):
             )
 
         self.near_miss_mm = near_miss_mm
-        self._build_frames()
+        self._build_frames(playback_hz)
 
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
         self.deck_pub = self.create_publisher(MarkerArray, "/flex_sim/deck_markers", 10)
@@ -89,36 +93,53 @@ class FlexTrajectoryPlayerNode(Node):
         self.col_pub = self.create_publisher(MarkerArray, "/flex_sim/collision_markers", 10)
         self.status_pub = self.create_publisher(String, "/flex_sim/status", 10)
 
-        self.frame_idx = 0
         self.trail: deque[tuple[float, float, float]] = deque(maxlen=250)
         self.accumulated_collisions: list[CollisionEvent] = []
         self.accumulated_bubble_risks = 0
+        self._last_frame_idx = -1
+
+        # Start dedicated Web Simulator & ROS 2 Step Controller UI
+        from pathlib import Path
+        try:
+            html_path = Path(get_package_share_directory("flex_sim")) / "web" / "index.html"
+        except Exception:
+            html_path = Path(__file__).resolve().parents[1] / "web" / "index.html"
+        self.web_server = start_web_ui_server(self.controller, html_path, host="0.0.0.0", port=web_port)
 
         self.timer = self.create_timer(1.0 / playback_hz, self._on_tick)
         self.get_logger().info(
             f"Ready! {len(self.frames)} frames, {self.total_collisions} 3D collisions, "
-            f"{self.total_bubble_risks} bubble risks detected. Connect Foxglove Studio to ws://localhost:8765"
+            f"{self.total_bubble_risks} bubble risks detected.\n"
+            f"  -> Dedicated Web Simulator UI: http://localhost:{web_port}\n"
+            f"  -> Foxglove WebSocket Bridge:  ws://localhost:8765"
         )
 
-    def _build_frames(self) -> None:
+    @property
+    def frame_idx(self) -> int:
+        return self.controller.frame_idx
+
+    def _build_frames(self, playback_hz: float) -> None:
         sim = FlexKinematicSimulator(self.parsed, near_miss_margin_mm=self.near_miss_mm)
         self.frames: list[SimFrame] = list(sim.run_frames())
         self.total_collisions = len(sim.collisions)
         self.total_bubble_risks = len(sim.bubble_risks)
         if not self.frames:
             raise RuntimeError("No simulation frames generated from protocol.")
+        self.controller = SimPlaybackController(
+            parsed=self.parsed,
+            frames=self.frames,
+            collisions=sim.collisions,
+            bubble_risks=sim.bubble_risks,
+            base_hz=playback_hz,
+            start_paused=False,
+        )
 
     def _on_tick(self) -> None:
-        if self.frame_idx >= len(self.frames):
-            if self.loop:
-                self.frame_idx = 0
-                self.trail.clear()
-                self.accumulated_collisions.clear()
-                self.accumulated_bubble_risks = 0
-            else:
-                self.frame_idx = len(self.frames) - 1
-
-        frame = self.frames[self.frame_idx]
+        frame = self.controller.advance_tick(loop=self.loop)
+        cur_idx = self.controller.frame_idx
+        if cur_idx < self._last_frame_idx or abs(cur_idx - self._last_frame_idx) > 20:
+            self.trail.clear()
+        self._last_frame_idx = cur_idx
         now = self.get_clock().now().to_msg()
 
         # 1. Publish JointStates for URDF robot_state_publisher
@@ -170,8 +191,10 @@ class FlexTrajectoryPlayerNode(Node):
         status_msg.data = json.dumps(
             {
                 "protocol": self.parsed.protocol_name,
-                "frame": self.frame_idx + 1,
+                "frame": cur_idx + 1,
                 "total_frames": len(self.frames),
+                "paused": self.controller.paused,
+                "speed": self.controller.speed,
                 "command_index": frame.command_index,
                 "command_type": frame.command_type,
                 "stage": frame.stage_comment,
@@ -187,8 +210,6 @@ class FlexTrajectoryPlayerNode(Node):
             ensure_ascii=False,
         )
         self.status_pub.publish(status_msg)
-
-        self.frame_idx += 1
 
     @staticmethod
     def _make_wireframe_box_points(cx: float, cy: float, cz: float, dx: float, dy: float, dz: float) -> list[Point]:
