@@ -147,6 +147,31 @@ class FlexKinematicSimulator:
             "right": None,
             "gripper": None,
         }
+        self._preseed_reagent_wells()
+
+    def _preseed_reagent_wells(self) -> None:
+        """Pre-fill reagent/source wells (A3 EtOH, C3 reagents, A1 PM1/beads) that are aspirated
+        before any dispense if the protocol did not explicitly call load_liquid()."""
+        dispensed_before_asp: set[tuple[str, str]] = set()
+        for action in self.parsed.actions:
+            ctype = action.command_type
+            params = action.params
+            lw_id = str(params.get("labwareId", ""))
+            wname = str(params.get("wellName", ""))
+            if not lw_id or not wname or lw_id not in self.items:
+                continue
+            lw = self.items[lw_id]
+            if ctype == "dispense":
+                dispensed_before_asp.add((lw_id, wname))
+            elif ctype == "aspirate":
+                if (lw_id, wname) in dispensed_before_asp:
+                    continue
+                if wname in lw.well_volumes_ul:
+                    continue
+                _, _, _, _, _, seed_vol = get_well_liquid_spec(lw, wname)
+                if seed_vol > 0.0:
+                    lw.well_volumes_ul[wname] = seed_vol
+                    lw.well_colors_rgba.setdefault(wname, lw.default_liquid_color_rgba())
 
     def _deck_max_z_mm(self, exclude_ids: set[str] | None = None) -> float:
         exclude_ids = exclude_ids or set()

@@ -145,11 +145,11 @@ class FlexTrajectoryPlayerNode(Node):
         ]
         self.joint_pub.publish(js)
 
-        # 2. Publish Deck Slots + Labware + Active Tips Markers
-        self._publish_deck_markers(frame, now)
-
-        # 3. Publish Real-Time Per-Well Liquid Level & Foam Cap Markers
+        # 2. Publish Real-Time Per-Well Liquid Level & Foam Cap Markers
         active_wells, total_ul, foamy_wells = self._publish_liquid_markers(frame, now)
+
+        # 3. Publish Deck Slots + Wireframe Labware + Active Tips + Floating 3D Stage HUD
+        self._publish_deck_markers(frame, now, active_wells, foamy_wells, total_ul)
 
         # 4. Publish 3D Motion Trail
         self._publish_trail_marker(frame, now)
@@ -190,9 +190,96 @@ class FlexTrajectoryPlayerNode(Node):
 
         self.frame_idx += 1
 
-    def _publish_deck_markers(self, frame: SimFrame, stamp) -> None:
+    @staticmethod
+    def _make_wireframe_box_points(cx: float, cy: float, cz: float, dx: float, dy: float, dz: float) -> list[Point]:
+        """Return 24 Points (12 line segments) forming a 3D wireframe box in meters."""
+        x0, x1 = mm_to_m(cx - dx * 0.5), mm_to_m(cx + dx * 0.5)
+        y0, y1 = mm_to_m(cy - dy * 0.5), mm_to_m(cy + dy * 0.5)
+        z0, z1 = mm_to_m(cz - dz * 0.5), mm_to_m(cz + dz * 0.5)
+        c = [
+            Point(x=x0, y=y0, z=z0), Point(x=x1, y=y0, z=z0),
+            Point(x=x1, y=y1, z=z0), Point(x=x0, y=y1, z=z0),
+            Point(x=x0, y=y0, z=z1), Point(x=x1, y=y0, z=z1),
+            Point(x=x1, y=y1, z=z1), Point(x=x0, y=y1, z=z1),
+        ]
+        edges = [
+            (0, 1), (1, 2), (2, 3), (3, 0),
+            (4, 5), (5, 6), (6, 7), (7, 4),
+            (0, 4), (1, 5), (2, 6), (3, 7),
+        ]
+        pts: list[Point] = []
+        for a, b in edges:
+            pts.append(c[a])
+            pts.append(c[b])
+        return pts
+
+    @staticmethod
+    def _is_liquid_container(load_name: str) -> bool:
+        ln = load_name.lower()
+        return any(k in ln for k in ("deep", "reservoir", "195ml", "tuberack", "50ml", "wellplate"))
+
+    @staticmethod
+    def _short_item_label(item) -> str:
+        ln = item.load_name.lower()
+        if "heatershaker" in ln:
+            latch = "OPEN" if item.latch_open else "LOCK"
+            return f"HS {item.target_temp_c:.0f}C | {item.shake_rpm}rpm [{latch}]"
+        if "magnetic" in ln:
+            return "MagBlock"
+        if "50ml" in ln:
+            return "50mL EtOH"
+        if "195ml" in ln:
+            return "Waste"
+        if "12_reservoir" in ln:
+            return "Reagents"
+        if "deep" in ln:
+            return "96 DeepWell"
+        if "24_tuberack" in ln:
+            return "1.7mL Tubes"
+        if "1000ul" in ln and "tiprack" in ln:
+            return "1000uL Tips"
+        if "200ul" in ln and "tiprack" in ln:
+            return "200uL Tips"
+        if item.kind == "trash":
+            return "Trash"
+        return ""
+
+    def _publish_deck_markers(
+        self,
+        frame: SimFrame,
+        stamp,
+        active_wells: int = 0,
+        foamy_wells: int = 0,
+        total_ul: float = 0.0,
+    ) -> None:
         ma = MarkerArray()
         mid = 0
+
+        # Floating 3D Stage & Telemetry HUD above the back of the deck
+        pct = int(round(100.0 * (self.frame_idx + 1) / max(1, len(self.frames))))
+        stage_line = frame.stage_comment or "Running protocol..."
+        hud_text = (
+            f"{stage_line}\n"
+            f"Progress: {pct}% (Cmd {frame.command_index}/{len(self.parsed.actions)} | {frame.command_type} | {frame.active_mount})\n"
+            f"Liquid: {active_wells} wells ({total_ul / 1000.0:.1f} mL) | Foam: {foamy_wells} | "
+            f"Collisions: {len(self.accumulated_collisions)} | Bubbles: {self.accumulated_bubble_risks}"
+        )
+        hud = Marker()
+        hud.header.frame_id = "deck_base"
+        hud.header.stamp = stamp
+        hud.ns = "hud_banner"
+        hud.id = mid
+        mid += 1
+        hud.type = Marker.TEXT_VIEW_FACING
+        hud.action = Marker.ADD
+        hud.pose.position.x = 0.31
+        hud.pose.position.y = 0.44
+        hud.pose.position.z = 0.45
+        hud.pose.orientation.w = 1.0
+        hud.scale.z = 0.022
+        hud.color = ColorRGBA(r=1.0, g=0.96, b=0.72, a=1.0)
+        hud.text = hud_text
+        ma.markers.append(hud)
 
         # Slot outline labels (A1..D4)
         for slot_name, (sx, sy, sz) in SLOT_ORIGINS_MM.items():
@@ -245,23 +332,77 @@ class FlexTrajectoryPlayerNode(Node):
                 dx, dy, dz = box.size
 
             r, g, b, a = item.color_rgba()
-            m = Marker()
-            m.header.frame_id = "deck_base"
-            m.header.stamp = stamp
-            m.ns = "deck_items"
-            m.id = mid
-            mid += 1
-            m.type = Marker.CUBE
-            m.action = Marker.ADD
-            m.pose.position.x = mm_to_m(cx)
-            m.pose.position.y = mm_to_m(cy)
-            m.pose.position.z = mm_to_m(cz)
-            m.pose.orientation.w = 1.0
-            m.scale.x = mm_to_m(dx)
-            m.scale.y = mm_to_m(dy)
-            m.scale.z = mm_to_m(dz)
-            m.color = ColorRGBA(r=r, g=g, b=b, a=a)
-            ma.markers.append(m)
+
+            if self._is_liquid_container(item.load_name):
+                # Render thin solid floor + crisp 3D wireframe cage so internal liquid columns are 100% visible!
+                base = Marker()
+                base.header.frame_id = "deck_base"
+                base.header.stamp = stamp
+                base.ns = "deck_items"
+                base.id = mid
+                mid += 1
+                base.type = Marker.CUBE
+                base.action = Marker.ADD
+                base.pose.position.x = mm_to_m(cx)
+                base.pose.position.y = mm_to_m(cy)
+                base.pose.position.z = mm_to_m(cz - dz * 0.5 + 1.5)
+                base.pose.orientation.w = 1.0
+                base.scale.x = mm_to_m(dx)
+                base.scale.y = mm_to_m(dy)
+                base.scale.z = 0.003
+                base.color = ColorRGBA(r=r, g=g, b=b, a=0.75)
+                ma.markers.append(base)
+
+                wire = Marker()
+                wire.header.frame_id = "deck_base"
+                wire.header.stamp = stamp
+                wire.ns = "deck_items"
+                wire.id = mid
+                mid += 1
+                wire.type = Marker.LINE_LIST
+                wire.action = Marker.ADD
+                wire.pose.orientation.w = 1.0
+                wire.scale.x = 0.0022
+                wire.color = ColorRGBA(r=r, g=g, b=b, a=0.85)
+                wire.points = self._make_wireframe_box_points(cx, cy, cz, dx, dy, dz)
+                ma.markers.append(wire)
+            else:
+                m = Marker()
+                m.header.frame_id = "deck_base"
+                m.header.stamp = stamp
+                m.ns = "deck_items"
+                m.id = mid
+                mid += 1
+                m.type = Marker.CUBE
+                m.action = Marker.ADD
+                m.pose.position.x = mm_to_m(cx)
+                m.pose.position.y = mm_to_m(cy)
+                m.pose.position.z = mm_to_m(cz)
+                m.pose.orientation.w = 1.0
+                m.scale.x = mm_to_m(dx)
+                m.scale.y = mm_to_m(dy)
+                m.scale.z = mm_to_m(dz)
+                m.color = ColorRGBA(r=r, g=g, b=b, a=a)
+                ma.markers.append(m)
+
+            tag = self._short_item_label(item)
+            if tag:
+                tlbl = Marker()
+                tlbl.header.frame_id = "deck_base"
+                tlbl.header.stamp = stamp
+                tlbl.ns = "item_labels"
+                tlbl.id = mid
+                mid += 1
+                tlbl.type = Marker.TEXT_VIEW_FACING
+                tlbl.action = Marker.ADD
+                tlbl.pose.position.x = mm_to_m(cx)
+                tlbl.pose.position.y = mm_to_m(cy - dy * 0.45)
+                tlbl.pose.position.z = mm_to_m(cz + dz * 0.5 + 8.0)
+                tlbl.pose.orientation.w = 1.0
+                tlbl.scale.z = 0.013
+                tlbl.color = ColorRGBA(r=0.92, g=0.96, b=1.0, a=0.92)
+                tlbl.text = tag
+                ma.markers.append(tlbl)
 
         # Attached pipette tips (Left 1ch & Right 8ch active rows)
         if frame.left_has_tip and frame.left_tip_length_mm > 0:
