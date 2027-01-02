@@ -468,3 +468,47 @@ async def trigger_mock_error(run_id: str, body: TriggerErrorRequest) -> JSONResp
     if body.targetStatus == "failed":
         run["completedAt"] = utc_now_iso()
     return JSONResponse({"data": err, "runStatus": run["status"]})
+
+
+@app.post("/camera/picture")
+async def capture_mock_camera_picture(
+    opentrons_version: str | None = Header(default=None, alias="Opentrons-Version"),
+):
+    """Simulates Opentrons Flex POST /camera/picture for local tip-rack camera inspection."""
+    from fastapi.responses import Response
+
+    require_opentrons_version(opentrons_version)
+    ts = utc_now_iso()[:19].replace("T", " ") + " UTC"
+    # Clean synthetic top-down Flex deck snapshot showing D2 (1000 uL) and A2 (200 uL) tip racks
+    dots_d2 = []
+    for c in range(12):
+        for r in range(8):
+            cx = 72 + c * 22
+            cy = 110 + r * 22
+            present = c >= 3
+            fill = "#38bdf8" if present else "#1e293b"
+            stroke = "#bae6fd" if present else "#475569"
+            dots_d2.append(f'<circle cx="{cx}" cy="{cy}" r="7" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>')
+    dots_a2 = []
+    for c in range(12):
+        for r in range(8):
+            cx = 412 + c * 22
+            cy = 110 + r * 22
+            present = c >= 2
+            fill = "#facc15" if present else "#1e293b"
+            stroke = "#fef08a" if present else "#475569"
+            dots_a2.append(f'<circle cx="{cx}" cy="{cy}" r="6.5" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>')
+
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="720" height="320" viewBox="0 0 720 320">
+      <rect width="720" height="320" fill="#0f172a"/>
+      <rect x="20" y="16" width="680" height="34" rx="6" fill="#1e293b"/>
+      <text x="34" y="38" fill="#e2e8f0" font-family="sans-serif" font-size="14" font-weight="bold">Opentrons Flex Deck Camera Snapshot (Mock) — {ts}</text>
+      <rect x="44" y="66" width="298" height="224" rx="10" fill="#111827" stroke="#38bdf8" stroke-width="2"/>
+      <text x="58" y="90" fill="#7dd3fc" font-family="sans-serif" font-size="13" font-weight="bold">Slot D2 · 1000 uL Filter Tips (72/96 present)</text>
+      {"".join(dots_d2)}
+      <rect x="384" y="66" width="298" height="224" rx="10" fill="#111827" stroke="#facc15" stroke-width="2"/>
+      <text x="398" y="90" fill="#fde047" font-family="sans-serif" font-size="13" font-weight="bold">Slot A2 · 200 uL Filter Tips (80/96 present)</text>
+      {"".join(dots_a2)}
+    </svg>"""
+    return Response(content=svg.encode("utf-8"), media_type="image/svg+xml")
+

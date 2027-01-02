@@ -503,4 +503,36 @@ impl RobotClient {
         let body: Value = resp.json().await.unwrap_or_else(|_| json!({"data": []}));
         Ok(body["data"].as_array().cloned().unwrap_or_default())
     }
+
+    /// Captures a single on-demand snapshot from the Opentrons Flex built-in deck camera
+    /// (`POST /camera/picture`) so operators can visually inspect remaining tips without streaming video.
+    pub async fn capture_camera_picture(&self) -> Result<(Vec<u8>, String), String> {
+        let url = format!("{}/camera/picture", self.current_url());
+        let resp = self
+            .http
+            .post(&url)
+            .timeout(Duration::from_secs(12))
+            .header("Opentrons-Version", &self.opentrons_version)
+            .send()
+            .await
+            .map_err(|e| format!("POST /camera/picture failed: {}", e))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let txt = resp.text().await.unwrap_or_default();
+            return Err(format!("Flex camera status {}: {}", status, txt));
+        }
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("image/jpeg")
+            .to_string();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("camera image read error: {}", e))?
+            .to_vec();
+        Ok((bytes, content_type))
+    }
 }

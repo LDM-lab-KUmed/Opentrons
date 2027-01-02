@@ -550,6 +550,41 @@ export const TipRackPlanner: React.FC<Props> = ({
   const [showRequiredGuide, setShowRequiredGuide] = useState(true);
   const [showBottomCandidates, setShowBottomCandidates] = useState(false);
   const [showTipLogs, setShowTipLogs] = useState(false);
+  const [showCameraPanel, setShowCameraPanel] = useState(false);
+  const [cameraImgUrl, setCameraImgUrl] = useState<string | null>(null);
+  const [cameraLoading, setCameraLoading] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraCapturedAt, setCameraCapturedAt] = useState<string | null>(null);
+
+  const handleCaptureCamera = useCallback(async () => {
+    setShowCameraPanel(true);
+    setCameraLoading(true);
+    setCameraError(null);
+    try {
+      const resp = await fetch(`/api/robot/camera/snapshot?t=${Date.now()}`, { cache: 'no-store' });
+      if (!resp.ok) {
+        let msg = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson?.error) msg = errJson.error;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      setCameraImgUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return objUrl;
+      });
+      setCameraCapturedAt(new Date().toLocaleTimeString('ko-KR'));
+    } catch (e) {
+      setCameraError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setCameraLoading(false);
+    }
+  }, []);
   const [selectedTipRunIds, setSelectedTipRunIds] = useState<number[]>([]);
 
   const dragRef = useRef<{ rack: 'd2' | 'a2'; value: boolean } | null>(null);
@@ -1095,6 +1130,32 @@ export const TipRackPlanner: React.FC<Props> = ({
           <button
             type="button"
             className="btn"
+            style={{
+              padding: '4px 10px',
+              fontSize: 11.5,
+              background: showCameraPanel ? '#0284c7' : '#e0f2fe',
+              color: showCameraPanel ? '#ffffff' : '#0369a1',
+              borderColor: '#7dd3fc',
+              fontWeight: 600,
+            }}
+            disabled={cameraLoading}
+            onClick={() => {
+              if (showCameraPanel && cameraImgUrl) {
+                setShowCameraPanel(false);
+              } else {
+                void handleCaptureCamera();
+              }
+            }}
+          >
+            {cameraLoading
+              ? '📷 촬영 중...'
+              : showCameraPanel
+                ? '📷 카메라 닫기'
+                : '📷 카메라로 팁 확인'}
+          </button>
+          <button
+            type="button"
+            className="btn"
             style={{ padding: '4px 9px', fontSize: 11.5 }}
             onClick={() => setShowTipLogs((v) => !v)}
           >
@@ -1102,6 +1163,73 @@ export const TipRackPlanner: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {showCameraPanel && (
+        <div
+          style={{
+            margin: '10px 0 12px',
+            padding: 12,
+            borderRadius: 10,
+            border: '1px solid #7dd3fc',
+            background: '#f0f9ff',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: '#0c4a6e' }}>
+              📷 Opentrons Flex 데크 카메라 단발 촬영 — 실제 남은 팁 눈으로 확인
+              {cameraCapturedAt && (
+                <span style={{ fontWeight: 500, color: '#0369a1', marginLeft: 8, fontSize: 11.5 }}>
+                  (촬영 시각: {cameraCapturedAt})
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 9px', fontSize: 11.5 }}
+                disabled={cameraLoading}
+                onClick={() => void handleCaptureCamera()}
+              >
+                🔄 다시 촬영
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 9px', fontSize: 11.5 }}
+                onClick={() => setShowCameraPanel(false)}
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+          {cameraError ? (
+            <div style={{ fontSize: 12, color: '#b91c1c', background: '#fef2f2', padding: '8px 10px', borderRadius: 6, border: '1px solid #fecaca' }}>
+              {cameraError}
+            </div>
+          ) : cameraImgUrl ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <img
+                src={cameraImgUrl}
+                alt="Opentrons Flex 데크 카메라 팁랙 스냅샷"
+                style={{
+                  width: '100%',
+                  maxHeight: 340,
+                  objectFit: 'contain',
+                  borderRadius: 8,
+                  border: '1px solid #bae6fd',
+                  background: '#0f172a',
+                }}
+              />
+              <div style={{ fontSize: 11.5, color: '#334155' }}>
+                💡 <strong>로그 + 카메라 이중 확인:</strong> 실행 로그의 잔량과 실제 카메라 사진을 비교한 뒤, 다른 칸이 있다면 아래 D2/A2 팁랙 맵에서 바로 클릭해 동기화하세요. (필요할 때만 1장 촬영하므로 네트워크/장비 부하가 없습니다.)
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: '#475569', padding: 12 }}>카메라 스냅샷을 불러오는 중입니다...</div>
+          )}
+        </div>
+      )}
 
       <div className="tip-map-grid">
         {/* D2 1000 uL Interactive 96-Well Planner */}

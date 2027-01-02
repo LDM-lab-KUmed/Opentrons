@@ -37,6 +37,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/meta", get(meta))
         .route("/api/robot/discover", post(discover_robot_endpoint))
+        .route("/api/robot/camera/snapshot", get(capture_robot_camera_snapshot))
         .route("/api/events", get(sse_events))
         // Tip inventory tracking & auto-offset planning
         .route("/api/tips/status", get(tips::get_tip_status))
@@ -192,6 +193,28 @@ async fn discover_robot_endpoint(State(state): State<AppState>) -> Json<Value> {
             "robot_url": state.robot.current_url(),
             "message": "같은 서브넷에서 응답하는 Opentrons Flex를 찾지 못했습니다. 장비 전원/랜선을 확인해 주세요."
         })),
+    }
+}
+
+async fn capture_robot_camera_snapshot(State(state): State<AppState>) -> Response {
+    match state.robot.capture_camera_picture().await {
+        Ok((bytes, content_type)) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store, max-age=0".to_string()),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "error": format!("로봇 카메라 촬영 실패: {}", err),
+                "robot_url": state.robot.current_url()
+            })),
+        )
+            .into_response(),
     }
 }
 
